@@ -955,32 +955,32 @@ def test_my_row_on_both_boards_when_only_one_lists_me():
 
 def test_game_overview_tiles(monkeypatch):
     """总览 4×2 的标签顺序与角标:人次挂在累计对局上,累计玩家与游戏群聊挂本群人数 / 局数,私信里这两个不挂。
-    角标里的数字 / 名次单独成段加粗;平均人数与最后一局的角标整段不加粗。"""
+    近7日热度的大数字是近 7 日名次,角标是总排名。角标里的数字 / 名次单独成段加粗;平均人数与最后一局的角标整段不加粗。"""
     _need_font()
     seen = []
     real = stats_image._game_tile
 
     def spy(d, box, label, value, icon, fg, **kw):
-        seen.append((label, kw.get('pill')))
+        seen.append((label, (value, kw.get('suffix'), kw.get('pill'))))
         return real(d, box, label, value, icon, fg, **kw)
 
     monkeypatch.setattr(stats_image, '_game_tile', spy)
     stats_image.render_game_stats_image(_game_sample())
-    assert [label for label, _p in seen] == ['累计对局', '累计玩家', '近7日对局', '近7日玩家',
-                                            '平均人数', '游戏群聊', '热度排名', '最后一局']
-    pills = dict(seen)
+    assert [label for label, _v in seen] == ['累计对局', '累计玩家', '近7日对局', '近7日玩家',
+                                            '平均人数', '游戏群聊', '近7日热度', '最后一局']
+    pills = {label: v[2] for label, v in seen}
     assert pills['累计对局'] == ('info', ('', '2,706', ' 人次'))
     assert pills['累计玩家'] == ('info', ('本群 ', '23', ' 人'))
     assert pills['游戏群聊'] == ('info', ('本群 ', '120', ' 局'))
-    assert pills['热度排名'] == ('info', ('近7日 ', '#3', ' / 20'))
+    assert dict(seen)['近7日热度'] == ('#3', '/ 20', ('info', ('总排名 ', '#2', ' / 45')))
     assert pills['平均人数'] == ('info', '2–8 人') and isinstance(pills['最后一局'][1], str)
 
     seen.clear()
     stats_image.render_game_stats_image(_game_sample(group_matches=None, group_players=None,
                                                      week_rank=None))
-    pills = dict(seen)
+    pills = {label: v[2] for label, v in seen}
     assert pills['累计玩家'] == ('info', '') and pills['游戏群聊'] == ('info', '')
-    assert pills['热度排名'] == ('info', ('近7日 ', '无对局'))   # 近 7 日没有对局也挂胶囊
+    assert dict(seen)['近7日热度'] == ('无对局', '', ('info', ('总排名 ', '#2', ' / 45')))
 
 
 @pytest.mark.parametrize('parts', [('近7日 ', '无对局'), ('近7日 ', '#10', ' / 20'),

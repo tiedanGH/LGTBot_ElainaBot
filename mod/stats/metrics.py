@@ -992,8 +992,8 @@ def query_game_stats_for_date(date_str: str) -> dict:
 
 GAME_TREND_WEEKS = 12
 GAME_RANK_LIMIT = 10
-# 实力排行的上榜门槛(局数):从高往低试,够格的凑满 GAME_RANK_LIMIT 人就用这一档,都凑不满用最后一档
-POWER_MIN_TIERS = (10, 5, 3)
+# 实力排行的上榜门槛 (局数, 够格人数):从高往低试,够格人数够了就用这一档,都不够用最后一档;10 局以上的档要满三张榜,免得榜上只剩最常玩的那几位
+POWER_MIN_TIERS = ((50, 3 * GAME_RANK_LIMIT), (30, 3 * GAME_RANK_LIMIT), (20, 3 * GAME_RANK_LIMIT), (10, GAME_RANK_LIMIT), (5, GAME_RANK_LIMIT), (3, GAME_RANK_LIMIT))
 # 与候选按钮的容量一致:按钮最多 5 排,末排是「游戏列表」,候选最多 4 排 × 3 个
 _GAME_SUGGEST_LIMIT = 12
 # 输入超过这个长度就不可能是游戏名,只截前段去比,免得超长文本拖慢 difflib
@@ -1002,7 +1002,7 @@ _GAME_QUERY_MAX = 30
 # 比对时忽略空白与书名号 / 引号:按钮文案里的游戏名带《》,用户常照抄过来
 _GAME_NAME_NOISE = str.maketrans('', '', ' \t　 《》〈〉「」『』“”"\'‘’')
 
-# 游戏名表(按累计局数降序)+ 每款游戏的近 7 日局数,同时供名字匹配与热度排名
+# 游戏名表(按累计局数降序)+ 每款游戏的近 7 日局数,同时供名字匹配、总排名与近 7 日热度
 _GAME_LIST_SQL = ('SELECT game_name, COUNT(*) c, SUM(finish_time >= ?) FROM match '
                   'GROUP BY game_name ORDER BY c DESC, game_name')
 _GAME_MATCH_SQL = ('SELECT COUNT(*), SUM(user_count), MIN(user_count), MAX(user_count), '
@@ -1071,10 +1071,10 @@ def _blank_game_detail(*errors: str) -> dict:
 def _power_min(counts) -> int:
     """实力排行这次用哪一档门槛(见 POWER_MIN_TIERS)。"""
     counts = list(counts)
-    for n in POWER_MIN_TIERS:
-        if sum(1 for c in counts if c >= n) >= GAME_RANK_LIMIT:
+    for n, people in POWER_MIN_TIERS:
+        if sum(1 for c in counts if c >= n) >= people:
             return n
-    return POWER_MIN_TIERS[-1]
+    return POWER_MIN_TIERS[-1][0]
 
 
 def _power_order(per_user: dict, need: int) -> tuple:

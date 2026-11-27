@@ -354,7 +354,7 @@ def _icon(d, kind: str, ix: int, iy: int, fg) -> None:
         for dy in (19, 25, 31):
             d.rectangle((ix + 30, iy + dy, ix + 32, iy + dy + 2), fill=_tint(fg))
         return
-    if kind == 'trophy':    # 奖杯(热度排名):杯身 + 两侧把手 + 杯脚
+    if kind == 'trophy':    # 奖杯(近7日热度):杯身 + 两侧把手 + 杯脚
         d.rectangle((ix + 16, iy + 11, ix + 36, iy + 19), fill=fg)
         d.pieslice((ix + 16, iy + 5, ix + 36, iy + 31), 0, 180, fill=fg)
         d.arc((ix + 9, iy + 13, ix + 21, iy + 25), 90, 270, fill=fg, width=3)
@@ -1017,7 +1017,8 @@ def _render_game(gs: dict, sub_title: str, elapsed_ms: int | None = None) -> byt
 
     gm, rank, n_games, wr = (gs.get('group_matches'), gs.get('rank'),
                              gs.get('game_count'), gs.get('week_rank'))
-    week_rank = ('近7日 ', f'#{wr}', f' / {gs.get("week_game_count")}') if wr else ('近7日 ', '无对局')
+    wn = gs.get('week_game_count')
+    total_rank = ('总排名 ', f'#{rank}', f' / {n_games}') if rank else ''
     att, gp = gs.get('attendances'), gs.get('group_players')
     tiles = [
         ('累计对局', _fmt(gs.get('matches')), '', 'die', _ACCENT,
@@ -1031,8 +1032,8 @@ def _render_game(gs: dict, sub_title: str, elapsed_ms: int | None = None) -> byt
         ('平均人数', lab['avg'], '', 'ticket', _ACCENT, ('info', lab['range']), False),
         ('游戏群聊', _fmt(gs.get('groups')), '', 'group', _ORANGE,
          ('info', ('本群 ', _fmt(gm), ' 局') if gm is not None else ''), False),
-        ('热度排名', f'#{rank}' if rank else '—', f'/ {n_games}' if rank and n_games else '',
-         'trophy', _RANK_COLORS[0], ('info', week_rank), False),
+        ('近7日热度', f'#{wr}' if wr else '无对局', f'/ {wn}' if wr and wn else '',
+         'trophy', _RANK_COLORS[0], ('info', total_rank), False),
         ('最后一局', lab['last'], '', 'clock', _PINK, ('info', lab['ago']), False),
     ]
     tile_w = (inner_w - 28 * 2 - tile_gap) // 2

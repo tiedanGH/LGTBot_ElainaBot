@@ -1812,7 +1812,7 @@ async def test_game_stats_text_fallback(monkeypatch):
     for frag in ('累计对局: 635 局（2706 人次）', '累计玩家: 105 人（本群 23 人）',
                  '近7日对局: 110 局（↓5）', '近7日玩家: 52 人（↑2）',
                  '平均人数: 4.26 人（2–8 人）', '游戏群聊: 16 个（本群 120 局）',
-                 '热度排名: 第 2 / 45（近7日第 3 / 20）', '最后一局: 2026-08-08 15:52',
+                 '近7日热度: 第 3 / 20（总排名 第 2 / 45）', '最后一局: 2026-08-08 15:52',
                  '👑 局数排行:\n  1、铁蛋 (317局)',
                  '🏅 实力排行（≥10局）:\n  1、铁蛋 (78.30% · 11局)',
                  '我的: 36 局（第 21 名）· 实力 52.00%（第 37 名）'):
@@ -1828,7 +1828,7 @@ async def test_game_stats_text_fallback(monkeypatch):
 
 
 async def test_game_stats_dm_queries_without_a_group(monkeypatch):
-    """私信:不带群去查(没有本群局数 / 本群人数)。近 7 日没有对局时热度排名也写明。"""
+    """私信:不带群去查(没有本群局数 / 本群人数)。近 7 日没有对局时近7日热度写明无对局。"""
     call, seen = await _run_game_stats(monkeypatch, '数据统计天赋云巢',
                                        _game_detail(group_matches=None, group_players=None, me=None,
                                                     week_rank=None),
@@ -1836,7 +1836,7 @@ async def test_game_stats_dm_queries_without_a_group(monkeypatch):
     assert seen == [('天赋云巢', 'U1', '')]
     txt = call.args[0]
     assert '累计玩家: 105 人\n' in txt and '游戏群聊: 16 个\n' in txt and '我的:' not in txt
-    assert '热度排名: 第 2 / 45（近7日无对局）' in txt
+    assert '近7日热度: 无对局（总排名 第 2 / 45）' in txt
 
 
 async def test_game_stats_not_found_shows_suggestions_and_date_usage(monkeypatch):

@@ -1120,6 +1120,7 @@ def _game_stats_text(at: str, gs: dict, elapsed_ms: int) -> str:
 
     att, gm, wr = gs.get('attendances'), gs.get('group_matches'), gs.get('week_rank')
     gp, wn = gs.get('group_players'), gs.get('week_game_count')
+    rank, gc = _n(gs.get('rank')), _n(gs.get('game_count'))
     lines = [
         f'🎮 《{md(gs.get("game_name") or "")}》游戏统计 (截至{time.strftime("%H:%M")})',
         f'🎲 累计对局: {_n(gs.get("matches"))} 局{_paren("" if att is None else f"{att} 人次")}',
@@ -1130,8 +1131,7 @@ def _game_stats_text(at: str, gs: dict, elapsed_ms: int) -> str:
         f'{_delta_suffix(gs.get("week_players"), gs.get("prev_week_players"))}',
         f'👥 平均人数: {lab["avg"]} 人{_paren(lab["range"])}',
         f'💬 游戏群聊: {_n(gs.get("groups"))} 个{_paren("" if gm is None else f"本群 {gm} 局")}',
-        f'🏆 热度排名: 第 {_n(gs.get("rank"))} / {_n(gs.get("game_count"))}'
-        f'{_paren(f"近7日第 {wr} / {wn}" if wr else "近7日无对局")}',
+        f'🏆 近7日热度: {f"第 {wr} / {wn}" if wr else "无对局"}{_paren(f"总排名 第 {rank} / {gc}")}',
         f'🕒 最后一局: {lab["last_full"]}{_paren(lab["ago"])}',
     ]
     tops = (gs.get('top_players') or [])[:3]
