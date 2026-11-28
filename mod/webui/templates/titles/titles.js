@@ -1,9 +1,9 @@
 /* ──── 头衔系统 tab ────
  * 读写都走真路由:保存 / 删除 / 刷新都回完整 payload,整块重绘。
- * 颜色、分类、头衔库在顶部编辑框里改,玩家在独立弹窗里查看与编辑,批量授予、套装与系列、抽取配置各有弹窗;草稿在 titlesPresetEdit / titlesLibEdit / titlesEditing / titlesGrant / titlesSetEdit / titlesDrawEdit 里,重绘不丢。
- * 筛选同操作审计:titlesFilter.color / .category 各是一个 Set<名字>,空集 = 不限;两者同时生效,作用于头衔库(含编辑中的)与玩家(拥有任一符合的头衔)。
- * 与头衔库同名的玩家头衔是库内头衔,其余是限定头衔(不进头衔库,只在玩家本人的头衔列表里出现)。排序一律先分类再颜色。
- * 套装 / 系列在头衔库与玩家卡片里各合成一个胶囊,悬停浮出成员;套装整套增删,系列成员各自持有。重复的头衔写数量。
+ * 颜色、分类在顶部编辑框里改;头衔库与限定库的头衔、玩家、批量授予、套装与系列、抽取配置各有弹窗,草稿在 titlesPresetEdit / titlesTitleEdit / titlesEditing / titlesGrant / titlesSetEdit / titlesDrawEdit 里,重绘不丢。
+ * 筛选同操作审计:titlesFilter.color / .category 各是一个 Set<名字>,空集 = 不限;两者同时生效,作用于头衔库、限定库与玩家(拥有任一符合的头衔)。
+ * 与头衔库同名的玩家头衔是库内头衔,与限定库同名的是限定头衔(虚线框,只在持有者的头衔列表里出现);限定头衔要先在限定库里新建才能发给玩家。排序一律先分类再颜色。
+ * 套装 / 系列在头衔库与玩家卡片里各合成一个胶囊,悬停浮出成员;套装整套增删,系列成员各自持有。重复的头衔写数量。点头衔胶囊打开头衔弹窗,点套装 / 系列胶囊打开套装弹窗。
  */
 
 const TITLES_LIST_ROUTE = '__TITLES_LIST_ROUTE__';
@@ -13,7 +13,8 @@ const TITLES_SAVE_ROUTE = '__TITLES_SAVE_ROUTE__';
 const TITLES_DELETE_ROUTE = '__TITLES_DELETE_ROUTE__';
 const TITLES_COLORS_ROUTE = '__TITLES_COLORS_ROUTE__';
 const TITLES_CATEGORIES_ROUTE = '__TITLES_CATEGORIES_ROUTE__';
-const TITLES_LIBRARY_ROUTE = '__TITLES_LIBRARY_ROUTE__';
+const TITLES_TITLE_ROUTE = '__TITLES_TITLE_ROUTE__';
+const TITLES_TITLE_DELETE_ROUTE = '__TITLES_TITLE_DELETE_ROUTE__';
 const TITLES_GRANT_ROUTE = '__TITLES_GRANT_ROUTE__';
 const TITLES_SETS_ROUTE = '__TITLES_SETS_ROUTE__';
 const TITLES_DRAW_ROUTE = '__TITLES_DRAW_ROUTE__';
@@ -33,14 +34,14 @@ let titlesData = null;
 const titlesFilter = {color: new Set(), category: new Set()};
 let titlesLibOpen = false;
 let titlesSearchResults = [];
-/* 弹窗里编辑中的玩家:{openid, name, avatar, isNew, rows, eq: 装备的那一行(null 不装备), eqName: 装备的套装成员, dirty, msg};null = 弹窗关闭。
+/* 弹窗里编辑中的玩家:{openid, name, avatar, isNew, rows, eq: 装备的那一行(null 不装备), eqName: 装备的套装成员, sel: 选中的那一行, q: 添加头衔的搜索词, dirty, msg};null = 弹窗关闭。
  * rows 里头衔行是 {name, color, category, lib, count},整套持有的套装是一行 {set, members: [{name, color, category}], counts: {成员: 数量}, count, count0};数量存输入框原文 */
 let titlesEditing = null;
 /* 编辑中的颜色 / 分类表:{rows: [{orig, name, hex?}], dirty, msg};orig 是原来的名称,为空的行是新增;行序即排序 */
 const titlesPresetEdit = {color: null, category: null};
-/* 编辑中的头衔库:{rows: [{orig, name, color, category}], dirty, msg, shown};orig 为空的行是新增,shown 是筛选时显示的行(null = 全显示) */
-let titlesLibEdit = null;
-/* 批量授予弹窗:{mode: 'lib' | 'custom', pick: 头衔库下拉的值(头衔或套装), name / color / category: 限定头衔, q: 搜索框, results: 搜索结果, players: 已选玩家, msg};null = 弹窗关闭 */
+/* 头衔弹窗:{orig, origLimited, rows: [{name, color, category}], limited, dirty, msg};orig 为空是新增(可以多行),编辑时只有一行;null = 弹窗关闭 */
+let titlesTitleEdit = null;
+/* 批量授予弹窗:{pick: 下拉的值(头衔库 / 限定库的头衔或套装), q: 搜索框, results: 搜索结果, players: 已选玩家, msg};null = 弹窗关闭 */
 let titlesGrant = null;
 /* 套装 / 系列编辑弹窗:{orig, kind, name, titles: [头衔名], dirty, msg};orig 为空是新建;null = 弹窗关闭 */
 let titlesSetEdit = null;
@@ -117,13 +118,22 @@ function titlesFiltering() {
   return titlesFilter.color.size > 0 || titlesFilter.category.size > 0;
 }
 
-/* 各颜色 / 分类被多少个头衔引用:头衔库每项一个 + 玩家的限定头衔(同后端),在用的不能删 */
+/* 头衔库或限定库里的头衔 → {t, limited};两个库里都没有返回 null */
+function titlesCatalog(name) {
+  const lib = ((titlesData && titlesData.library) || []).find(t => t.name === name);
+  if (lib) return {t: lib, limited: false};
+  const lim = ((titlesData && titlesData.limited) || []).find(t => t.name === name);
+  return lim ? {t: lim, limited: true} : null;
+}
+
+/* 各颜色 / 分类被多少个头衔引用:头衔库与限定库每项一个 + 两个库里都没有的玩家头衔(同后端),在用的不能删 */
 function titlesUsage(field) {
   const usage = {};
-  const idx = titlesLibIndex();
-  for (const t of (titlesData && titlesData.library) || []) usage[t[field]] = (usage[t[field]] || 0) + 1;
+  const catalog = ((titlesData && titlesData.library) || []).concat((titlesData && titlesData.limited) || []);
+  const names = new Set(catalog.map(t => t.name));
+  for (const t of catalog) usage[t[field]] = (usage[t[field]] || 0) + 1;
   for (const p of (titlesData && titlesData.players) || []) {
-    for (const t of p.titles) if (!idx.has(t.name)) usage[t[field]] = (usage[t[field]] || 0) + 1;
+    for (const t of p.titles) if (!names.has(t.name)) usage[t[field]] = (usage[t[field]] || 0) + 1;
   }
   return usage;
 }
@@ -161,7 +171,7 @@ function titlesSelect(kind, cls, sel) {
     : '<select class="' + cls + ' titles-plain-select">' + opts + '</select>';
 }
 
-/* 头衔库下拉的选项(按头衔库顺序):套装整套一项,排在第一个成员的位置,其余头衔各一项;值是 JSON [类型, 名称],skip(类型, 名称) 为真的不列 */
+/* 头衔下拉的选项:头衔库按顺序,套装整套一项(排在第一个成员的位置),其余头衔各一项,限定库的接在最后;值是 JSON [类型, 名称],skip(类型, 名称) 为真的不列 */
 function titlesPickOptions(skip, sel) {
   const groupOf = titlesGroupOf();
   const out = [], seen = new Set();
@@ -176,6 +186,11 @@ function titlesPickOptions(skip, sel) {
     const v = JSON.stringify([kind, name]);
     const text = set ? name + ' · 套装 ' + set.titles.length + ' 个 · ' + titlesCategory(set.category) : name + ' · ' + titlesCategory(t.category) + (g ? ' · ' + g.name : '');
     out.push('<option value="' + escapeHtml(v) + '" style="color:' + escapeHtml(titlesColor(t.color).hex) + '"' + (v === sel ? ' selected' : '') + '>' + escapeHtml(text) + '</option>');
+  }
+  for (const t of (titlesData && titlesData.limited) || []) {
+    if (skip('title', t.name)) continue;
+    const v = JSON.stringify(['title', t.name]);
+    out.push('<option value="' + escapeHtml(v) + '" style="color:' + escapeHtml(titlesColor(t.color).hex) + '"' + (v === sel ? ' selected' : '') + '>' + escapeHtml(t.name + ' · 限定 · ' + titlesCategory(t.category)) + '</option>');
   }
   return out;
 }
@@ -193,8 +208,8 @@ function titlesPickItem(value) {
     const s = ((titlesData && titlesData.sets) || []).find(x => x.kind === 'set' && x.name === v[1]);
     return s ? {set: s, color: s.color} : null;
   }
-  const t = ((titlesData && titlesData.library) || []).find(x => x.name === v[1]);
-  return t ? {title: t, color: t.color} : null;
+  const c = titlesCatalog(v[1]);
+  return c ? {title: c.t, limited: c.limited, color: c.t.color} : null;
 }
 
 function titlesShowMsg(text, kind) {
@@ -255,8 +270,9 @@ function titlesCount(n) {
 /* 胶囊只展示(按颜色上色,小字写分类,重复的写数量);装备头衔走编辑弹窗或玩家指令,避免误触 */
 function titlesChip(t, opts) {
   const o = opts || {};
-  return '<span class="titles-chip' + (o.equipped ? ' equipped' : '') + (o.custom ? ' custom' : '') + '" style="--c:' + escapeHtml(titlesColor(t.color).hex) + '"' +
-    (o.custom ? ' title="限定头衔，不进头衔库，只在玩家本人的头衔列表里出现"' : '') + '>' +
+  return '<span class="titles-chip' + (o.equipped ? ' equipped' : '') + (o.custom ? ' custom' : '') + (o.click ? ' clickable' : '') + (o.selected ? ' selected' : '') + '" style="--c:' + escapeHtml(titlesColor(t.color).hex) + '"' +
+    (o.click ? ' data-title="' + escapeHtml(t.name) + '"' : '') + (o.row !== undefined ? ' data-row="' + o.row + '"' : '') +
+    (o.custom ? ' title="限定头衔，只在持有者的头衔列表里出现，不参与抽取"' : '') + '>' +
     (o.equipped ? '<svg class="ui-icon titles-chip-icon"><use href="#i-check"/></svg>' : '') +
     escapeHtml(t.name) + '<span class="titles-rarity">' + escapeHtml(titlesCategory(t.category) + (o.extra ? ' · ' + o.extra : '')) + '</span>' + titlesCount(o.count) + '</span>';
 }
@@ -264,8 +280,8 @@ function titlesChip(t, opts) {
 /* 套装 / 系列合成的胶囊:小字写分类与类型,叠一层描边表示是一组;悬停浮出成员(data-holder 是玩家视图,系列只列他已有的) */
 function titlesGroupChip(g, opts) {
   const o = opts || {};
-  return '<span class="titles-chip titles-group-chip' + (o.equipped ? ' equipped' : '') + (o.click ? ' clickable' : '') + '" data-set="' + escapeHtml(g.name) + '"' +
-    (o.holder ? ' data-holder="' + escapeHtml(o.holder) + '"' : '') + ' style="--c:' + escapeHtml(titlesColor(g.color).hex) + '">' +
+  return '<span class="titles-chip titles-group-chip' + (o.equipped ? ' equipped' : '') + (o.click ? ' clickable' : '') + (o.selected ? ' selected' : '') + '" data-set="' + escapeHtml(g.name) + '"' +
+    (o.holder ? ' data-holder="' + escapeHtml(o.holder) + '"' : '') + (o.row !== undefined ? ' data-row="' + o.row + '"' : '') + ' style="--c:' + escapeHtml(titlesColor(g.color).hex) + '">' +
     (o.equipped ? '<svg class="ui-icon titles-chip-icon"><use href="#i-check"/></svg>' : '') + escapeHtml(g.name) +
     '<span class="titles-rarity">' + escapeHtml(titlesCategory(g.category) + ' · ' + TITLES_SET_KINDS[g.kind] + (o.size ? ' ' + o.size : '') + (o.extra ? ' · ' + o.extra : '')) + '</span>' +
     titlesCount(o.count) + '</span>';
@@ -289,10 +305,11 @@ function titlesPlayerEntries(p) {
   return out;
 }
 
+/* 玩家卡片上的胶囊:点头衔打开头衔弹窗,点套装 / 系列打开套装弹窗 */
 function titlesEntryChip(e, p, idx) {
-  if (!e.group) return titlesChip(e.t, {equipped: e.equipped, custom: !idx.has(e.t.name), count: e.count, extra: e.extra});
+  if (!e.group) return titlesChip(e.t, {equipped: e.equipped, custom: !idx.has(e.t.name), count: e.count, extra: e.extra, click: true});
   const g = e.group;
-  return titlesGroupChip(g, {equipped: e.equipped, holder: p.openid, count: e.count, size: g.kind === 'series' ? e.have.length + ' / ' + g.titles.length : ''});
+  return titlesGroupChip(g, {equipped: e.equipped, holder: p.openid, count: e.count, click: true, size: g.kind === 'series' ? e.have.length + ' / ' + g.titles.length : ''});
 }
 
 /* 悬停浮窗:只列成员胶囊;玩家视图带装备标记与数量,系列只列他已有的。贴着胶囊居中浮在上方,放不下就放下方 */
@@ -317,16 +334,17 @@ function titlesShowSetPop(chip) {
 
 function titlesRenderPresetChips(kind) {
   const P = TITLES_PRESETS[kind];
-  const lib = titlesData.library || [];
+  /* 数字是头衔库与限定库加起来的头衔数 */
+  const all = (titlesData.library || []).concat(titlesData.limited || []);
   const count = {};
-  for (const t of lib) count[t[P.field]] = (count[t[P.field]] || 0) + 1;
+  for (const t of all) count[t[P.field]] = (count[t[P.field]] || 0) + 1;
   const n = c => '<span class="titles-chip-n">' + c + '</span>';
   const f = titlesFilter[kind];
-  const chips = ['<button type="button" class="titles-level-chip all' + (f.size ? '' : ' active') + '" data-value="" title="头衔库里的头衔数">全部' + n(lib.length) + '</button>'];
+  const chips = ['<button type="button" class="titles-level-chip all' + (f.size ? '' : ' active') + '" data-value="" title="头衔库与限定库的头衔数">全部' + n(all.length) + '</button>'];
   for (const p of titlesData[P.key]) {
     const style = P.hex ? ' style="--c:' + escapeHtml(p.hex) + ';--on-c:' + titlesOnColor(p.hex) + '"' : '';
     chips.push('<button type="button" class="titles-level-chip' + (P.hex ? '' : ' plain') + (f.has(p.name) ? ' active' : '') + '" data-value="' + escapeHtml(p.name) + '"' + style +
-      ' title="筛选该' + P.label + '的头衔与拥有它的玩家；数字是头衔库里的头衔数">' + escapeHtml(p.name) + n(count[p.name] || 0) + '</button>');
+      ' title="筛选该' + P.label + '的头衔与拥有它的玩家；数字是头衔库与限定库的头衔数">' + escapeHtml(p.name) + n(count[p.name] || 0) + '</button>');
   }
   document.getElementById('titles-' + kind + '-chips').innerHTML = chips.join('');
 }
@@ -502,205 +520,239 @@ function titlesOnChipClick(kind, ev) {
   else f.add(v);
   titlesRenderPresetChips(kind);
   titlesRenderLibrary();
-  if (titlesLibEdit) {
-    titlesLibPickShown();
-    titlesRenderLibEditor();
-  }
   titlesRender();
 }
 
-/* ──── 头衔库:默认折叠的列表 + 编辑框 ──── */
+/* ──── 头衔库与限定库:默认折叠的胶囊列表,限定库接在头衔库下面;点头衔打开头衔弹窗,点套装 / 系列打开套装弹窗 ──── */
 
 function titlesRenderLibrary() {
   const lib = titlesData.library || [];
+  const lim = titlesData.limited || [];
   document.getElementById('titles-lib-count').textContent = lib.length;
   const toggle = document.getElementById('titles-lib-toggle');
   toggle.setAttribute('aria-expanded', titlesLibOpen ? 'true' : 'false');
   toggle.classList.toggle('open', titlesLibOpen);
   const body = document.getElementById('titles-lib-body');
-  body.hidden = !titlesLibOpen || !!titlesLibEdit;
+  body.hidden = !titlesLibOpen;
   if (body.hidden) {
     body.innerHTML = '';
     return;
   }
-  /* 套装 / 系列合成一个胶囊放在第一个成员的位置,点它编辑 */
+  /* 套装 / 系列合成一个胶囊放在第一个成员的位置;限定库不另起标题,虚线隔开 */
   const holders = titlesHolders();
   const groupOf = titlesGroupOf();
   const chips = [], done = new Set();
   for (const t of lib.filter(titlesMatches)) {
     const g = groupOf[t.name];
     if (!g) {
-      chips.push(titlesChip(t, {extra: (holders[t.name] || 0) + ' 人'}));
+      chips.push(titlesChip(t, {extra: (holders[t.name] || 0) + ' 人', click: true}));
     } else if (!done.has(g.name)) {
       done.add(g.name);
       chips.push(titlesGroupChip(g, {click: true, size: g.titles.length + ' 个', extra: titlesGroupHolders(g) + ' 人'}));
     }
   }
-  body.innerHTML = chips.length ? chips.join('')
-    : '<div class="titles-hint">' + (lib.length ? '所选颜色 / 分类下还没有头衔，「限定」头衔仅属于玩家' : '头衔库是空的，点右侧「新增头衔」添加') + '</div>';
+  const limited = lim.filter(titlesMatches).map(t => titlesChip(t, {extra: (holders[t.name] || 0) + ' 人', custom: true, click: true}));
+  body.innerHTML = '<div class="titles-lib-chips">' + (chips.length ? chips.join('')
+      : '<div class="titles-hint">' + (lib.length ? '所选颜色 / 分类下头衔库里没有头衔' : '头衔库是空的，点右侧「新增头衔」添加') + '</div>') + '</div>' +
+    (limited.length ? '<div class="titles-lib-chips titles-limited-chips">' + limited.join('') + '</div>' : '');
 }
 
-/* 草稿对比已保存的头衔库:没有原名的是新增,名字或颜色分类变了的是修改,原名不在草稿里的是删除(held 是其中有玩家持有的) */
-function titlesLibChanges(e) {
-  const lib = new Map(((titlesData && titlesData.library) || []).map(t => [t.name, t]));
-  const holders = titlesHolders();
-  const kept = new Set(e.rows.map(r => r.orig).filter(Boolean));
-  const gone = [...lib.keys()].filter(n => !kept.has(n));
-  const changed = r => { const t = lib.get(r.orig); return !t || r.orig !== r.name.trim() || t.color !== r.color || t.category !== r.category; };
-  return {added: e.rows.filter(r => !r.orig).length, modified: e.rows.filter(r => r.orig && changed(r)).length, deleted: gone.length, held: gone.filter(n => holders[n]).length};
+/* 头衔弹窗:name 为空是新增(limited 决定默认放进哪个库,可以一次填多行);两个库里都没有的玩家头衔(旧数据)按它的颜色分类预填,保存后进限定库 */
+function titlesOpenTitle(name, limited) {
+  const c = name ? titlesCatalog(name) : null;
+  if (c) {
+    titlesTitleEdit = {orig: c.t.name, origLimited: c.limited, rows: [{name: c.t.name, color: c.t.color, category: c.t.category}], limited: c.limited, dirty: false, msg: null};
+  } else {
+    /* 新增的默认用正在筛选的颜色、分类 */
+    const pick = (kind, list) => (list.find(p => titlesFilter[kind].has(p.name)) || list[0] || {}).name || '';
+    const held = name ? (titlesData.players || []).flatMap(p => p.titles).find(t => t.name === name) : null;
+    const row = {name: name || '', color: held ? held.color : pick('color', titlesData.colors) || TITLES_UNKNOWN_COLOR.name, category: held ? held.category : pick('category', titlesData.categories)};
+    titlesTitleEdit = {orig: '', origLimited: false, rows: [row], limited: !!limited || !!held, dirty: false, msg: null};
+  }
+  titlesRenderTitle();
+  const input = document.querySelector('#titles-title .titles-title-name');
+  if (input) input.focus();
 }
 
-function titlesUpdateLibStat() {
-  if (titlesLibEdit) titlesShowStat(document.querySelector('#titles-lib-editor .titles-edit-stat'), titlesLibChanges(titlesLibEdit));
+async function titlesCloseTitle() {
+  if (titlesTitleEdit && titlesTitleEdit.dirty &&
+      !await dashConfirm('正在编辑的头衔还没有保存，确定放弃修改？', {level: 'warn', okText: '放弃修改'})) return;
+  titlesTitleEdit = null;
+  titlesRenderTitle();
 }
 
-/* 编辑中按上方筛选只显示符合的行:点筛选时按各行当时的颜色分类重新圈定,之后改了颜色分类的行留在原地;新增和没填名字的行一直显示,保存报错时不会藏在筛选外 */
-function titlesLibPickShown() {
-  const e = titlesLibEdit;
-  if (e) e.shown = titlesFiltering() ? new Set(e.rows.filter(r => !r.orig || !r.name.trim() || titlesMatches(r))) : null;
-}
-
-/* 列表很长,编辑中头衔库标题栏右侧换成取消 / 保存,与底部那组一样;提示两处同步 */
-function titlesRenderLibEditor() {
-  const box = document.getElementById('titles-lib-editor');
-  const e = titlesLibEdit;
-  box.hidden = !e;
-  document.getElementById('titles-lib-actions').hidden = !!e;
-  document.getElementById('titles-lib-top-actions').hidden = !e;
+/* 上方一行是所在的库(沿用配置管理的切换按钮)与说明,下面是名称、颜色、分类;新增时可以多加几行一起保存。套装 / 系列的成员不能改成限定、不能删除 */
+function titlesRenderTitle() {
+  const backdrop = document.getElementById('titles-title-backdrop');
+  const box = document.getElementById('titles-title');
+  const e = titlesTitleEdit;
+  backdrop.hidden = !e;
   if (!e) {
     box.innerHTML = '';
     return;
   }
-  const holders = titlesHolders();
-  const rows = e.rows.map((r, i) => {
-    if (e.shown && !e.shown.has(r)) return '';
-    const held = r.orig ? (holders[r.orig] || 0) : 0;
-    return '<div class="titles-level-row titles-lib-row" data-row="' + i + '">' +
-      '<input type="text" class="titles-lib-name" maxlength="' + escapeHtml(titlesData.name_max) + '" placeholder="头衔名" autocomplete="off" spellcheck="false"' +
-        ' value="' + escapeHtml(r.name) + '" style="color:' + escapeHtml(titlesColor(r.color).hex) + '">' +
-      titlesSelect('color', 'titles-lib-color', r.color) + titlesSelect('category', 'titles-lib-category', r.category) +
-      '<span class="titles-level-usage">' + (r.orig ? (held ? held + ' 人持有' : '无人持有') : '新增') + '</span>' +
-      '<button class="dash-btn dash-btn-small" type="button" data-act="lib-del"' + (held ? ' title="删除后持有者照常保留，变成他们的限定头衔"' : '') + '><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">删除</span></button>' +
-    '</div>';
-  }).join('');
+  const owner = e.orig ? titlesGroupOf()[e.orig] : null;
+  const held = e.orig ? (titlesHolders()[e.orig] || 0) : 0;
+  const label = owner ? TITLES_SET_KINDS[owner.kind] : '';
+  const kind = (v, text, off) => '<button type="button" class="pcfg-mode-btn' + (e.limited === v ? ' active' : '') + '" data-act="title-kind" data-limited="' + (v ? 1 : 0) + '"' +
+    (off ? ' disabled title="' + off + '"' : '') + '>' + text + '</button>';
+  const rows = e.rows.map((r, i) => '<div class="titles-grant-row titles-title-row" data-row="' + i + '">' +
+    '<input type="text" class="titles-title-name' + (e.limited ? ' custom' : '') + '" maxlength="' + escapeHtml(titlesData.name_max) + '" placeholder="头衔名" autocomplete="off" spellcheck="false"' +
+      ' value="' + escapeHtml(r.name) + '" style="color:' + escapeHtml(titlesColor(r.color).hex) + '">' +
+    titlesSelect('color', 'titles-title-color', r.color) + titlesSelect('category', 'titles-title-category', r.category) +
+    (e.rows.length > 1 ? '<button class="dash-btn dash-btn-small" type="button" data-act="title-row-del" title="移除这一行"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg></button>' : '') +
+  '</div>').join('');
+  const notes = [];
+  if (owner) notes.push('在' + label + '「' + escapeHtml(owner.name) + '」里：颜色和分类须与其他成员一致，不能改成限定，也不能删除。');
+  if (held) notes.push(held + ' 位玩家持有，保存后同步给他们。');
   const msg = e.msg || ['', 'info'];
-  const empty = e.rows.length ? '所选颜色 / 分类下没有头衔，可点下方「新增头衔」' : '头衔库是空的，点下方「新增头衔」';
-  box.innerHTML = '<div class="titles-level-rows">' + (rows || '<div class="titles-hint">' + empty + '</div>') + '</div>' +
-    '<div class="titles-edit-actions">' +
-      '<button class="dash-btn dash-btn-small" type="button" data-act="lib-add"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增头衔</span></button>' +
-      '<span class="titles-edit-stat"></span>' +
-      '<span class="titles-edit-msg"></span>' +
-      '<button class="dash-btn dash-btn-small" type="button" data-act="lib-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
-      '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="lib-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
+  box.innerHTML =
+    '<div class="titles-modal-head titles-grant-head"><span class="titles-grant-heading">' + (e.orig ? '编辑头衔' : e.limited ? '新增限定头衔' : '新增头衔') + '</span>' +
+      '<button class="titles-modal-close" type="button" data-act="title-cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button></div>' +
+    '<div class="titles-modal-body">' +
+      '<div class="titles-title-kindrow"><div class="pcfg-mode" role="group" aria-label="所在的库">' + kind(false, '头衔库') + kind(true, '限定库', owner ? label + '的成员不能改成限定' : '') + '</div>' +
+        '<span class="titles-hint">' + (e.limited ? '限定头衔只在持有者的头衔列表里出现，不参与抽取。' : '头衔库的头衔参与抽取，所有人都能在列表里看到。') + '</span></div>' +
+      '<div class="titles-title-rows">' + rows + '</div>' +
+      (e.orig ? '' : '<div><button class="dash-btn dash-btn-small" type="button" data-act="title-row-add" title="在头衔名里按回车也能再加一行"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">再加一个</span></button></div>') +
+      (notes.length ? '<p class="titles-hint">' + notes.join('<br>') + '</p>' : '') +
+    '</div>' +
+    '<div class="titles-modal-foot titles-edit-actions">' +
+      (e.orig ? '<button class="dash-btn dash-btn-small dash-btn-danger" type="button" data-act="title-del"' + (owner ? ' disabled title="先把它移出' + label + '再删除"' : '') + '>' +
+        '<svg class="ui-icon btn-icon"><use href="#i-trash"/></svg><span class="btn-label">删除</span></button>' : '') +
+      '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + escapeHtml(msg[0]) + '</span>' +
+      '<button class="dash-btn dash-btn-small" type="button" data-act="title-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
+      '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="title-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
     '</div>';
-  titlesEditMsg('.titles-lib', null, msg[0], msg[1]);
-  titlesUpdateLibStat();
 }
 
-function titlesOpenLibEditor(addRow) {
-  if (!titlesLibEdit) {
-    titlesLibEdit = {rows: (titlesData.library || []).map(t => ({orig: t.name, name: t.name, color: t.color, category: t.category})), dirty: false, msg: null, shown: null};
-    titlesLibPickShown();
-  }
-  if (addRow) {
-    /* 新增的行默认用正在筛选的颜色、分类 */
-    const pick = (kind, list) => (list.find(p => titlesFilter[kind].has(p.name)) || list[0] || {}).name || '';
-    const row = {orig: '', name: '', color: pick('color', titlesData.colors) || TITLES_UNKNOWN_COLOR.name, category: pick('category', titlesData.categories)};
-    titlesLibEdit.rows.push(row);
-    if (titlesLibEdit.shown) titlesLibEdit.shown.add(row);
-    titlesLibEdit.dirty = true;
-  }
-  titlesLibOpen = true;
-  titlesRenderLibrary();
-  titlesRenderLibEditor();
-  if (addRow) {
-    const names = document.querySelectorAll('#titles-lib-editor .titles-lib-name');
-    if (names.length) names[names.length - 1].focus();
-  }
+/* 新增时在第 i 行后面加一行,颜色分类沿用这一行的,焦点移到新行 */
+function titlesAddTitleRow(i) {
+  const e = titlesTitleEdit;
+  const from = e.rows[i];
+  e.rows.splice(i + 1, 0, {name: '', color: from.color, category: from.category});
+  e.dirty = true;
+  titlesRenderTitle();
+  const inputs = document.querySelectorAll('#titles-title .titles-title-name');
+  if (inputs[i + 1]) inputs[i + 1].focus();
 }
 
-async function titlesSaveLibrary(btn) {
-  const e = titlesLibEdit;
-  const rows = e.rows.map(r => ({orig: r.orig, name: r.name.trim(), color: r.color, category: r.category}));
-  if (rows.some(r => !r.name)) {
-    titlesEditMsg('.titles-lib', e, '❌ 还有头衔没填名字', 'err');
+/* 编辑:保存这一个(可以改名、换库);新增:没填名字的行跳过,其余一次加进所选的库 */
+async function titlesSaveTitle(btn) {
+  const e = titlesTitleEdit;
+  const rows = e.rows.map(r => ({name: r.name.trim(), color: r.color, category: r.category})).filter(r => r.name || e.orig);
+  if (!rows.length || rows.some(r => !r.name)) {
+    titlesEditMsg('#titles-title', e, '❌ 请填写头衔名', 'err');
     return;
   }
   if (rows.some(r => !r.color || !r.category)) {
-    titlesEditMsg('.titles-lib', e, '❌ 还有头衔没选颜色或分类', 'err');
+    titlesEditMsg('#titles-title', e, '❌ 请选择颜色和分类', 'err');
     return;
   }
-  const c = titlesLibChanges(e);
-  const note = c.held ? '\n其中删除头衔有 ' + c.held + ' 个已有玩家持有，删除后仍会保留玩家头衔，变成「限定」头衔。' : '';
-  if (!await titlesConfirmChanges('头衔库', c, note, c.held ? 'warn' : 'info')) return;
   setBtnBusy(btn, '保存中……');
   try {
-    const data = await titlesPost(TITLES_LIBRARY_ROUTE, {library: rows});
+    const body = e.orig ? Object.assign({orig: e.orig, limited: e.limited}, rows[0]) : {limited: e.limited, titles: rows};
+    const data = await titlesPost(TITLES_TITLE_ROUTE, body);
     if (data.success) {
-      titlesLibEdit = null;
+      titlesTitleEdit = null;
       titlesApplyData(data);
-      titlesShowMsg('✅ ' + data.message, 'ok');
+      titlesShowMsg('✅ ' + (e.orig ? '头衔「' + rows[0].name + '」' + data.message : rows.length > 1 ? '已新增 ' + rows.length + ' 个头衔到' + (e.limited ? '限定库' : '头衔库') : '头衔「' + rows[0].name + '」已新增'), 'ok');
     } else {
-      titlesEditMsg('.titles-lib', e, '❌ ' + (data.message || '保存失败'), 'err');
+      titlesEditMsg('#titles-title', e, '❌ ' + (data.message || '保存失败'), 'err');
     }
   } catch (err) {
-    titlesEditMsg('.titles-lib', e, '❌ 请求失败：' + err.message, 'err');
+    titlesEditMsg('#titles-title', e, '❌ 请求失败：' + err.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }
 }
 
-async function titlesOnLibClick(ev) {
+/* 头衔库的有人持有时删除后移进限定库;限定库的连同持有者手里的一起删掉 */
+async function titlesDeleteTitle(btn) {
+  const e = titlesTitleEdit;
+  const held = titlesHolders()[e.orig] || 0;
+  const tip = !held ? '' : e.origLimited ? '\n\n有 ' + held + ' 位玩家持有，删除后会从他们的头衔里移除（装备的会卸下）。' : '\n\n有 ' + held + ' 位玩家持有，删除后他们照常保留，它会移到限定库。';
+  if (!await dashConfirm('确定删除' + (e.origLimited ? '限定头衔' : '头衔') + '「' + e.orig + '」？' + tip, {level: e.origLimited && held ? 'danger' : 'warn', okText: '删除'})) return;
+  setBtnBusy(btn, '删除中……');
+  try {
+    const data = await titlesPost(TITLES_TITLE_DELETE_ROUTE, {name: e.orig});
+    if (data.success) {
+      titlesTitleEdit = null;
+      titlesApplyData(data);
+      titlesShowMsg('✅ 头衔「' + e.orig + '」' + data.message, 'ok');
+    } else {
+      titlesEditMsg('#titles-title', e, '❌ ' + (data.message || '删除失败'), 'err');
+    }
+  } catch (err) {
+    titlesEditMsg('#titles-title', e, '❌ 请求失败：' + err.message, 'err');
+  } finally {
+    clearBtnBusy(btn);
+  }
+}
+
+async function titlesOnTitleClick(ev) {
   const btn = ev.target.closest('[data-act]');
-  const e = titlesLibEdit;
+  const e = titlesTitleEdit;
   if (!btn || btn.disabled || !e) return;
   switch (btn.dataset.act) {
-    case 'lib-add':
-      titlesOpenLibEditor(true);
-      break;
-    case 'lib-del':
-      e.rows.splice(+btn.closest('.titles-level-row').dataset.row, 1);
+    case 'title-kind':
+      e.limited = btn.dataset.limited === '1';
       e.dirty = true;
-      titlesRenderLibEditor();
+      titlesRenderTitle();
       break;
-    case 'lib-cancel':
-      titlesLibEdit = null;
-      titlesRenderLibEditor();
-      titlesRenderLibrary();
+    case 'title-row-add':
+      titlesAddTitleRow(e.rows.length - 1);
       break;
-    case 'lib-save':
-      await titlesSaveLibrary(btn);
+    case 'title-row-del':
+      e.rows.splice(+btn.closest('.titles-title-row').dataset.row, 1);
+      e.dirty = true;
+      titlesRenderTitle();
+      break;
+    case 'title-del':
+      await titlesDeleteTitle(btn);
+      break;
+    case 'title-cancel':
+      await titlesCloseTitle();
+      break;
+    case 'title-save':
+      await titlesSaveTitle(btn);
       break;
   }
 }
 
-function titlesOnLibInput(ev) {
-  const e = titlesLibEdit;
-  const row = ev.target.closest('.titles-level-row');
-  if (!e || !row || !ev.target.classList.contains('titles-lib-name')) return;
+function titlesOnTitleInput(ev) {
+  const e = titlesTitleEdit;
+  const row = ev.target.closest('.titles-title-row');
+  if (!e || !row || !ev.target.classList.contains('titles-title-name')) return;
   e.rows[+row.dataset.row].name = ev.target.value;
   e.dirty = true;
-  titlesUpdateLibStat();
 }
 
-function titlesOnLibChange(ev) {
-  const e = titlesLibEdit;
+function titlesOnTitleChange(ev) {
+  const e = titlesTitleEdit;
   const t = ev.target;
-  const row = t.closest('.titles-level-row');
+  const row = t.closest('.titles-title-row');
   if (!e || !row) return;
   const r = e.rows[+row.dataset.row];
-  if (t.classList.contains('titles-lib-color')) {
+  if (t.classList.contains('titles-title-color')) {
     r.color = t.value;
     const hex = titlesColor(r.color).hex;
-    row.querySelector('.titles-lib-name').style.color = hex;
     t.style.setProperty('--c', hex);
-  } else if (t.classList.contains('titles-lib-category')) {
+    row.querySelector('.titles-title-name').style.color = hex;
+  } else if (t.classList.contains('titles-title-category')) {
     r.category = t.value;
   } else {
     return;
   }
   e.dirty = true;
-  titlesUpdateLibStat();
+}
+
+/* 新增时在头衔名里按回车再加一行 */
+function titlesOnTitleKey(ev) {
+  const e = titlesTitleEdit;
+  const row = ev.target.closest('.titles-title-row');
+  if (!e || e.orig || ev.key !== 'Enter' || !row || !ev.target.classList.contains('titles-title-name')) return;
+  ev.preventDefault();
+  titlesAddTitleRow(+row.dataset.row);
 }
 
 /* ──── 玩家列表 ──── */
@@ -766,14 +818,13 @@ function titlesApplyData(d) {
     const names = new Set(d[TITLES_PRESETS[kind].key].map(p => p.name));
     for (const v of [...titlesFilter[kind]]) if (!names.has(v)) titlesFilter[kind].delete(v);
   }
-  /* 头衔库改过后,弹窗里的头衔行重新认一遍是不是库内头衔;套装行按打开时的成员保存 */
+  /* 两个库改过后,弹窗里的头衔行重新认一遍在哪个库、颜色分类;套装行按打开时的成员保存 */
   if (titlesEditing) {
-    const lib = new Map((d.library || []).map(t => [t.name, t]));
     for (const r of titlesEditing.rows) {
       if (r.set) continue;
-      const t = lib.get(r.name.trim());
-      r.lib = !!t;
-      if (t) Object.assign(r, {color: t.color, category: t.category});
+      const c = titlesCatalog(r.name);
+      r.lib = !!c && !c.limited;
+      if (c) Object.assign(r, {color: c.t.color, category: c.t.category});
     }
     titlesSortRows(titlesEditing.rows);
   }
@@ -785,16 +836,45 @@ function titlesApplyData(d) {
     titlesRenderPresetEditor(kind);
   }
   titlesRenderLibrary();
-  titlesRenderLibEditor();
   titlesRenderDrawSummary();
   titlesRender();
   titlesRenderModal();
   titlesRenderGrant();
   titlesRenderSet();
+  titlesRenderTitle();
   titlesRenderDraw();
 }
 
-/* ──── 玩家编辑弹窗 ──── */
+/* ──── 玩家编辑弹窗:头衔排成胶囊,点一下在上方出装备 / 数量 / 删除;搜索框按关键词添加头衔库与限定库的头衔;都要保存后才生效 ──── */
+
+/* 草稿里的数量(输入框原文)能用时才写在胶囊上 */
+function titlesDraftCount(r) {
+  const n = /^\d+$/.test(String(r.count).trim()) ? Number(r.count) : 0;
+  return n > 1 ? n : 0;
+}
+
+/* 编辑弹窗里的胶囊:整套持有的套装合成一个,其余头衔各一个;装备着的打勾,选中的描边 */
+function titlesRowChip(r, i, e) {
+  if (r.set) {
+    const g = (titlesData.sets || []).find(s => s.name === r.set) || {name: r.set, kind: 'set', titles: r.members.map(m => m.name), color: r.members[0].color, category: r.members[0].category};
+    return titlesGroupChip(g, {equipped: e.eq === r, selected: e.sel === r, row: i, count: titlesDraftCount(r)});
+  }
+  return titlesChip(r, {equipped: e.eq === r, selected: e.sel === r, row: i, custom: !r.lib, count: titlesDraftCount(r)});
+}
+
+/* 选中胶囊后上方的操作栏:装备(套装逐个成员)、数量(套装是套数)、删除;再点一下已装备的就是取消装备 */
+function titlesRowBar(r, e) {
+  const eqBtn = (label, on, value) => '<button class="dash-btn dash-btn-small' + (on ? ' dash-btn-primary' : '') + '" type="button" data-act="row-eq" data-eq="' + value + '"' +
+    (on ? ' title="再点一下取消装备"' : '') + '><svg class="ui-icon btn-icon"><use href="#i-check"/></svg><span class="btn-label">' + label + '</span></button>';
+  const eq = r.set
+    ? r.members.map((m, j) => eqBtn((e.eq === r && e.eqName === m.name ? '已装备 ' : '装备 ') + escapeHtml(m.name), e.eq === r && e.eqName === m.name, j)).join('')
+    : eqBtn(e.eq === r ? '已装备' : '装备', e.eq === r, -1);
+  return '<div class="titles-edit-bar">' +
+    '<span class="titles-edit-bar-name" style="color:' + escapeHtml(titlesColor(r.set ? r.members[0].color : r.color).hex) + '">' + escapeHtml(r.set || r.name) + '</span>' + eq +
+    '<label class="titles-edit-count">' + (r.set ? '套数' : '数量') + ' ×<input type="number" class="titles-edit-num" min="1" max="' + escapeHtml(titlesData.count_max) + '" step="1" value="' + escapeHtml(r.count) + '"></label>' +
+    '<button class="dash-btn dash-btn-small dash-btn-danger" type="button" data-act="row-del"><svg class="ui-icon btn-icon"><use href="#i-trash"/></svg><span class="btn-label">' + (r.set ? '删除套装' : '删除') + '</span></button>' +
+  '</div>';
+}
 
 function titlesRenderModal() {
   const backdrop = document.getElementById('titles-modal-backdrop');
@@ -805,40 +885,7 @@ function titlesRenderModal() {
     modal.innerHTML = '';
     return;
   }
-  /* 库内头衔的名字、颜色、分类跟随头衔库,只能移除、改数量或装备;限定头衔都可改;套装整套移除、改套数,装备时在成员里选一个 */
-  const count = r => '<label class="titles-edit-count" title="' + (r.set ? '套数' : '数量') + '">×<input type="number" class="titles-edit-num" min="1" max="' + escapeHtml(titlesData.count_max) + '" step="1" value="' + escapeHtml(r.count) + '"></label>';
-  const del = title => '<button class="dash-btn dash-btn-small" type="button" data-act="row-del" title="' + title + '"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">移除</span></button>';
-  const radio = (value, on, label) => '<label class="titles-eq" title="装备这个头衔"><input type="radio" name="titles-eq" value="' + value + '"' + (on ? ' checked' : '') + '><span>' + label + '</span></label>';
-  const rows = e.rows.map((r, i) => {
-    const c = titlesColor(r.set ? r.members[0].color : r.color);
-    const hex = escapeHtml(c.hex);
-    const head = '<div class="titles-edit-row' + (r.set ? ' titles-edit-set' : '') + '" data-row="' + i + '"><span class="titles-edit-idx">' + (i + 1) + '</span>';
-    if (r.set) {
-      return head + '<span class="titles-edit-kind">套装</span><span class="titles-edit-static" style="color:' + hex + '">' + escapeHtml(r.set) + '</span>' +
-        '<span class="titles-edit-lvl" style="--c:' + hex + '">' + escapeHtml(c.name + ' · ' + titlesCategory(r.members[0].category) + ' · ' + r.members.length + ' 个') + '</span>' +
-        count(r) + del('移除整个套装') +
-        '<div class="titles-edit-members" style="--c:' + hex + '">' + r.members.map((m, j) => radio(i + ':' + j, e.eq === r && e.eqName === m.name, escapeHtml(m.name))).join('') + '</div></div>';
-    }
-    const body = r.lib
-      ? '<span class="titles-edit-static" style="color:' + hex + '">' + escapeHtml(r.name) + '</span>' +
-        '<span class="titles-edit-lvl" style="--c:' + hex + '">' + escapeHtml(c.name + ' · ' + titlesCategory(r.category)) + '</span>'
-      : '<input class="titles-edit-name" type="text" maxlength="' + escapeHtml(titlesData.name_max) + '" placeholder="限定头衔名" autocomplete="off" spellcheck="false"' +
-          ' value="' + escapeHtml(r.name) + '" style="color:' + hex + '">' +
-        titlesSelect('color', 'titles-edit-color', r.color) + titlesSelect('category', 'titles-edit-category', r.category);
-    const tag = r.lib ? '' : '<span class="titles-tag-custom" title="不进头衔库，只在玩家本人的头衔列表里出现">限定</span>';
-    return head + radio(i, e.eq === r, '装备') + body + count(r) + tag + del('移除这个头衔') + '</div>';
-  }).join('');
-  const owned = new Set(e.rows.filter(r => !r.set).map(r => r.name.trim()));
-  const sets = new Set(e.rows.filter(r => r.set).map(r => r.set));
-  const avail = titlesPickOptions((kind, name) => kind === 'set' ? sets.has(name) : owned.has(name), '');
-  const picks = avail.length
-    ? '<option value="">从头衔库选择…</option>' + avail.join('')
-    : '<option value="">' + ((titlesData.library || []).length ? '头衔库里的头衔都已拥有' : '头衔库是空的') + '</option>';
-  const quick = '<div class="titles-quick-add">' +
-    '<select class="titles-quick-pick titles-level-select"' + (avail.length ? '' : ' disabled') + '>' + picks + '</select>' +
-    '<button class="dash-btn dash-btn-small" type="button" data-act="lib-pick"' + (avail.length ? '' : ' disabled') + '><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">添加</span></button>' +
-    '<button class="dash-btn dash-btn-small" type="button" data-act="row-add"><svg class="ui-icon btn-icon"><use href="#i-edit"/></svg><span class="btn-label">新增限定头衔</span></button>' +
-  '</div>';
+  if (!e.rows.includes(e.sel)) e.sel = null;
   /* 信息栏按已保存的数据显示,编辑中的草稿不算 */
   const saved = e.isNew ? null : titlesFindPlayer(e.openid);
   const eqTitle = saved && saved.titles.find(t => t.name === saved.equipped);
@@ -853,15 +900,63 @@ function titlesRenderModal() {
     '<div class="titles-modal-head">' + titlesHead(e, close, note, true) + '</div>' +
     '<div class="titles-modal-body">' +
       '<div class="titles-modal-info">' + info + '</div>' +
-      '<div class="titles-edit-rows">' + (rows || '<div class="titles-hint">还没有头衔，可从头衔库添加，或添加限定头衔</div>') + '</div>' +
-      (e.rows.length ? '<label class="titles-eq titles-eq-none"><input type="radio" name="titles-eq" value="-1"' + (e.eq ? '' : ' checked') + '><span>不装备头衔</span></label>' : '') +
-      quick +
+      (e.sel ? titlesRowBar(e.sel, e) : '<div class="titles-edit-bar titles-edit-bar-hint">' + (e.rows.length ? '点击头衔可以装备、修改数量或删除，保存后生效' : '还没有头衔，在下方搜索头衔库或限定库添加') + '</div>') +
+      '<div class="titles-edit-chips"></div>' +
+      '<div class="titles-edit-add">' +
+        '<span class="titles-search-wrap"><svg class="ui-icon btn-icon"><use href="#i-search"/></svg><input type="text" class="titles-edit-q" placeholder="搜索头衔名添加，限定头衔需先在限定库新建" autocomplete="off" spellcheck="false" value="' + escapeHtml(e.q) + '"></span>' +
+        '<div class="titles-edit-results" hidden></div>' +
+      '</div>' +
     '</div>' +
     '<div class="titles-modal-foot titles-edit-actions">' +
       '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + escapeHtml(msg[0]) + '</span>' +
       '<button class="dash-btn dash-btn-small" type="button" data-act="cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
       '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
     '</div>';
+  titlesRenderEditChips();
+  titlesRenderAddResults();
+}
+
+/* 只重绘胶囊那一块:改数量时操作栏里的输入框不丢焦点 */
+function titlesRenderEditChips() {
+  const e = titlesEditing;
+  const box = document.querySelector('#titles-modal .titles-edit-chips');
+  if (e && box) box.innerHTML = e.rows.map((r, i) => titlesRowChip(r, i, e)).join('');
+}
+
+/* 搜索候选:头衔库里没持有的头衔(套装整套一项,成员不单列)与限定库里没持有的头衔,名字或所在套装 / 系列的名字含关键词 */
+function titlesAddOptions(e) {
+  const q = e.q.trim().toLowerCase();
+  const has = s => !q || s.toLowerCase().includes(q);
+  const owned = new Set(e.rows.filter(r => !r.set).map(r => r.name));
+  const sets = new Set(e.rows.filter(r => r.set).map(r => r.set));
+  const groupOf = titlesGroupOf();
+  const out = [], seen = new Set();
+  for (const t of titlesData.library || []) {
+    const g = groupOf[t.name];
+    if (g && g.kind === 'set') {
+      if (!seen.has(g.name) && !sets.has(g.name) && (has(g.name) || g.titles.some(has))) out.push({set: g});
+      seen.add(g.name);
+    } else if (!owned.has(t.name) && (has(t.name) || (g && has(g.name)))) {
+      out.push({title: t, group: g || null});
+    }
+  }
+  for (const t of titlesData.limited || []) if (!owned.has(t.name) && has(t.name)) out.push({title: t, limited: true});
+  return out;
+}
+
+/* 搜索结果浮在搜索框下方,输入框有焦点时才显示 */
+function titlesRenderAddResults() {
+  const e = titlesEditing;
+  const box = document.querySelector('#titles-modal .titles-edit-results');
+  if (!e || !box) return;
+  e.options = e.searching ? titlesAddOptions(e) : [];
+  box.hidden = !e.searching;
+  box.innerHTML = e.options.length ? e.options.map((o, i) => {
+    const t = o.set || o.title;
+    const tag = o.set ? '套装 ' + o.set.titles.length + ' 个' : o.limited ? '限定' : o.group ? o.group.name : '';
+    return '<button type="button" class="titles-chip clickable titles-edit-result' + (o.limited ? ' custom' : '') + (o.set ? ' titles-group-chip' : '') + '" data-act="row-pick" data-idx="' + i + '"' +
+      (o.set ? ' data-set="' + escapeHtml(o.set.name) + '"' : '') + ' style="--c:' + escapeHtml(titlesColor(t.color).hex) + '">' + escapeHtml(t.name) + '<span class="titles-rarity">' + escapeHtml(titlesCategory(t.category) + (tag ? ' · ' + tag : '')) + '</span></button>';
+  }).join('') : '<div class="titles-hint">' + (e.q.trim() ? '没有匹配的头衔；限定头衔需先在限定库新建' : '头衔库和限定库里的头衔都已拥有') + '</div>';
 }
 
 /* 整套持有的套装合成一行(套数取成员里最少的,各成员原来的数量另存),其余头衔各一行 */
@@ -885,12 +980,14 @@ function titlesStartEdit(p, isNew) {
   const eq = rows.find(r => r.set ? r.members.some(m => m.name === p.equipped) : r.name === p.equipped) || null;
   titlesEditing = {
     openid: p.openid, name: p.name || '', avatar: p.avatar || '', isNew: !!isNew,
-    rows, eq, eqName: eq && eq.set ? p.equipped : null,
+    rows, eq, eqName: eq && eq.set ? p.equipped : null, sel: null, q: '', searching: false, options: [],
     dirty: false, msg: null,
   };
   titlesRenderModal();
-  const first = document.querySelector('#titles-modal .titles-quick-pick:not([disabled])') || document.querySelector('#titles-modal [data-act=row-add]');
-  if (first) first.focus();
+  if (!rows.length) {
+    const input = document.querySelector('#titles-modal .titles-edit-q');
+    if (input) input.focus();
+  }
 }
 
 async function titlesCloseEditor() {
@@ -904,18 +1001,14 @@ async function titlesSave(btn) {
   const e = titlesEditing;
   const max = titlesData.count_max;
   const num = v => /^\d+$/.test(String(v).trim()) ? Number(v) : NaN;
-  if (e.rows.some(r => !r.set && !r.name.trim())) {
-    titlesEditMsg('#titles-modal', e, '❌ 还有头衔没填名字', 'err');
-    return;
-  }
   if (e.rows.some(r => !(num(r.count) >= 1 && num(r.count) <= max))) {
     titlesEditMsg('#titles-modal', e, '❌ 数量应为 1–' + max + ' 的整数', 'err');
     return;
   }
-  /* 套装行展开成成员:套数没改过时各成员保留原来的数量,改过就都设成新的套数 */
+  /* 只传名字与数量,颜色分类跟随头衔库 / 限定库;套装行展开成成员,套数没改过时各成员保留原来的数量,改过就都设成新的套数 */
   const rows = e.rows.flatMap(r => r.set
-    ? r.members.map(m => ({name: m.name, color: m.color, category: m.category, count: String(r.count).trim() === r.count0 ? r.counts[m.name] : num(r.count)}))
-    : [{name: r.name.trim(), color: r.color, category: r.category, count: num(r.count)}]);
+    ? r.members.map(m => ({name: m.name, count: String(r.count).trim() === r.count0 ? r.counts[m.name] : num(r.count)}))
+    : [{name: r.name, count: num(r.count)}]);
   if (!rows.length) {
     if (e.isNew) {
       titlesEditMsg('#titles-modal', e, '❌ 至少添加一个头衔', 'err');
@@ -925,7 +1018,7 @@ async function titlesSave(btn) {
   }
   setBtnBusy(btn, '保存中……');
   try {
-    const data = await titlesPost(TITLES_SAVE_ROUTE, {openid: e.openid, titles: rows, equipped: e.eq ? (e.eq.set ? e.eqName : e.eq.name.trim()) : null});
+    const data = await titlesPost(TITLES_SAVE_ROUTE, {openid: e.openid, titles: rows, equipped: e.eq ? (e.eq.set ? e.eqName : e.eq.name) : null});
     if (data.success) {
       titlesEditing = null;
       titlesApplyData(data);
@@ -940,7 +1033,7 @@ async function titlesSave(btn) {
   }
 }
 
-/* 加一行后重排并重绘;头衔从无到有时默认装备这一个(套装装备第一个成员) */
+/* 加一行后重排;头衔从无到有时默认装备这一个(套装装备第一个成员) */
 function titlesAddRow(row) {
   const e = titlesEditing;
   e.rows.push(row);
@@ -950,7 +1043,6 @@ function titlesAddRow(row) {
     e.eqName = row.set ? row.members[0].name : null;
   }
   e.dirty = true;
-  titlesRenderModal();
 }
 
 /* 加一整套:已单独持有的成员并进这一行并保留各自的数量,装备着其中一个的改为装备套装里的它 */
@@ -959,9 +1051,9 @@ function titlesAddSet(s) {
   const lib = new Map((titlesData.library || []).map(t => [t.name, t]));
   const counts = {};
   e.rows = e.rows.filter(r => {
-    if (r.set || !s.titles.includes(r.name.trim())) return true;
-    counts[r.name.trim()] = Math.max(1, parseInt(r.count, 10) || 1);
-    if (e.eq === r) e.eqName = r.name.trim();
+    if (r.set || !s.titles.includes(r.name)) return true;
+    counts[r.name] = Math.max(1, parseInt(r.count, 10) || 1);
+    if (e.eq === r) e.eqName = r.name;
     return false;
   });
   for (const m of s.titles) counts[m] = counts[m] || 1;
@@ -971,34 +1063,54 @@ function titlesAddSet(s) {
   titlesAddRow(row);
 }
 
-async function titlesOnModalClick(ev) {
-  const btn = ev.target.closest('[data-act]');
+/* 选中搜索结果:加进草稿,清空搜索词,焦点留在搜索框里方便接着加 */
+function titlesPickAdd(o) {
   const e = titlesEditing;
-  if (!btn || btn.disabled || !e) return;
+  if (o.set) titlesAddSet(o.set);
+  else titlesAddRow({name: o.title.name, color: o.title.color, category: o.title.category, lib: !o.limited, count: '1'});
+  e.q = '';
+  e.msg = null;
+  titlesRenderModal();
+  const input = document.querySelector('#titles-modal .titles-edit-q');
+  if (input) input.focus();
+}
+
+async function titlesOnModalClick(ev) {
+  const e = titlesEditing;
+  if (!e) return;
+  const chip = ev.target.closest('.titles-edit-chips .titles-chip[data-row]');
+  if (chip) {
+    const r = e.rows[+chip.dataset.row];
+    e.sel = e.sel === r ? null : r;
+    titlesRenderModal();
+    return;
+  }
+  const btn = ev.target.closest('[data-act]');
+  if (!btn || btn.disabled) return;
   switch (btn.dataset.act) {
-    case 'lib-pick': {
-      const it = titlesPickItem(document.querySelector('#titles-modal .titles-quick-pick').value);
-      if (!it) {
-        titlesEditMsg('#titles-modal', e, '❌ 请先从头衔库选择一个头衔或套装', 'err');
-        return;
-      }
-      if (it.set) titlesAddSet(it.set);
-      else titlesAddRow({name: it.title.name, color: it.title.color, category: it.title.category, lib: true, count: '1'});
+    case 'row-pick': {
+      const o = e.options[+btn.dataset.idx];
+      if (o) titlesPickAdd(o);
       break;
     }
-    case 'row-add': {
-      const row = {name: '', color: (titlesData.colors[0] || TITLES_UNKNOWN_COLOR).name, category: (titlesData.categories[0] || {}).name || '', lib: false, count: '1'};
-      titlesAddRow(row);
-      const input = document.querySelector('#titles-modal [data-row="' + e.rows.indexOf(row) + '"] .titles-edit-name');
-      if (input) input.focus();
+    case 'row-eq': {
+      const r = e.sel;
+      const name = r.set ? r.members[+btn.dataset.eq].name : null;
+      const on = e.eq === r && e.eqName === name;
+      e.eq = on ? null : r;
+      e.eqName = on ? null : name;
+      e.dirty = true;
+      titlesRenderModal();
       break;
     }
     case 'row-del': {
-      const r = e.rows.splice(+btn.closest('.titles-edit-row').dataset.row, 1)[0];
+      const r = e.sel;
+      e.rows.splice(e.rows.indexOf(r), 1);
       if (e.eq === r) {
         e.eq = null;
         e.eqName = null;
       }
+      e.sel = null;
       e.dirty = true;
       titlesRenderModal();
       break;
@@ -1015,40 +1127,39 @@ async function titlesOnModalClick(ev) {
 function titlesOnModalInput(ev) {
   const e = titlesEditing;
   const t = ev.target;
-  const row = t.closest('.titles-edit-row');
-  if (!e || !row) return;
-  const r = e.rows[+row.dataset.row];
-  if (t.classList.contains('titles-edit-name')) r.name = t.value;
-  else if (t.classList.contains('titles-edit-num')) r.count = t.value;
-  else return;
-  e.dirty = true;
+  if (!e) return;
+  if (t.classList.contains('titles-edit-num') && e.sel) {
+    e.sel.count = t.value;
+    e.dirty = true;
+    titlesRenderEditChips();
+  } else if (t.classList.contains('titles-edit-q')) {
+    e.q = t.value;
+    e.searching = true;
+    titlesRenderAddResults();
+  }
 }
 
-function titlesOnModalChange(ev) {
+/* 搜索框拿到焦点就列出候选;回车加第一个 */
+function titlesOnModalFocus(ev) {
   const e = titlesEditing;
-  const t = ev.target;
-  if (!e) return;
-  const row = t.closest('.titles-edit-row');
-  if (t.classList.contains('titles-edit-color')) {
-    const r = e.rows[+row.dataset.row];
-    r.color = t.value;
-    const hex = titlesColor(r.color).hex;
-    row.querySelector('.titles-edit-name').style.color = hex;
-    t.style.setProperty('--c', hex);
-    e.dirty = true;
-  } else if (t.classList.contains('titles-edit-category')) {
-    e.rows[+row.dataset.row].category = t.value;
-    e.dirty = true;
-  } else if (t.classList.contains('titles-quick-pick')) {
-    const it = titlesPickItem(t.value);
-    t.style.setProperty('--c', it ? titlesColor(it.color).hex : '');
-  } else if (t.name === 'titles-eq') {
-    /* 头衔行的值是行号,套装成员是「行号:成员序号」,不装备是 -1 */
-    const [i, j] = t.value.split(':').map(Number);
-    e.eq = i >= 0 ? e.rows[i] : null;
-    e.eqName = e.eq && e.eq.set ? e.eq.members[j].name : null;
-    e.dirty = true;
-  }
+  if (!e || !ev.target.classList.contains('titles-edit-q')) return;
+  e.searching = true;
+  titlesRenderAddResults();
+}
+
+function titlesOnModalKey(ev) {
+  const e = titlesEditing;
+  if (!e || ev.key !== 'Enter' || !ev.target.classList.contains('titles-edit-q')) return;
+  ev.preventDefault();
+  if (e.options.length) titlesPickAdd(e.options[0]);
+}
+
+/* 点搜索框与结果以外的地方收起结果 */
+function titlesHideAddResults() {
+  const e = titlesEditing;
+  if (!e || !e.searching) return;
+  e.searching = false;
+  titlesRenderAddResults();
 }
 
 /* ──── 列表上的操作:打开编辑 / 删除 / 添加玩家(OpenID 或昵称) / 刷新 ──── */
@@ -1161,10 +1272,22 @@ async function titlesDelete(openid, btn) {
   }
 }
 
+/* 头衔库与玩家卡片上点胶囊:头衔打开头衔弹窗,套装 / 系列打开套装弹窗 */
+function titlesOpenChip(chip) {
+  document.getElementById('titles-set-pop').hidden = true;
+  if (chip.dataset.set) titlesOpenSet('', chip.dataset.set);
+  else titlesOpenTitle(chip.dataset.title, false);
+}
+
 async function titlesOnListClick(ev) {
   const who = ev.target.closest('.titles-name-pop');
   if (who) {
     titlesPopOpenid(ev, who.closest('.titles-card').dataset.openid);
+    return;
+  }
+  const chip = ev.target.closest('.titles-chip.clickable');
+  if (chip) {
+    titlesOpenChip(chip);
     return;
   }
   const btn = ev.target.closest('[data-act]');
@@ -1180,19 +1303,14 @@ async function titlesOnListClick(ev) {
   }
 }
 
-/* ──── 批量授予弹窗:头衔库或现填限定头衔,连续搜索、选中多位玩家 ──── */
+/* ──── 批量授予弹窗:头衔库 / 限定库的头衔或整套套装,连续搜索、选中多位玩家 ──── */
 
 function titlesOpenGrant() {
   titlesHideResults();
   titlesShowMsg('');
-  const lib = titlesData.library || [];
-  titlesGrant = {
-    mode: lib.length ? 'lib' : 'custom', pick: '',
-    name: '', color: (titlesData.colors[0] || TITLES_UNKNOWN_COLOR).name, category: (titlesData.categories[0] || {}).name || '',
-    q: '', results: [], players: [], msg: null,
-  };
+  titlesGrant = {pick: '', q: '', results: [], players: [], msg: null};
   titlesRenderGrant();
-  const first = document.querySelector('#titles-grant .titles-grant-pick, #titles-grant .titles-grant-name');
+  const first = document.querySelector('#titles-grant .titles-grant-pick');
   if (first) first.focus();
 }
 
@@ -1203,16 +1321,11 @@ async function titlesCloseGrant() {
   titlesRenderGrant();
 }
 
-/* 要授予的:头衔库里选中的头衔或套装,或现填的限定头衔;返回 {title: 提交的 title, names: 涉及的头衔名},还没选好返回 null */
+/* 要授予的:选中的头衔或套装;返回 {title: 提交的 title, names: 涉及的头衔名},还没选好返回 null */
 function titlesGrantTitle() {
-  const g = titlesGrant;
-  if (g.mode === 'lib') {
-    const it = titlesPickItem(g.pick);
-    if (!it) return null;
-    return it.set ? {title: {set: it.set.name}, names: it.set.titles} : {title: it.title, names: [it.title.name]};
-  }
-  const name = g.name.trim();
-  return name ? {title: {name, color: g.color, category: g.category}, names: [name]} : null;
+  const it = titlesPickItem(titlesGrant.pick);
+  if (!it) return null;
+  return it.set ? {title: {set: it.set.name}, names: it.set.titles} : {title: {name: it.title.name}, names: [it.title.name]};
 }
 
 function titlesRenderGrant() {
@@ -1224,23 +1337,16 @@ function titlesRenderGrant() {
     box.innerHTML = '';
     return;
   }
-  const lib = titlesData.library || [];
-  const mode = (m, label, off) => '<label class="titles-eq"><input type="radio" name="titles-grant-mode" value="' + m + '"' + (g.mode === m ? ' checked' : '') + (off ? ' disabled' : '') + '><span>' + label + '</span></label>';
   const picked = titlesPickItem(g.pick);
-  const what = g.mode === 'lib'
-    ? '<select class="titles-grant-pick titles-level-select" style="--c:' + escapeHtml(picked ? titlesColor(picked.color).hex : '') + '">' +
-        '<option value="">从头衔库选择…</option>' + titlesPickOptions(() => false, g.pick).join('') +
-      '</select>'
-    : '<input type="text" class="titles-grant-name" maxlength="' + escapeHtml(titlesData.name_max) + '" placeholder="限定头衔名" autocomplete="off" spellcheck="false"' +
-        ' value="' + escapeHtml(g.name) + '" style="color:' + escapeHtml(titlesColor(g.color).hex) + '">' +
-      titlesSelect('color', 'titles-grant-color', g.color) + titlesSelect('category', 'titles-grant-category', g.category);
+  const what = '<select class="titles-grant-pick titles-level-select" style="--c:' + escapeHtml(picked ? titlesColor(picked.color).hex : '') + '">' +
+    '<option value="">从头衔库或限定库选择…</option>' + titlesPickOptions(() => false, g.pick).join('') + '</select>';
   const msg = g.msg || ['', 'info'];
   box.innerHTML =
     '<div class="titles-modal-head titles-grant-head"><span class="titles-grant-heading">批量授予头衔</span>' +
       '<button class="titles-modal-close" type="button" data-act="grant-cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button></div>' +
     '<div class="titles-modal-body">' +
       '<div class="titles-grant-sec">' +
-        '<div class="titles-grant-label">头衔' + mode('lib', '头衔库', !lib.length) + mode('custom', '限定头衔') + '</div>' +
+        '<div class="titles-grant-label">头衔</div>' +
         '<div class="titles-grant-row">' + what + '</div>' +
       '</div>' +
       '<div class="titles-grant-sec">' +
@@ -1334,7 +1440,7 @@ async function titlesGrantSave(btn) {
   const g = titlesGrant;
   const t = titlesGrantTitle();
   if (!t) {
-    titlesEditMsg('#titles-grant', g, g.mode === 'lib' ? '❌ 请先从头衔库选择一个头衔或套装' : '❌ 请填写限定头衔名', 'err');
+    titlesEditMsg('#titles-grant', g, '❌ 请先选择一个头衔或套装', 'err');
     return;
   }
   if (!g.players.length) {
@@ -1391,34 +1497,17 @@ function titlesOnGrantInput(ev) {
   const g = titlesGrant;
   const t = ev.target;
   if (!g) return;
-  if (t.classList.contains('titles-grant-q')) {
-    g.q = t.value;
-  } else if (t.classList.contains('titles-grant-name')) {
-    g.name = t.value;
-    titlesRenderGrantPlayers();
-  }
+  if (t.classList.contains('titles-grant-q')) g.q = t.value;
 }
 
 function titlesOnGrantChange(ev) {
   const g = titlesGrant;
   const t = ev.target;
-  if (!g) return;
-  if (t.name === 'titles-grant-mode') {
-    g.mode = t.value;
-    titlesRenderGrant();
-  } else if (t.classList.contains('titles-grant-pick')) {
-    g.pick = t.value;
-    const it = titlesPickItem(t.value);
-    t.style.setProperty('--c', it ? titlesColor(it.color).hex : '');
-    titlesRenderGrantPlayers();
-  } else if (t.classList.contains('titles-grant-color')) {
-    g.color = t.value;
-    const hex = titlesColor(g.color).hex;
-    t.style.setProperty('--c', hex);
-    document.querySelector('#titles-grant .titles-grant-name').style.color = hex;
-  } else if (t.classList.contains('titles-grant-category')) {
-    g.category = t.value;
-  }
+  if (!g || !t.classList.contains('titles-grant-pick')) return;
+  g.pick = t.value;
+  const it = titlesPickItem(t.value);
+  t.style.setProperty('--c', it ? titlesColor(it.color).hex : '');
+  titlesRenderGrantPlayers();
 }
 
 /* ──── 套装与系列:头衔库里点胶囊编辑,头衔库右侧按钮新建(成员从头衔库里挑同色同分类的,一个头衔只属于一个套装 / 系列) ──── */
@@ -1778,7 +1867,12 @@ window.addEventListener('DOMContentLoaded', () => {
   const modal = document.getElementById('titles-modal');
   modal.addEventListener('click', titlesOnModalClick);
   modal.addEventListener('input', titlesOnModalInput);
-  modal.addEventListener('change', titlesOnModalChange);
+  modal.addEventListener('focusin', titlesOnModalFocus);
+  modal.addEventListener('keydown', titlesOnModalKey);
+  /* 点搜索框与结果以外的地方收起结果 */
+  modal.addEventListener('mousedown', ev => {
+    if (!ev.target.closest('.titles-edit-add')) titlesHideAddResults();
+  });
   const backdrop = document.getElementById('titles-modal-backdrop');
   /* 点弹窗外的遮罩 = 关闭(有未保存的修改先确认) */
   backdrop.addEventListener('mousedown', ev => {
@@ -1796,6 +1890,15 @@ window.addEventListener('DOMContentLoaded', () => {
     if (ev.target === grantBackdrop) titlesCloseGrant();
   });
   document.getElementById('titles-grant-open').addEventListener('click', titlesOpenGrant);
+  const title = document.getElementById('titles-title');
+  title.addEventListener('click', titlesOnTitleClick);
+  title.addEventListener('input', titlesOnTitleInput);
+  title.addEventListener('change', titlesOnTitleChange);
+  title.addEventListener('keydown', titlesOnTitleKey);
+  const titleBackdrop = document.getElementById('titles-title-backdrop');
+  titleBackdrop.addEventListener('mousedown', ev => {
+    if (ev.target === titleBackdrop) titlesCloseTitle();
+  });
   const set = document.getElementById('titles-set');
   set.addEventListener('click', titlesOnSetClick);
   set.addEventListener('input', titlesOnSetInput);
@@ -1821,9 +1924,11 @@ window.addEventListener('DOMContentLoaded', () => {
     document.getElementById('titles-pop').hidden = true;
     document.getElementById('titles-set-pop').hidden = true;
     if (!document.getElementById('titles-add-results').hidden) titlesHideResults();
-    if (!titlesEditing && !titlesGrant && !titlesSetEdit && !titlesDrawEdit) return;
+    if (!titlesEditing && !titlesGrant && !titlesSetEdit && !titlesDrawEdit && !titlesTitleEdit) return;
     if (!document.getElementById('dash-modal-backdrop').classList.contains('hidden')) return;
-    if (titlesDrawEdit) titlesCloseDraw();
+    if (titlesEditing && titlesEditing.searching) titlesHideAddResults();
+    else if (titlesDrawEdit) titlesCloseDraw();
+    else if (titlesTitleEdit) titlesCloseTitle();
     else if (titlesSetEdit) titlesCloseSet();
     else if (titlesGrant) titlesCloseGrant();
     else titlesCloseEditor();
@@ -1836,23 +1941,16 @@ window.addEventListener('DOMContentLoaded', () => {
     document.getElementById('titles-' + kind + '-add').addEventListener('click', () => titlesOpenPresetEditor(kind, true));
     document.getElementById('titles-' + kind + '-edit').addEventListener('click', () => titlesOpenPresetEditor(kind, false));
   }
-  const libBox = document.getElementById('titles-lib-editor');
-  libBox.addEventListener('click', titlesOnLibClick);
-  document.getElementById('titles-lib-top-actions').addEventListener('click', titlesOnLibClick);
-  libBox.addEventListener('input', titlesOnLibInput);
-  libBox.addEventListener('change', titlesOnLibChange);
   document.getElementById('titles-lib-toggle').addEventListener('click', () => {
     titlesLibOpen = !titlesLibOpen;
     titlesRenderLibrary();
   });
   document.getElementById('titles-lib-body').addEventListener('click', ev => {
-    const chip = ev.target.closest('.titles-group-chip');
-    if (!chip) return;
-    document.getElementById('titles-set-pop').hidden = true;
-    titlesOpenSet('', chip.dataset.set);
+    const chip = ev.target.closest('.titles-chip.clickable');
+    if (chip) titlesOpenChip(chip);
   });
-  document.getElementById('titles-lib-add').addEventListener('click', () => titlesOpenLibEditor(true));
-  document.getElementById('titles-lib-edit').addEventListener('click', () => titlesOpenLibEditor(false));
+  document.getElementById('titles-lib-add').addEventListener('click', () => titlesOpenTitle('', false));
+  document.getElementById('titles-limited-add').addEventListener('click', () => titlesOpenTitle('', true));
   document.getElementById('titles-search').addEventListener('input', titlesRender);
   document.getElementById('titles-refresh').addEventListener('click', titlesRefresh);
   document.getElementById('titles-add').addEventListener('click', titlesAdd);

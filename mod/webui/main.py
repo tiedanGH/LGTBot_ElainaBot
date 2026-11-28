@@ -185,7 +185,8 @@ _TITLES_SAVE_ROUTE       = '/api/ext/lgtbot/titles/save'
 _TITLES_DELETE_ROUTE     = '/api/ext/lgtbot/titles/delete'
 _TITLES_COLORS_ROUTE     = '/api/ext/lgtbot/titles/colors'
 _TITLES_CATEGORIES_ROUTE = '/api/ext/lgtbot/titles/categories'
-_TITLES_LIBRARY_ROUTE    = '/api/ext/lgtbot/titles/library'
+_TITLES_TITLE_ROUTE      = '/api/ext/lgtbot/titles/title'
+_TITLES_TITLE_DELETE_ROUTE = '/api/ext/lgtbot/titles/title_delete'
 _TITLES_GRANT_ROUTE      = '/api/ext/lgtbot/titles/grant'
 _TITLES_SETS_ROUTE       = '/api/ext/lgtbot/titles/sets'
 _TITLES_DRAW_ROUTE       = '/api/ext/lgtbot/titles/draw'
@@ -341,7 +342,8 @@ def _render_html() -> str:
                      .replace('__TITLES_DELETE_ROUTE__', _TITLES_DELETE_ROUTE)
                      .replace('__TITLES_COLORS_ROUTE__', _TITLES_COLORS_ROUTE)
                      .replace('__TITLES_CATEGORIES_ROUTE__', _TITLES_CATEGORIES_ROUTE)
-                     .replace('__TITLES_LIBRARY_ROUTE__', _TITLES_LIBRARY_ROUTE)
+                     .replace('__TITLES_TITLE_ROUTE__', _TITLES_TITLE_ROUTE)
+                     .replace('__TITLES_TITLE_DELETE_ROUTE__', _TITLES_TITLE_DELETE_ROUTE)
                      .replace('__TITLES_GRANT_ROUTE__', _TITLES_GRANT_ROUTE)
                      .replace('__TITLES_SETS_ROUTE__', _TITLES_SETS_ROUTE)
                      .replace('__TITLES_DRAW_ROUTE__', _TITLES_DRAW_ROUTE))
@@ -598,7 +600,8 @@ def register():
     web_pages.register_route('POST', _TITLES_DELETE_ROUTE, page_titles.delete_handler, auth=True)
     web_pages.register_route('POST', _TITLES_COLORS_ROUTE, page_titles.colors_handler, auth=True)
     web_pages.register_route('POST', _TITLES_CATEGORIES_ROUTE, page_titles.categories_handler, auth=True)
-    web_pages.register_route('POST', _TITLES_LIBRARY_ROUTE, page_titles.library_handler, auth=True)
+    web_pages.register_route('POST', _TITLES_TITLE_ROUTE, page_titles.title_handler, auth=True)
+    web_pages.register_route('POST', _TITLES_TITLE_DELETE_ROUTE, page_titles.title_delete_handler, auth=True)
     web_pages.register_route('POST', _TITLES_GRANT_ROUTE, page_titles.grant_handler, auth=True)
     web_pages.register_route('POST', _TITLES_SETS_ROUTE, page_titles.sets_handler, auth=True)
     web_pages.register_route('POST', _TITLES_DRAW_ROUTE, page_titles.draw_handler, auth=True)
@@ -645,7 +648,8 @@ def unregister():
     web_pages.unregister_route('POST', _TITLES_DELETE_ROUTE)
     web_pages.unregister_route('POST', _TITLES_COLORS_ROUTE)
     web_pages.unregister_route('POST', _TITLES_CATEGORIES_ROUTE)
-    web_pages.unregister_route('POST', _TITLES_LIBRARY_ROUTE)
+    web_pages.unregister_route('POST', _TITLES_TITLE_ROUTE)
+    web_pages.unregister_route('POST', _TITLES_TITLE_DELETE_ROUTE)
     web_pages.unregister_route('POST', _TITLES_GRANT_ROUTE)
     web_pages.unregister_route('POST', _TITLES_SETS_ROUTE)
     web_pages.unregister_route('POST', _TITLES_DRAW_ROUTE)

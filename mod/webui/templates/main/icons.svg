@@ -185,6 +185,9 @@
     <path d="M12 3a13.6 13.6 0 0 1 0 18 13.6 13.6 0 0 1 0-18z"/>
   </symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 4.6v14.8M4.6 12h14.8"/></symbol>
+  <symbol id="i-plus-square" viewBox="0 0 24 24">
+    <rect x="3.6" y="3.6" width="16.8" height="16.8" rx="3.8"/><path d="M12 8v8M8 12h8"/>
+  </symbol>
   <symbol id="i-signal" viewBox="0 0 24 24">
     <path d="M4.4 19.4v-3.6M9.5 19.4v-7M14.6 19.4v-10.6M19.7 19.4V4.6"/>
   </symbol>

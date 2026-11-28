@@ -71,11 +71,12 @@ def _collect_sources() -> list[tuple[str, str, str]]:
         ('data/sponsors.txt',         os.path.join(boot.DATA_DIR, 'sponsors.txt'),         'plain'),
         # 游戏开关的停用名单
         ('data/games_disabled.json',  os.path.join(boot.DATA_DIR, 'games_disabled.json'),  'plain'),
-        # 玩家头衔:玩家头衔 + 颜色 + 分类 + 头衔库 + 套装与系列 + 抽取配置
+        # 玩家头衔:玩家头衔 + 颜色 + 分类 + 头衔库 + 限定库 + 套装与系列 + 抽取配置
         ('data/titles/titles.json',     os.path.join(boot.DATA_DIR, 'titles', 'titles.json'),     'plain'),
         ('data/titles/colors.json',     os.path.join(boot.DATA_DIR, 'titles', 'colors.json'),     'plain'),
         ('data/titles/categories.json', os.path.join(boot.DATA_DIR, 'titles', 'categories.json'), 'plain'),
         ('data/titles/library.json',    os.path.join(boot.DATA_DIR, 'titles', 'library.json'),    'plain'),
+        ('data/titles/limited.json',    os.path.join(boot.DATA_DIR, 'titles', 'limited.json'),    'plain'),
         ('data/titles/sets.json',       os.path.join(boot.DATA_DIR, 'titles', 'sets.json'),       'plain'),
         ('data/titles/draw.json',       os.path.join(boot.DATA_DIR, 'titles', 'draw.json'),       'plain'),
     ]

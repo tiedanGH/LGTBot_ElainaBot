@@ -36,7 +36,7 @@ HOST = 'A1B2C3D4E5F60718293A4B5C6D7E8F90'
 def _titles_files(tmp_path, monkeypatch):
     """每个用例一份独立的数据目录。"""
     for attr, name, kind in (('_players', 'titles.json', dict), ('_colors', 'colors.json', list), ('_categories', 'categories.json', list),
-                             ('_library', 'library.json', list), ('_sets', 'sets.json', list), ('_draw', 'draw.json', dict),
+                             ('_library', 'library.json', list), ('_limited', 'limited.json', list), ('_sets', 'sets.json', list), ('_draw', 'draw.json', dict),
                              ('_draw_counts', 'draw_counts.json', dict)):
         monkeypatch.setattr(titles, attr, titles._JsonFile(str(tmp_path / name), kind))
     callbacks._title_mark.kind = ''
@@ -134,7 +134,9 @@ def test_grant_uses_the_library_style_skips_holders_and_equips_first_titles():
     assert err is None and res == {'title': _t('萌新', '紫'), 'kind': 'title', 'custom': False, 'granted': [U1, U3], 'equipped': [U3], 'held': [U2]}
     assert titles.get(U1) == {'titles': [_t('铁蛋', '红'), _t('萌新', '紫')], 'equipped': None}
     assert titles.get(U3) == {'titles': [_t('萌新', '紫')], 'equipped': '萌新'}
-    res, err = titles.grant([U1], _t(' 限定 ', '粉'))
+    assert titles.grant([U1], {'name': '限定'}) == (None, '头衔不存在，请刷新后再选')         # 限定头衔要先在限定库里新建
+    assert titles.save_title({'orig': '', 'limited': True, 'name': '限定', 'color': '粉', 'category': '长期'})[1] is None
+    res, err = titles.grant([U1], {'name': ' 限定 '})
     assert err is None and res['custom'] and res['title'] == _t('限定', '粉') and res['equipped'] == []
     assert titles.get(U1)['titles'][-1] == _t('限定', '粉')
     res, _ = titles.grant([U1, U2, U3], _t('萌新'))
@@ -252,7 +254,10 @@ def test_style_in_use_cannot_be_deleted():
     # 删掉又新建同名颜色:头衔挂到新颜色上,不算失去颜色
     assert titles.set_colors(rest + [{'name': '红', 'hex': '#000000'}]) is None
     assert titles.render(_t('A', '红')) == '$\\textcolor{#000000}{\\text{A}}$'
-    titles.set_record(U1, [_t('A', '蓝')], None)
+    # 限定头衔跟随限定库:库里改掉颜色或删掉才不再占用
+    assert titles.save_title({'orig': 'A', 'limited': True, 'name': 'A', 'color': '蓝', 'category': '长期'})[1] is None
+    assert titles.delete_title('B')[1] is None
+    assert titles.get(U1)['titles'] == [_t('A', '蓝')]
     assert titles.set_colors([r for r in _rows('color') if r['name'] != '红']) is None
     assert all(c['name'] != '红' for c in titles.colors())
 
@@ -326,21 +331,74 @@ def test_library_titles_follow_the_library_style_and_name():
     titles.set_record(U2, [_t('金牌', '绿')], None)
     rows = _lib_rows()
     rows[_pos(rows, '开发者')].update(name='主创', color='红', category='活动')     # 开发者 → 主创,改颜色分类
-    rows.append(_lib('金牌', '粉'))                               # 与 U2 的限定头衔同名:并入库内
+    assert titles.set_library(rows + [_lib('金牌', '粉')]) == '头衔「金牌」已在限定库里'     # 限定库里的要改成库内头衔才行
     assert titles.set_library(rows) is None
+    assert titles.save_title({'orig': '金牌', 'limited': False, 'name': '金牌', 'color': '粉', 'category': '长期'})[1] is None
     assert titles.get(U1) == {'titles': [_t('主创', '红', '活动'), _t('自创', '蓝')], 'equipped': '主创'}
     assert titles.get(U2)['titles'] == [_t('金牌', '粉')]
-    # 删掉库里的头衔:持有者照常保留,成为限定头衔
+    # 删掉库里的头衔:有人持有时移进限定库,持有者照常保留
     assert titles.set_library([r for r in _lib_rows() if r['name'] != '主创']) is None
-    assert titles.get(U1)['titles'][0] == _t('主创', '红', '活动')
+    assert titles.get(U1)['titles'][0] == _t('主创', '红', '活动') and titles.limited() == [_t('自创', '蓝'), _t('主创', '红', '活动')]
     assert titles.board(U1)['custom'] == [_t('自创', '蓝'), _t('主创', '红', '活动')]     # 限定头衔也先分类再颜色
 
 
 def test_library_rename_onto_a_held_name_keeps_one_title():
     titles.set_library([_lib('B')])
-    titles.set_record(U1, [_t('A', '紫'), _t('B')], 'B')
-    assert titles.set_library([_lib('A', '红', orig='B')]) is None
-    assert titles.get(U1) == {'titles': [_t('A', '红')], 'equipped': 'A'}
+    titles.set_record(U1, [_t('A', '紫'), _t('B')], 'B')                  # A 不在头衔库,记进限定库
+    assert titles.set_library([_lib('A', '红', orig='B')]) == '头衔「A」已在限定库里'
+    # 两个库里都没有的同名头衔(手改的数据):改名撞上时只留一个
+    titles._players.save({U1: {'titles': [_t('C', '紫'), _t('B')], 'equipped': 'B'}})
+    assert titles.set_library([_lib('C', '红', orig='B')]) is None
+    assert titles.get(U1) == {'titles': [_t('C', '红')], 'equipped': 'C'}
+
+
+def test_limited_library_is_built_once_from_custom_titles_players_hold():
+    titles._library.save([_t('库内')])
+    titles._players.save({U1: {'titles': [_t('库内'), _t('限定甲', '粉')], 'equipped': None}, U2: {'titles': [_t('限定甲', '红'), _t('限定乙', '紫')], 'equipped': None}})
+    assert titles.limited() == [_t('限定甲', '粉'), _t('限定乙', '紫')]        # 同名的取第一个人的颜色分类
+    assert titles._limited.load() == [_t('限定甲', '粉'), _t('限定乙', '紫')]
+    titles._players.save({U1: {'titles': [_t('新来的', '蓝')], 'equipped': None}})
+    assert titles.limited() == [_t('限定甲', '粉'), _t('限定乙', '紫')]        # 建过一次就不再从玩家那里补
+
+
+def test_add_titles_adds_a_whole_batch_or_nothing():
+    titles.set_library([_lib('A')])
+    titles._players.save({U1: {'titles': [_t('旧', '红')], 'equipped': None}})              # 两个库里都没有的旧数据
+    for rows, limited in (([], False), ([_t('B')], 1), ([_t('B'), _t('B')], False), ([_t('A')], True), ([_t('B'), _t('C', '金')], False)):
+        assert titles.add_titles(rows, limited)[1], rows
+    assert [t['name'] for t in titles.library()] == ['A'] and titles.limited() == []      # 有一个不合法就都不写
+    assert titles.add_titles([_t('B'), _t('C', '紫')], False) == ([_t('B'), _t('C', '紫')], None)
+    assert titles.add_titles([_t('旧', '粉'), _t('D')], True)[1] is None
+    assert titles.limited() == [_t('旧', '粉'), _t('D')]
+    assert titles.get(U1)['titles'] == [_t('旧', '粉')]                                    # 玩家手里的同名头衔改用新头衔的颜色分类
+
+
+def test_save_title_moves_between_libraries_and_delete_follows_the_kind():
+    titles.set_categories(_rows('category') + [{'name': '活动'}])
+    assert titles.save_title({'orig': '', 'limited': False, 'name': 'A', 'color': '蓝', 'category': '长期'}) == ({'before': None, 'after': dict(_t('A'), limited=False)}, None)
+    assert titles.save_title({'orig': '', 'limited': True, 'name': 'A', 'color': '蓝', 'category': '长期'})[1] == '头衔「A」已存在'
+    assert titles.save_title({'orig': '', 'limited': True, 'name': 'L', 'color': '粉', 'category': '活动'})[1] is None
+    for bad in ({'orig': '', 'limited': 1, 'name': 'X', 'color': '蓝', 'category': '长期'}, {'orig': '', 'name': 'X', 'color': '金', 'category': '长期'}, {'orig': '没有', 'name': 'X', 'color': '蓝', 'category': '长期'}):
+        assert titles.save_title(bad)[1], bad
+    titles.set_record(U1, [_t('A'), _t('L')], 'L')
+    # 头衔库 → 限定库:持有者照常保留,改名、改颜色分类跟着同步
+    res, err = titles.save_title({'orig': 'A', 'limited': True, 'name': 'A2', 'color': '红', 'category': '长期'})
+    assert err is None and res['before'] == dict(_t('A'), limited=False) and res['after'] == dict(_t('A2', '红'), limited=True)
+    assert titles.library() == [] and [t['name'] for t in titles.limited()] == ['A2', 'L']
+    assert titles.get(U1)['titles'] == [_t('A2', '红'), _t('L', '粉', '活动')]
+    # 套装 / 系列的成员不能移进限定库,颜色分类也须与其他成员一致;不能与套装同名;改名同步到套装
+    titles.set_library([_lib('B'), _lib('C')])
+    assert titles.set_sets([{'name': '星月', 'kind': 'set', 'titles': ['B', 'C']}]) is None
+    assert '先把它移出套装' in titles.save_title({'orig': 'B', 'limited': True, 'name': 'B', 'color': '蓝', 'category': '长期'})[1]
+    assert '颜色和分类须与其他成员一致' in titles.save_title({'orig': 'B', 'limited': False, 'name': 'B', 'color': '红', 'category': '长期'})[1]
+    assert titles.save_title({'orig': '', 'limited': True, 'name': '星月', 'color': '蓝', 'category': '长期'})[1] == '头衔「星月」和套装重名'
+    assert titles.save_title({'orig': 'B', 'limited': False, 'name': 'B2', 'color': '蓝', 'category': '长期'})[1] is None
+    assert titles.sets()[0]['titles'] == ['B2', 'C']
+    # 删除:套装成员不能删;限定库的连同持有者手里的一起删,装备着的卸下
+    assert '先把它移出套装' in titles.delete_title('B2')[1]
+    assert titles.delete_title('L') == ({'title': dict(_t('L', '粉', '活动'), limited=True), 'held': 1, 'moved': False}, None)
+    assert titles.get(U1) == {'titles': [_t('A2', '红')], 'equipped': None}
+    assert titles.delete_title('L') == (None, '头衔已被删除，请刷新后再操作')
 
 
 def test_styles_used_by_the_library_cannot_be_deleted_and_renames_reach_it():

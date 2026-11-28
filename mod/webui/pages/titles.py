@@ -1,11 +1,11 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""「头衔系统」标签 —— 颜色、分类与头衔库的新增 / 编辑 / 排序,套装与系列,头衔抽取配置,全部玩家持有的头衔与当前装备的查看、编辑、装备与删除,头衔批量授予。
+"""「头衔系统」标签 —— 颜色、分类的新增 / 编辑 / 排序,头衔库与限定库的头衔新增 / 编辑 / 删除,套装与系列,头衔抽取配置,全部玩家持有的头衔与当前装备的查看、编辑、装备与删除,头衔批量授予。
 
 Python 侧职责:
   · ``TAB_HTML`` / ``TAB_CSS`` / ``TAB_JS`` 从 ``templates/titles/`` 加载
-  · ``get_data()`` 首屏 payload(颜色 + 分类 + 头衔库 + 全部玩家记录,昵称 / 头像经 userinfo 门面查)
-  · ``list`` / ``lookup`` / ``search`` / ``save`` / ``delete`` / ``colors`` / ``categories`` / ``library`` / ``grant`` / ``sets`` / ``draw`` 十一条真路由(``*_handler``);改动类接口都回完整 payload,前端整页重绘
+  · ``get_data()`` 首屏 payload(颜色 + 分类 + 头衔库 + 限定库 + 全部玩家记录,昵称 / 头像经 userinfo 门面查)
+  · ``list`` / ``lookup`` / ``search`` / ``save`` / ``delete`` / ``colors`` / ``categories`` / ``title`` / ``title_delete`` / ``grant`` / ``sets`` / ``draw`` 十二条真路由(``*_handler``);改动类接口都回完整 payload,前端整页重绘
 
 数据读写与校验都在 ``users.titles``,这里只做请求解析、审计与组装。
 """
@@ -44,6 +44,7 @@ def _payload() -> dict:
         'colors': titles.colors(),
         'categories': titles.categories(),
         'library': titles.library(),
+        'limited': titles.limited(),
         'sets': titles.sets(),
         'draw': titles.draw_config(),
         'draw_limit_max': titles.DRAW_LIMIT_MAX,
@@ -99,17 +100,6 @@ def _presets_diff(before: list, after: list, origs: list) -> str:
 
 def _title_label(t: dict) -> str:
     return f'「{t["name"]} · {t["color"]} · {t["category"]}」'
-
-
-def _library_diff(before: list, rows: list) -> str:
-    """头衔库审计详情:新增 / 删除 / 修改;``rows`` 是已通过校验的请求行(``orig`` 为原名,新增的为空)。"""
-    b = {t['name']: t for t in before}
-    pairs = [(r.get('orig') or '', {'name': r['name'].strip(), 'color': r['color'], 'category': r['category']}) for r in rows]
-    origs = {o for o, _ in pairs}
-    parts = [_join('新增', [_title_label(t) for o, t in pairs if o not in b]),
-             _join('删除', [_title_label(t) for n, t in b.items() if n not in origs]),
-             _join('修改', [f'{_title_label(b[o])} → {_title_label(t)}' for o, t in pairs if o in b and b[o] != t])]
-    return '；'.join(p for p in parts if p) or '无变化'
 
 
 def _set_label(s: dict) -> str:
@@ -176,15 +166,21 @@ async def search_handler(request) -> 'web.Response':
 
 
 async def save_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/titles/save`` body ``{openid, titles: [{name, color, category, count?}], equipped}``。
+    """``POST /api/ext/lgtbot/titles/save`` body ``{openid, titles: [{name, count?}], equipped}``。
 
-    整份覆盖该玩家持有的头衔与当前装备,头衔清空等于删除记录;校验不过时原样回 ``titles.set_record`` 的原因,不写盘;内容没变不记审计。
+    整份覆盖该玩家持有的头衔与当前装备,头衔清空等于删除记录;颜色分类跟随头衔库 / 限定库,头衔须在两个库里(玩家原本就有的除外),限定头衔要先在限定库里新建
+    校验不过时原样回 ``titles.set_record`` 的原因,不写盘;内容没变不记审计。
     """
     body = await _json_body(request)
     if body is None:
         return _fail('请求体不是 JSON 对象')
     openid = str(body.get('openid') or '').strip()
     before = titles.get(openid)
+    known = {t['name'] for t in titles.library() + titles.limited() + (before or {}).get('titles', [])}
+    if isinstance(body.get('titles'), list):
+        bad = next((t['name'].strip() for t in body['titles'] if isinstance(t, dict) and isinstance(t.get('name'), str) and t['name'].strip() not in known), None)
+        if bad:
+            return _fail(f'头衔「{bad}」不在头衔库或限定库里，请刷新后再保存')
     err = titles.set_record(openid, body.get('titles'), body.get('equipped'))
     if err:
         return _fail(err)
@@ -232,20 +228,49 @@ async def categories_handler(request) -> 'web.Response':
     return await _presets_handler(request, 'categories', '分类', titles.categories, titles.set_categories)
 
 
-async def library_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/titles/library`` body ``{library: [{orig?, name, color, category}]}`` —— 整份覆盖头衔库,不带 orig 的行是新增;内容没变不记审计。"""
+def _where(t: dict) -> str:
+    return '限定库' if t['limited'] else '头衔库'
+
+
+async def title_handler(request) -> 'web.Response':
+    """``POST /api/ext/lgtbot/titles/title`` body ``{orig, limited, name, color, category}`` 或 ``{limited, titles: [{name, color, category}]}`` —— 新增 / 编辑一个头衔(``orig`` 为空是新增),或一次新增多个;``limited`` 决定放进头衔库还是限定库,编辑时可在两个库之间移动;改动同步给持有者,内容没变不记审计。"""
     body = await _json_body(request)
     if body is None:
         return _fail('请求体不是 JSON 对象')
-    rows = body.get('library')
-    before = titles.library()
-    err = titles.set_library(rows)
+    if 'titles' in body:
+        added, err = titles.add_titles(body.get('titles'), body.get('limited'))
+        if err:
+            return _fail(err)
+        audit.record('title', f'编辑{"限定库" if body["limited"] else "头衔库"}', _join('新增', [_title_label(t) for t in added]))
+        return web.json_response({'success': True, 'message': f'已新增 {len(added)} 个', 'added': len(added), **_payload()})
+    res, err = titles.save_title(body)
     if err:
         return _fail(err)
-    diff = _library_diff(before, rows)
-    if diff != '无变化':
-        audit.record('title', '编辑头衔库', diff)
-    return web.json_response({'success': True, 'message': '头衔库已保存', **_payload()})
+    b, a = res['before'], res['after']
+    if b is None:
+        audit.record('title', f'编辑{_where(a)}', f'新增 {_title_label(a)}')
+    elif b != a:
+        moved = f'从{_where(b)}移到{_where(a)}' if b['limited'] != a['limited'] else ''
+        if _title_label(b) == _title_label(a):
+            detail = f'{_title_label(a)} {moved}'
+        else:
+            detail = f'修改 {_title_label(b)} → {_title_label(a)}' + (f'，{moved}' if moved else '')
+        audit.record('title', f'编辑{_where(a)}', detail)
+    return web.json_response({'success': True, 'message': '已新增' if b is None else '已保存', **_payload()})
+
+
+async def title_delete_handler(request) -> 'web.Response':
+    """``POST /api/ext/lgtbot/titles/title_delete`` body ``{name}`` —— 删除一个头衔:头衔库的有人持有时移进限定库(持有者照常保留),限定库的连同持有者手里的一起删掉;记入审计。"""
+    body = await _json_body(request)
+    if body is None:
+        return _fail('请求体不是 JSON 对象')
+    res, err = titles.delete_title(body.get('name'))
+    if err:
+        return _fail(err)
+    t, held = res['title'], res['held']
+    tail = f'，{held} 人持有，已移到限定库' if res['moved'] else f'，已从 {held} 位玩家那里移除' if held else ''
+    audit.record('title', f'编辑{_where(t)}', f'删除 {_title_label(t)}{tail}')
+    return web.json_response({'success': True, 'message': '已删除' + tail, **_payload()})
 
 
 async def sets_handler(request) -> 'web.Response':
@@ -280,7 +305,7 @@ async def draw_handler(request) -> 'web.Response':
 
 
 async def grant_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/titles/grant`` body ``{openids: [...], title: {name, color, category} | {set: 套装名}}`` —— 把一个头衔或一整套套装批量授予多位玩家;与头衔库同名的按库内头衔发放,已持有的跳过,原本没有头衔的顺带装备。"""
+    """``POST /api/ext/lgtbot/titles/grant`` body ``{openids: [...], title: {name} | {set: 套装名}}`` —— 把头衔库 / 限定库里的一个头衔或一整套套装批量授予多位玩家;已持有的跳过,原本没有头衔的顺带装备。"""
     body = await _json_body(request)
     if body is None:
         return _fail('请求体不是 JSON 对象')

@@ -5,7 +5,7 @@
 .titles-level-bar + .titles-level-editor, .titles-level-editor + .titles-level-bar { margin-top: 10px; }
 .titles-bar-label { flex: 0 0 auto; width: 32px; padding-top: 5px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
 .titles-level-bar[hidden], .titles-level-editor[hidden], .titles-level-actions[hidden],
-.titles-lib-body[hidden], .titles-add-results[hidden] { display: none; }
+.titles-lib-body[hidden], .titles-add-results[hidden], .titles-edit-results[hidden] { display: none; }
 
 /* ── 标题栏:标题 + 抽取配置按钮 + 常驻摘要 ── */
 .titles-head-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
@@ -39,7 +39,7 @@
   font-size: 11px; font-weight: 600; background: color-mix(in srgb, currentColor 14%, transparent);
 }
 
-/* ── 头衔库:等级下方的折叠列表 ── */
+/* ── 头衔库:等级下方的折叠列表,限定库接在下面 ── */
 .titles-lib { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
 .titles-lib-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .titles-lib-toggle {
@@ -54,12 +54,14 @@
   border: 1px solid var(--border); background: var(--panel-2);
 }
 .titles-lib-body {
-  display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 10px; padding: 10px 12px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2);
 }
-/* 编辑中标题栏右侧的取消 / 保存:提示在按钮左边,空时不占位 */
-#titles-lib-top-actions { align-items: center; }
-#titles-lib-top-actions .titles-edit-msg { flex: 0 1 auto; }
+.titles-lib-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 限定库不另起标题,虚线隔开 */
+.titles-limited-chips { padding-top: 10px; border-top: 1px dashed var(--border-2); }
+/* 新增限定头衔:虚线边框 */
+.titles-limited-add { border-style: dashed; }
 
 /* ── 等级编辑:按屏宽 1-3 列,每个等级一格 ── */
 .titles-level-editor { display: flex; flex-direction: column; gap: 10px; }
@@ -87,16 +89,11 @@
 .titles-level-name { flex: 1 1 120px; font-weight: 600; }
 .titles-level-hexinput { flex: 0 0 96px; font-family: 'Consolas', 'Menlo', monospace; }
 .titles-level-usage { font-size: 12px; color: var(--text-faint); flex: 0 0 auto; min-width: 56px; }
-.titles-lib-name { flex: 1 1 140px; font-weight: 600; }
 .titles-level-row select { flex: 0 1 130px; }
 .titles-level-row .dash-btn { flex: 0 0 auto; white-space: nowrap; }
 .titles-level-row .titles-level-move { padding: 4px 6px; }
-/* 头衔库编辑行:删除按钮在同一行 */
-.titles-lib-row { flex-wrap: nowrap; }
-.titles-lib-row .titles-lib-name { flex: 1 1 90px; }
-.titles-lib-row select { flex: 0 1 86px; }
 
-/* ── 头衔胶囊(玩家卡片上):同样按 --c 调淡底色 / 描边 ── */
+/* ── 头衔胶囊(头衔库、玩家卡片、编辑弹窗):同样按 --c 调淡底色 / 描边 ── */
 .titles-chip {
   --c: var(--text);
   display: inline-flex; align-items: center; gap: 5px;
@@ -111,8 +108,12 @@
   background: color-mix(in srgb, var(--c) 18%, var(--panel));
   border-color: var(--c);
 }
-/* 限定头衔:不进头衔库,仅玩家本人显示 */
+/* 限定头衔:在限定库里,只在持有者的头衔列表里出现 */
 .titles-chip.custom { border-style: dashed; }
+.titles-chip.clickable { cursor: pointer; }
+.titles-chip.clickable:hover { border-color: var(--c); }
+/* 编辑弹窗里选中的胶囊:外描一圈 */
+.titles-chip.selected { outline: 2px solid var(--c); outline-offset: 2px; }
 .titles-chip-icon { width: 13px; height: 13px; stroke-width: 2.4; }
 .titles-rarity { font-size: 10px; font-weight: 400; opacity: .75; }
 /* 重复的数量 */
@@ -120,14 +121,12 @@
   padding: 0 5px; border-radius: 8px; font-size: 11px; font-weight: 600;
   background: color-mix(in srgb, var(--c) 16%, transparent);
 }
-/* 套装 / 系列:右下错开叠一层描边;头衔库里的可点开编辑 */
+/* 套装 / 系列:右下错开叠一层描边;--chip-bg 是所在底色,弹窗里换成弹窗的底色 */
 .titles-group-chip {
-  box-shadow: 3px 3px 0 -1px var(--panel-2), 3px 3px 0 0 color-mix(in srgb, var(--c) 32%, var(--border));
+  box-shadow: 3px 3px 0 -1px var(--chip-bg, var(--panel-2)), 3px 3px 0 0 color-mix(in srgb, var(--c) 32%, var(--border));
   margin-right: 3px;
 }
-.titles-group-chip.equipped { box-shadow: 3px 3px 0 -1px var(--panel-2), 3px 3px 0 0 var(--c); }
-.titles-group-chip.clickable { cursor: pointer; }
-.titles-group-chip.clickable:hover { border-color: var(--c); }
+.titles-group-chip.equipped { box-shadow: 3px 3px 0 -1px var(--chip-bg, var(--panel-2)), 3px 3px 0 0 var(--c); }
 /* 悬停套装 / 系列浮出的成员胶囊;层级高于各弹窗,低于公共确认框 */
 .titles-set-pop {
   position: fixed; z-index: 9500; max-width: min(420px, calc(100vw - 24px));
@@ -151,16 +150,16 @@
 }
 .titles-add-wrap { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: 0 1 480px; min-width: 240px; }
 .titles-toolbar input,
-.titles-edit-row input[type="text"],
 .titles-grant input[type="text"],
+.titles-edit-q, .titles-title-name,
 select.titles-level-select, select.titles-plain-select {
   background: var(--panel); border: 1px solid var(--border); color: var(--text);
   padding: 5px 10px; border-radius: 6px; font-size: 12px; height: 30px; min-width: 0;
   transition: border-color .15s;
 }
 .titles-toolbar input:focus,
-.titles-edit-row input[type="text"]:focus,
 .titles-grant input[type="text"]:focus,
+.titles-edit-q:focus, .titles-title-name:focus,
 select.titles-level-select:focus, select.titles-plain-select:focus { border-color: var(--accent); outline: none; }
 /* 等级下拉:左侧圆点与文字都用所选等级的颜色(--c 由 JS 给出) */
 select.titles-level-select {
@@ -188,8 +187,8 @@ select.titles-level-select option { font-weight: 400; }
   color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
 }
 .titles-toolbar input::placeholder,
-.titles-edit-row input::placeholder,
-.titles-grant input::placeholder { color: var(--text-faint); }
+.titles-grant input::placeholder,
+.titles-edit-q::placeholder, .titles-title-name::placeholder { color: var(--text-faint); }
 #titles-search { width: 100%; padding-left: 30px; }
 #titles-add-openid { flex: 1 1 auto; font-family: 'Consolas', 'Menlo', monospace; }
 .titles-add-wrap .dash-btn { flex: 0 0 auto; white-space: nowrap; }
@@ -239,7 +238,7 @@ select.titles-level-select option { font-weight: 400; }
   border: 1px dashed var(--border); border-radius: 8px;
 }
 
-/* ── 玩家编辑弹窗:层级低于公共确认框(dash-modal) ── */
+/* ── 弹窗:层级低于公共确认框(dash-modal) ── */
 .titles-modal-backdrop {
   position: fixed; inset: 0; z-index: 9000;
   background: rgba(0, 0, 0, .5);
@@ -247,6 +246,7 @@ select.titles-level-select option { font-weight: 400; }
 }
 .titles-modal-backdrop[hidden] { display: none; }
 .titles-modal {
+  --chip-bg: var(--panel);
   width: 100%; max-width: 780px; max-height: 88vh;
   display: flex; flex-direction: column;
   background: var(--panel); color: var(--text);
@@ -270,62 +270,41 @@ select.titles-level-select option { font-weight: 400; }
   background: var(--panel-2); border-radius: 0 0 10px 10px;
 }
 
-/* ── 玩家编辑行 ── */
-.titles-edit-rows { display: flex; flex-direction: column; gap: 8px; }
-.titles-edit-row { display: flex; align-items: center; gap: 8px; min-height: 30px; }
-.titles-edit-idx {
-  flex: 0 0 22px; text-align: right;
-  font-family: 'Consolas', 'Menlo', monospace; font-size: 12px; color: var(--text-faint);
+/* ── 玩家编辑弹窗:上方操作栏 + 头衔胶囊 + 下方搜索添加 ── */
+.titles-edit-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 46px;
+  padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2);
 }
-/* 名字与颜色分类两列定宽,库内、限定、套装三种行的数量对齐 */
-.titles-edit-row .titles-edit-name { flex: 0 0 200px; font-weight: 600; }
-.titles-edit-row select { flex: 0 0 110px; }
-/* 库内头衔:名字、颜色、分类跟随头衔库,只读展示 */
-.titles-edit-static {
-  flex: 0 0 200px; padding: 0 11px; font-size: 13px; font-weight: 600;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.titles-edit-lvl {
-  flex: 0 0 228px; display: inline-flex; align-items: center; gap: 7px; padding-left: 8px;
-  font-size: 12px; font-weight: 600; color: var(--c);
-}
-.titles-edit-lvl::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
-.titles-tag-custom {
-  flex: 0 0 auto; padding: 1px 7px; border-radius: 10px; font-size: 11px;
-  color: var(--text-muted); border: 1px dashed var(--border-2);
-}
-.titles-edit-row .dash-btn { flex: 0 0 auto; white-space: nowrap; margin-left: auto; }
-/* 数量:库内与限定头衔各自一个,套装是整套的套数 */
+.titles-edit-bar-hint { font-size: 12px; color: var(--text-faint); border-style: dashed; background: transparent; }
+.titles-edit-bar-name { font-size: 13px; font-weight: 600; margin-right: 4px; }
+.titles-edit-bar .dash-btn { flex: 0 0 auto; white-space: nowrap; }
+.titles-edit-bar [data-act="row-del"] { margin-left: auto; }
+/* 数量:头衔各自一个,套装是整套的套数 */
 .titles-edit-count {
-  display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto;
+  display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto;
   font-size: 12px; color: var(--text-muted);
 }
 .titles-edit-count input {
-  width: 58px; height: 30px; padding: 5px 6px; border-radius: 6px; font-size: 12px;
+  width: 64px; height: 30px; padding: 5px 6px; border-radius: 6px; font-size: 12px;
   background: var(--panel); border: 1px solid var(--border); color: var(--text);
 }
 .titles-edit-count input:focus { border-color: var(--accent); outline: none; }
-/* 套装行:类型标记占「装备」那一列,成员排在下一行,装备时点其中一个 */
-.titles-edit-set { flex-wrap: wrap; row-gap: 6px; }
-.titles-edit-kind {
-  flex: 0 0 42px; padding: 1px 0; border-radius: 10px; text-align: center; font-size: 11px;
-  color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+.titles-edit-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 2px; }
+.titles-edit-chips .titles-chip { cursor: pointer; }
+.titles-edit-add { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px dashed var(--border); }
+.titles-edit-add .titles-search-wrap { flex: 0 1 auto; max-width: 420px; }
+.titles-edit-add .titles-edit-q { width: 100%; padding-left: 30px; }
+.titles-edit-results {
+  --chip-bg: var(--panel-2);
+  display: flex; flex-wrap: wrap; gap: 6px; max-height: 200px; overflow-y: auto; padding: 8px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2);
 }
-.titles-edit-members { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 4px 14px; padding-left: 30px; }
-.titles-edit-members .titles-eq span { color: var(--c); font-weight: 600; }
-/* 从头衔库快捷添加 / 限定头衔 */
-.titles-quick-add {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding-top: 12px; border-top: 1px dashed var(--border);
-}
-.titles-quick-add select { flex: 1 1 220px; max-width: 320px; }
-.titles-quick-add .dash-btn { flex: 0 0 auto; white-space: nowrap; }
+.titles-edit-result { cursor: pointer; }
 .titles-eq {
   display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto;
   font-size: 12px; color: var(--text-muted); cursor: pointer; user-select: none;
 }
 .titles-eq input { accent-color: var(--accent); width: 14px; height: 14px; cursor: pointer; }
-.titles-eq-none { margin-left: 30px; }
 .titles-edit-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .titles-edit-msg { flex: 1 1 160px; font-size: 12px; }
 /* 编辑状态:新增绿、修改黄、删除红;黄色混入文字色,浅色主题压暗、深色主题提亮 */
@@ -338,7 +317,15 @@ select.titles-level-select option { font-weight: 400; }
 .titles-edit-msg:empty { display: none; }
 /* 窄屏折行后「取消 / 保存」仍贴右 */
 .titles-edit-actions [data-act="cancel"], .titles-edit-actions [data-act="preset-cancel"],
-.titles-edit-actions [data-act="lib-cancel"] { margin-left: auto; }
+.titles-edit-actions [data-act="title-cancel"] { margin-left: auto; }
+
+/* ── 头衔弹窗:上方所在的库与说明,下面每行名称、颜色、分类(新增时可多行) ── */
+.titles-title { max-width: 600px; }
+.titles-title-kindrow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.titles-title-rows { display: flex; flex-direction: column; gap: 8px; }
+.titles-title-name { flex: 1 1 180px; max-width: 260px; font-weight: 600; }
+/* 限定头衔的名字框也用虚线,和胶囊呼应 */
+.titles-title-name.custom { border-style: dashed; }
 
 /* ── 批量授予弹窗:上方选头衔,下方搜索结果(点选)与已选玩家 ── */
 .titles-grant { max-width: 640px; }
@@ -347,13 +334,11 @@ select.titles-level-select option { font-weight: 400; }
 .titles-grant-sec { display: flex; flex-direction: column; gap: 8px; }
 .titles-grant-sec + .titles-grant-sec { padding-top: 12px; border-top: 1px dashed var(--border); }
 .titles-grant-label { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12px; font-weight: 600; color: var(--text-muted); }
-.titles-grant-label .titles-eq { font-weight: 400; }
 .titles-grant-count { font-weight: 400; color: var(--text-faint); }
 .titles-grant-count:empty { display: none; }
 .titles-grant-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .titles-grant-row select { flex: 0 1 120px; }
 .titles-grant-row select.titles-grant-pick { flex: 1 1 240px; max-width: 360px; }
-.titles-grant-name { flex: 1 1 160px; max-width: 240px; font-weight: 600; }
 .titles-grant-q { flex: 1 1 220px; font-family: 'Consolas', 'Menlo', monospace; }
 .titles-grant-row .dash-btn { flex: 0 0 auto; white-space: nowrap; }
 .titles-grant-results {
@@ -381,7 +366,7 @@ select.titles-level-select option { font-weight: 400; }
 .titles-grant-remove .ui-icon { width: 13px; height: 13px; }
 .titles-edit-actions [data-act="grant-cancel"] { margin-left: auto; }
 
-/* ── 套装 / 系列编辑弹窗:按「颜色 · 分类」分组点选成员 ── */
+/* ── 套装 / 系列编辑弹窗:按分类分组点选成员 ── */
 .titles-set { max-width: 640px; }
 .titles-set-input { flex: 1 1 200px; max-width: 280px; font-weight: 600; }
 .titles-set input[type="text"] {
@@ -435,18 +420,6 @@ select.titles-level-select option { font-weight: 400; }
   .titles-add-wrap { flex-wrap: wrap; }
   #titles-add-openid { flex: 1 0 100%; }
   .titles-level-actions { margin-left: 0; flex-wrap: wrap; flex-shrink: 1; min-width: 0; }
-  /* 头衔库编辑行拆两行:头衔名一行,颜色、分类、持有人数与删除一行 */
-  .titles-lib-row { flex-wrap: wrap; }
-  .titles-lib-row .titles-lib-name { flex: 1 0 100%; }
-  .titles-lib-row select { flex: 1 1 0; }
-  /* 编辑行拆两行:序号 + 装备 + 头衔名一行,等级与移除一行 */
-  .titles-edit-row { flex-wrap: wrap; row-gap: 6px; }
-  .titles-edit-row .titles-edit-name, .titles-edit-static { flex: 1 1 140px; max-width: none; }
-  .titles-edit-row .titles-edit-color, .titles-edit-lvl { flex: 1 1 110px; margin-left: 30px; }
-  .titles-edit-row .titles-edit-category { flex: 1 1 100px; }
-  /* 限定标记折到下一行时与上面的颜色下拉对齐 */
-  .titles-edit-row .titles-tag-custom { margin-left: 30px; }
-  .titles-eq-none { margin-left: 0; }
   /* 提示单独占一行,按钮留在同一行 */
   .titles-edit-actions .titles-edit-msg { order: 1; flex-basis: 100%; }
   .titles-modal-backdrop { padding: 10px; }

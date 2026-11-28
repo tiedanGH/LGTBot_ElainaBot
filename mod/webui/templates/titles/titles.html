@@ -1,6 +1,6 @@
 <div class="titles">
 
-  <!-- ──── 颜色 / 分类:胶囊可同时按两者筛选下方头衔库与玩家,按钮新增 / 编辑;头衔库默认折叠,套装 / 系列在里面合成一个胶囊 ──── -->
+  <!-- ──── 颜色 / 分类:胶囊可同时按两者筛选下方头衔库、限定库与玩家,按钮新增 / 编辑;头衔库默认折叠,套装 / 系列在里面合成一个胶囊 ──── -->
   <section class="dash-section">
     <div class="dash-section-header">
       <div class="titles-head-left">
@@ -41,19 +41,13 @@
         </button>
         <div id="titles-lib-actions" class="titles-level-actions">
           <button id="titles-lib-add" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增头衔</span></button>
-          <button id="titles-lib-edit" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-edit"/></svg><span class="btn-label">编辑头衔库</span></button>
-          <button id="titles-set-add" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新建套装</span></button>
-          <button id="titles-series-add" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新建系列</span></button>
-        </div>
-        <!-- 编辑中:顶部也放一组取消 / 保存 -->
-        <div id="titles-lib-top-actions" class="titles-level-actions" hidden>
-          <span class="titles-edit-msg"></span>
-          <button class="dash-btn dash-btn-small" type="button" data-act="lib-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>
-          <button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="lib-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>
+          <button id="titles-limited-add" class="dash-btn dash-btn-small titles-limited-add"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增限定头衔</span></button>
+          <button id="titles-set-add" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-plus-square"/></svg><span class="btn-label">新建套装</span></button>
+          <button id="titles-series-add" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-plus-square"/></svg><span class="btn-label">新建系列</span></button>
         </div>
       </div>
+      <!-- 头衔库在上,限定库接在下面,同一个开关展开 -->
       <div id="titles-lib-body" class="titles-lib-body" hidden></div>
-      <div id="titles-lib-editor" class="titles-level-editor" hidden></div>
     </div>
   </section>
 
@@ -83,7 +77,7 @@
     <div id="titles-list" class="titles-list"></div>
 
     <p class="titles-note">
-      头衔名最多 <span id="titles-name-max">—</span> 个字。「限定」头衔不进头衔库，只在玩家的头衔列表里出现（虚线框）。
+      头衔名最多 <span id="titles-name-max">—</span> 个字。点头衔、套装或系列可以编辑。「限定」头衔在限定库里（虚线框），只在持有者的头衔列表里出现，不参与抽取。
     </p>
   </section>
 
@@ -106,6 +100,11 @@
   <!-- 抽取配置弹窗:内容由 titles.js 渲染 -->
   <div id="titles-draw-backdrop" class="titles-modal-backdrop" hidden>
     <div id="titles-draw" class="titles-modal titles-draw" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- 头衔弹窗(新增 / 编辑头衔库与限定库的头衔):内容由 titles.js 渲染 -->
+  <div id="titles-title-backdrop" class="titles-modal-backdrop" hidden>
+    <div id="titles-title" class="titles-modal titles-title" role="dialog" aria-modal="true"></div>
   </div>
 
   <!-- 套装 / 系列编辑弹窗:内容由 titles.js 渲染 -->

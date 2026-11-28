@@ -34,7 +34,7 @@ G2 = 'B1B2C3D4E5F60718293A4B5C6D7E8F91'
 def _titles_files(tmp_path, monkeypatch):
     """每个用例一份独立的数据目录。"""
     for attr, name, kind in (('_players', 'titles.json', dict), ('_colors', 'colors.json', list), ('_categories', 'categories.json', list),
-                             ('_library', 'library.json', list), ('_sets', 'sets.json', list), ('_draw', 'draw.json', dict),
+                             ('_library', 'library.json', list), ('_limited', 'limited.json', list), ('_sets', 'sets.json', list), ('_draw', 'draw.json', dict),
                              ('_draw_counts', 'draw_counts.json', dict)):
         monkeypatch.setattr(titles, attr, titles._JsonFile(str(tmp_path / name), kind))
     monkeypatch.setattr(titles, '_today', lambda: '2026-11-27')

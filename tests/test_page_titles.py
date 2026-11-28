@@ -29,7 +29,7 @@ def pt(tmp_path, monkeypatch, audits):
     pytest.importorskip('aiohttp')
     from plugins.LGTBot_ElainaBot.mod.webui.pages import titles as page_titles
     for attr, name, kind in (('_players', 'titles.json', dict), ('_colors', 'colors.json', list), ('_categories', 'categories.json', list),
-                             ('_library', 'library.json', list), ('_sets', 'sets.json', list), ('_draw', 'draw.json', dict)):
+                             ('_library', 'library.json', list), ('_limited', 'limited.json', list), ('_sets', 'sets.json', list), ('_draw', 'draw.json', dict)):
         monkeypatch.setattr(titles, attr, titles._JsonFile(str(tmp_path / name), kind))
     monkeypatch.setattr(page_titles.userinfo, 'get_name', lambda uid: {U1: '铁蛋'}.get(uid, ''))
     monkeypatch.setattr(page_titles.userinfo, 'avatar_url', lambda uid: f'https://a/{uid}')
@@ -65,8 +65,12 @@ async def test_save_validates_audits_and_returns_the_whole_payload(pt, audits, t
         resp = await pt.save_handler(_Req(bad))
         assert resp.status == 400 and _body(resp)['success'] is False
     assert audits == [] and titles.all_records() == {}
+    resp = await pt.save_handler(_Req({'openid': U1, 'titles': [_t('铁蛋')], 'equipped': '铁蛋'}))     # 限定头衔要先在限定库里新建
+    assert resp.status == 400 and '不在头衔库或限定库里' in _body(resp)['message'] and titles.all_records() == {}
+    for name, color in (('铁蛋', '蓝'), ('Ace', '粉'), ('Bee', '粉')):
+        assert titles.save_title({'orig': '', 'limited': True, 'name': name, 'color': color, 'category': '长期'})[1] is None
 
-    resp = await pt.save_handler(_Req({'openid': U1, 'titles': [_t('铁蛋')], 'equipped': '铁蛋'}))
+    resp = await pt.save_handler(_Req({'openid': U1, 'titles': [{'name': '铁蛋'}], 'equipped': '铁蛋'}))
     body = _body(resp)
     assert body['success'] and body['message'] == '已保存'
     assert body['players'] == [{'openid': U1, 'name': '铁蛋', 'avatar': f'https://a/{U1}', 'titles': [_t('铁蛋')], 'equipped': '铁蛋'}]
@@ -74,12 +78,12 @@ async def test_save_validates_audits_and_returns_the_whole_payload(pt, audits, t
     assert body['path'] == str(tmp_path)                                 # 数据有好几份文件,只给目录
     assert audits[-1] == ('title', '编辑头衔', f'铁蛋 ({U1})：新增 「铁蛋」；装备 无 → 铁蛋')
 
-    await pt.save_handler(_Req({'openid': U1, 'titles': [_t('铁蛋', '红'), _t('Ace', '粉')], 'equipped': 'Ace'}))
-    assert audits[-1][2] == f'铁蛋 ({U1})：新增 「Ace」；改样式 「铁蛋」；装备 铁蛋 → Ace'
-    resp = await pt.save_handler(_Req({'openid': U1, 'titles': [dict(_t('铁蛋', '红'), count=0)], 'equipped': None}))
+    await pt.save_handler(_Req({'openid': U1, 'titles': [_t('铁蛋', '红'), {'name': 'Ace'}], 'equipped': 'Ace'}))      # 颜色分类跟随限定库
+    assert audits[-1][2] == f'铁蛋 ({U1})：新增 「Ace」；装备 铁蛋 → Ace' and titles.get(U1)['titles'][0] == _t('铁蛋')
+    resp = await pt.save_handler(_Req({'openid': U1, 'titles': [{'name': '铁蛋', 'count': 0}], 'equipped': None}))
     assert resp.status == 400 and '数量' in _body(resp)['message']
-    body = _body(await pt.save_handler(_Req({'openid': U1, 'titles': [dict(_t('铁蛋', '红'), count=3), _t('Ace', '粉'), dict(_t('Bee', '粉'), count=2)], 'equipped': 'Ace'})))
-    assert body['players'][0]['titles'] == [dict(_t('铁蛋', '红'), count=3), _t('Ace', '粉'), dict(_t('Bee', '粉'), count=2)]
+    body = _body(await pt.save_handler(_Req({'openid': U1, 'titles': [{'name': '铁蛋', 'count': 3}, {'name': 'Ace'}, {'name': 'Bee', 'count': 2}], 'equipped': 'Ace'})))
+    assert body['players'][0]['titles'] == [dict(_t('铁蛋'), count=3), _t('Ace', '粉'), dict(_t('Bee', '粉'), count=2)]
     assert audits[-1][2] == f'铁蛋 ({U1})：新增 「Bee」 ×2；改数量 「铁蛋」 1 → 3'
     n = len(audits)
     await pt.save_handler(_Req({'openid': U1, 'titles': titles.get(U1)['titles'], 'equipped': 'Ace'}))
@@ -157,22 +161,38 @@ async def test_color_and_category_handlers_save_audit_and_refuse_deleting_used_o
     assert resp.status == 400 and '在用' in _body(resp)['message']
 
 
-async def test_library_handler_saves_syncs_holders_and_audits(pt, audits):
-    assert (await pt.library_handler(_Req(ValueError('x')))).status == 400
-    assert (await pt.library_handler(_Req({'library': [_t('A', '金')]}))).status == 400
-    body = _body(await pt.library_handler(_Req({'library': [_t('萌新', '蓝'), _t('开发者', '橙')]})))
-    assert body['success'] and body['library'] == [_t('开发者', '橙'), _t('萌新', '蓝')]
-    assert audits[-1] == ('title', '编辑头衔库', '新增 「萌新 · 蓝 · 长期」、「开发者 · 橙 · 长期」')
-    titles.set_record(U1, [_t('开发者', '绿')], '开发者')
-    rows = _rows(titles.library())
+async def test_title_handlers_save_move_delete_and_audit(pt, audits):
+    assert (await pt.title_handler(_Req(ValueError('x')))).status == 400
+    assert (await pt.title_handler(_Req({'name': 'A', 'color': '金', 'category': '长期'}))).status == 400 and audits == []
+    body = _body(await pt.title_handler(_Req({'orig': '', 'limited': False, 'name': '开发者', 'color': '橙', 'category': '长期'})))
+    assert body['success'] and body['message'] == '已新增' and body['library'] == [_t('开发者', '橙')] and body['limited'] == []
+    assert audits[-1] == ('title', '编辑头衔库', '新增 「开发者 · 橙 · 长期」')
+    titles.set_record(U1, [_t('开发者')], '开发者')
+    body = _body(await pt.title_handler(_Req({'orig': '开发者', 'limited': False, 'name': '主创', 'color': '红', 'category': '长期'})))
+    assert audits[-1][2] == '修改 「开发者 · 橙 · 长期」 → 「主创 · 红 · 长期」'
+    assert body['players'][0]['titles'] == [_t('主创', '红')] and body['players'][0]['equipped'] == '主创'      # 同步给持有者
     n = len(audits)
-    await pt.library_handler(_Req({'library': rows}))
+    await pt.title_handler(_Req({'orig': '主创', 'limited': False, 'name': '主创', 'color': '红', 'category': '长期'}))
     assert len(audits) == n                                      # 没变化不记审计
-    keep = next(r for r in rows if r['name'] == '开发者')
-    keep.update(name='主创', color='红')
-    body = _body(await pt.library_handler(_Req({'library': [keep]})))
-    assert audits[-1][2] == '删除 「萌新 · 蓝 · 长期」；修改 「开发者 · 橙 · 长期」 → 「主创 · 红 · 长期」'
-    assert body['players'][0]['titles'] == [_t('主创', '红')] and body['players'][0]['equipped'] == '主创'
+    body = _body(await pt.title_handler(_Req({'orig': '主创', 'limited': True, 'name': '主创', 'color': '红', 'category': '长期'})))
+    assert body['library'] == [] and body['limited'] == [_t('主创', '红')]
+    assert audits[-1] == ('title', '编辑限定库', '「主创 · 红 · 长期」 从头衔库移到限定库')
+    # 限定库的连同持有者手里的一起删掉;头衔库的有人持有时移进限定库
+    body = _body(await pt.title_delete_handler(_Req({'name': '主创'})))
+    assert body['success'] and body['limited'] == [] and body['players'] == []      # U1 只有这一个头衔,记录跟着删掉
+    assert audits[-1] == ('title', '编辑限定库', '删除 「主创 · 红 · 长期」，已从 1 位玩家那里移除')
+    assert (await pt.title_delete_handler(_Req({'name': '主创'}))).status == 400
+    await pt.title_handler(_Req({'orig': '', 'limited': False, 'name': 'B', 'color': '蓝', 'category': '长期'}))
+    titles.set_record(U2, [_t('B')], None)
+    body = _body(await pt.title_delete_handler(_Req({'name': 'B'})))
+    assert body['library'] == [] and body['limited'] == [_t('B')] and body['message'] == '已删除，1 人持有，已移到限定库'
+    assert audits[-1] == ('title', '编辑头衔库', '删除 「B · 蓝 · 长期」，1 人持有，已移到限定库')
+    # 一次新增多个:全放进所选的库,有一个不合法就都不写
+    body = _body(await pt.title_handler(_Req({'limited': True, 'titles': [_t('甲', '粉'), _t('乙', '粉')]})))
+    assert body['success'] and body['added'] == 2 and body['limited'] == [_t('甲', '粉'), _t('乙', '粉'), _t('B')]
+    assert audits[-1] == ('title', '编辑限定库', '新增 「甲 · 粉 · 长期」、「乙 · 粉 · 长期」')
+    resp = await pt.title_handler(_Req({'limited': False, 'titles': [_t('丙'), _t('甲')]}))
+    assert resp.status == 400 and _body(resp)['message'] == '头衔「甲」已存在' and titles.library() == []
 
 
 async def test_grant_handler_audits_who_got_it_and_reports_skips(pt, audits):
