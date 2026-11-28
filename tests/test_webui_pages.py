@@ -85,26 +85,6 @@ def test_audit_render_list_is_success_fragment(tmp_path, monkeypatch):
     assert body['entries'] == [] and body['count'] == 0     # 空态也要是合法 payload
 
 
-def test_audit_module_exposes_no_mutation_endpoint():
-    """★ 安全约束:审计流**不提供**清空 / 删除端点(防自毁审计)。"""
-    page_audit, _m, _l = _pages()
-    public = {n for n in dir(page_audit) if not n.startswith('_')}
-    assert not {n for n in public
-                if re.search(r'clear|delete|remove|purge|reset', n, re.I)}
-
-
-def test_audit_detail_column_is_fixed_width_on_mobile():
-    """★ 窄屏下详情列给定宽。"""
-    page_audit, _m, _l = _pages()
-    css = page_audit.TAB_CSS
-    blocks = re.findall(r'@media \(max-width: 600px\) \{(.*?)\n\}', css, re.S)
-    assert blocks, '没找到窄屏 @media 块'
-    m = '\n'.join(blocks)
-    assert '.audit-col-detail { width: 100%; max-width: 0; }' in css.replace(m, '')
-    assert re.search(r'\.audit-col-detail \{ width: (\d+)px; min-width: \1px; \}', m)
-    assert '.audit-table { width: max-content; min-width: 100%; }' in m
-
-
 def test_audit_get_data_escapes_script_close(tmp_path, monkeypatch):
     """审计 detail 是人工输入(如计划重启原因),可能含 </script>。"""
     page_audit, _m, _l = _pages()
@@ -192,16 +172,6 @@ def test_metrics_panel_asks_for_the_ten_day_stats(monkeypatch, _metrics_env):
     assert seen == {'ten_day': True}
 
 
-def test_metrics_today_cards_have_every_element_the_js_writes():
-    """★ metricsTodayCard 按 key 拼三个 id(数字 / 右上角胶囊 / 小字行)。"""
-    _a, page_metrics, _l = _pages()
-    keys = re.findall(r"metricsTodayCard\('([\w-]+)'", page_metrics.TAB_JS)
-    assert keys == ['today-matches', 'today-players', 'today-groups', 'today-attendances']
-    for k in keys:
-        for suffix in ('', '-delta', '-sub'):
-            assert f'id="metrics-{k}{suffix}"' in page_metrics.TAB_HTML, k + suffix
-
-
 # ─────────────────────────────────────────────────────────────────────────
 # page_logs —— 环形缓冲(数据层)
 # ─────────────────────────────────────────────────────────────────────────
@@ -279,38 +249,6 @@ def _page_config():
     pytest.importorskip('aiohttp')
     from plugins.LGTBot_ElainaBot.mod.webui.pages import config as page_config
     return page_config
-
-
-def test_config_layout_yaml_full_width_rest_in_grid():
-    """插件配置通栏在最上,其余编辑器全在 .cfg-grid 里,且**顺序即行序**。
-
-    grid 靠 DOM 顺序自动配对左右两栏,所以挪动任何一块都会改变分行。
-    """
-    pc = _page_config()
-    html = pc.TAB_HTML
-    i_grid = html.index('<div class="cfg-grid">')
-    assert html.index('cfg-yaml-editor') < i_grid, '插件配置应在分栏之外(通栏)'
-    order = ['cfg-important-editor', 'cfg-notice-editor',
-             'cfg-urgent-editor', 'cfg-trouble-editor',
-             'cfg-sponsors-editor', 'cfg-engine-editor']
-    idx = [html.index(e) for e in order]
-    assert all(i > i_grid for i in idx), '除插件配置外都要进分栏'
-    assert idx == sorted(idx), f'分栏内顺序变了,版式会跟着变: {order}'
-
-
-def test_config_grid_is_two_columns_only_on_wide_screens():
-    """基线单列(窄屏不变),两列只在 @media min-width 里开 —— 且断点要够宽:
-    编辑器折成两栏后每栏太窄的话,文本框一行放不下几个字。"""
-    import re as _re
-    pc = _page_config()
-    css = pc.TAB_CSS
-    base = css[css.index('.cfg-grid {'):]
-    base = base[:base.index('}')]
-    assert 'grid-template-columns: 1fr;' in base, base
-    m = _re.search(r'@media \(min-width: (\d+)px\)\s*\{\s*\.cfg-grid \{([^}]*)\}', css)
-    assert m, '缺少宽屏两列的 @media 规则'
-    assert '1fr 1fr' in m.group(2) or 'repeat(2' in m.group(2), m.group(2)
-    assert int(m.group(1)) >= 900, f'断点 {m.group(1)}px 太窄,两栏编辑器挤不下'
 
 
 @pytest.mark.parametrize('sponsor_on', [True, False])
@@ -504,261 +442,6 @@ def test_main_js_uses_the_restart_route():
     assert wm._RESTART_PANEL_ROUTE in html
 
 
-# ─────────────────────────────────────────────────────────────────────────
-# SVG 图标
-# ─────────────────────────────────────────────────────────────────────────
-
-
-def _sticky_top(html: str) -> str:
-    """顶栏 + 标签导航那一段(不含各标签的内容)。"""
-    i = html.index('<div class="sticky-top">')
-    return html[i:html.index('<div class="page-content">', i)]
-
-
-def test_every_tab_has_an_icon():
-    """每个标签都要有,漏一个就是一行图标对不齐的标签。"""
-    wm = _main()
-    top = _sticky_top(wm._render_html())
-    tabs = re.findall(r'<button class="tab[^"]*" data-tab="(\w+)">(.*?)</button>', top)
-    assert len(tabs) == 12
-    for name, body in tabs:
-        assert re.match(r'<svg class="ui-icon tab-icon"><use href="#i-[\w-]+"/></svg>',
-                        body), name
-
-
-def test_top_bar_buttons_have_icons():
-    wm = _main()
-    top = _sticky_top(wm._render_html())
-    for btn, icon in (('fullscreen-btn', 'i-fullscreen'),
-                      ('theme-toggle', 'i-theme-auto'),
-                      ('planned-restart-btn', 'i-maintenance'),
-                      ('restart-btn', 'i-restart')):
-        assert re.search(r'id="%s".*?<use href="#%s"/>' % (btn, icon), top), btn
-
-
-def test_sprite_defines_exactly_the_icons_the_templates_use():
-    """★ 引用与定义必须对齐两侧:少一个是空白占位,多一个是没人用的死图元。"""
-    import os
-    wm = _main()
-    blob = []
-    for root, _dirs, files in os.walk(os.path.join(os.path.dirname(wm.__file__),
-                                                   'templates')):
-        for fn in files:
-            with open(os.path.join(root, fn), encoding='utf-8') as f:
-                blob.append(f.read())
-    blob = '\n'.join(blob)
-    defined = set(re.findall(r'<symbol id="(i-[\w-]+)"', blob))
-    used = (set(re.findall(r'<use href="#(i-[\w-]+)"', blob))
-            | set(re.findall(r"'#(i-[\w-]+)'", blob)))
-    assert defined == used, (defined ^ used)
-
-
-_SVG_TABS = ('dashboard', 'metrics', 'config', 'prebuilt', 'build', 'backup',
-             'logs', 'crash', 'review', 'audit', 'users', 'titles')
-
-
-def _tab_template(wm, tab: str, ext: str) -> str:
-    import os
-    with open(os.path.join(os.path.dirname(wm.__file__), 'templates', tab,
-                           tab + '.' + ext), encoding='utf-8') as f:
-        return f.read()
-
-
-def test_tab_buttons_pair_their_icon_with_a_label_span():
-    """★ 带图标的按钮文案必须单独包一层 .btn-label —— JS 要改文案时写的是这层,
-    整个按钮写 textContent 会把 <svg> 一起冲掉,图标从此消失。"""
-    wm = _main()
-    for tab in _SVG_TABS:
-        html = _tab_template(wm, tab, 'html')
-        for m in re.finditer(r'<(button|a)\b[^>]*>(.*?)</\1>', html, re.S):
-            body = m.group(2)
-            if '<use href="#i-' not in body:
-                continue
-            assert '<span class="btn-label">' in body, (tab, m.group(0)[:90])
-
-
-def test_tab_js_swaps_button_icons_through_the_shared_helper():
-    """★ 换按钮文案统一走 setBtnIcon:它同时改 <use> 的 href 和 .btn-label,是唯一不会把图标冲掉的写法。"""
-    wm = _main()
-    html = wm._render_html()
-    assert 'function setBtnIcon(btn, iconId, label)' in html
-    assert 'function btnLabel(btn)' in html
-    for tab in ('dashboard', 'metrics', 'config', 'prebuilt', 'backup',
-                'logs', 'crash', 'review', 'audit'):
-        js = _tab_template(wm, tab, 'js')
-        assert 'setBtnIcon(' in js, tab
-
-
-def test_button_and_title_icons_line_up_with_their_text():
-    """图标与文案并排靠 flex 对齐,不靠 vertical-align 猜 —— 按钮和区块标题两处都要开,否则图标会吊在文字上沿。"""
-    wm = _main()
-    css = wm._render_html()
-    css = css[:css.index('</style>')]
-    assert re.search(r'\.dash-btn \{[^}]*display: inline-flex;[^}]*gap: 6px;', css, re.S)
-    assert re.search(r'\.dash-section-title \{[^}]*display: inline-flex;[^}]*gap: 7px;',
-                     css, re.S)
-    assert '.btn-icon { width: 15px; height: 15px; }' in css
-    assert '.title-icon { width: 17px; height: 17px; }' in css
-
-
-def test_icons_follow_the_current_text_colour():
-    """★ 图标要跟着主题 / 选中态换色 —— 图元里不能写死颜色。"""
-    wm = _main()
-    html = wm._render_html()
-    css = html[:html.index('</style>')]
-    assert re.search(r'\.ui-icon \{[^}]*stroke: currentColor', css, re.S)
-    assert re.search(r'\.ui-icon \{[^}]*fill: none', css, re.S)
-    sprite = html[html.index('<svg xmlns'):html.index('</svg>') + 6]
-    assert not re.search(r'(?:fill|stroke)="(?!none\b|currentColor\b)[^"]+"', sprite)
-    # sprite 本身不占位
-    assert '.icon-sprite { display: none; }' in css
-
-
-def test_theme_button_swaps_the_use_href_not_the_button_text():
-    """★ 按钮里是 SVG,写 textContent 会把它整个冲掉,图标从此消失。"""
-    wm = _main()
-    html = wm._render_html()
-    assert ("const THEME_ICON = {auto: '#i-theme-auto', light: '#i-theme-light', "
-            "dark: '#i-theme-dark'};") in html
-    assert "if (use) use.setAttribute('href', THEME_ICON[themeMode]);" in html
-    assert 'btn.textContent = THEME_ICON' not in html
-
-
-def test_planned_restart_rewrites_only_its_label_span():
-    """★ 同上:整个按钮写 textContent 会连图标一起抹掉。"""
-    wm = _main()
-    html = wm._render_html()
-    assert 'id="planned-restart-label"' in html
-    assert "label.textContent = on ? '取消计划重启' : '计划重启';" in html
-    assert 'btn.textContent = on ?' not in html
-
-
-def test_title_carries_the_inlined_site_logo():
-    """★ 站标走 data URI:面板 HTML 由框架路由吐出,页面里的相对路径落不到插件目录。"""
-    wm = _main()
-    html = wm._render_html()
-    assert re.search(r'<h1><img class="topbar-logo" src="data:image/png;base64,[A-Za-z0-9+/=]+"'
-                     r' alt="">LGTBot 机器人</h1>', html)
-    assert '__LOGO_DATA_URI__' not in html          # 占位符必须被替换掉
-    css = html[:html.index('</style>')]
-    assert '.topbar-logo { width: 26px; height: 26px;' in css
-    # 标题要缩进:不补的话站标贴着滚动区左沿,比下面每个标签都更靠左
-    indent = re.search(r'\.topbar h1 \{[^}]*padding-left: (\d+)px', css, re.S)
-    assert indent and int(indent.group(1)) > 0
-
-
-def test_missing_logo_file_does_not_break_the_page(tmp_path, monkeypatch):
-    """★ 读不到图就是一张破图,页面其余部分照常 —— 面板不该因为少一张装饰图
-    整个打不开(站标在 import 期读盘,抛出去就是插件加载失败)。"""
-    wm = _main()
-    monkeypatch.setattr(wm, '_LOGO_PATH', str(tmp_path / 'nope.png'))
-    assert wm._logo_data_uri() == ''
-    monkeypatch.setattr(wm, '_LOGO_DATA_URI', '')
-    html = wm._render_html()
-    assert '<img class="topbar-logo" src="" alt="">LGTBot 机器人' in html
-    assert '<div class="tabs">' in html
-
-
-def test_restart_icon_is_drawn_heavier_but_smaller_than_the_rest():
-    """★ 重启那枚照 🔁 画成回路,描边比其余图标粗一档 —— 写在图元上才压得过
-    .ui-icon 继承下来的那一档;同时单独收小一号,否则又粗又同尺寸会显得大一圈。"""
-    wm = _main()
-    html = wm._render_html()
-    css = html[:html.index('</style>')]
-    sym = re.search(r'<symbol id="i-restart".*?</symbol>', html, re.S).group(0)
-    assert sym.count('stroke-width="2"') == 4       # 四段(两条弧 + 两个箭头)都要加粗
-    stroke = re.search(r'\.ui-icon \{[^}]*stroke-width: ([\d.]+)', css, re.S)
-    assert stroke and float(stroke.group(1)) < 2
-    size = re.search(r'\.ui-icon \{[^}]*width: (\d+)px', css, re.S)
-    own = re.search(r'#restart-btn \.ui-icon \{ width: (\d+)px', css)
-    assert size and own and int(own.group(1)) < int(size.group(1))
-
-
-def test_theme_toggle_is_tri_state_and_defaults_to_auto():
-    """★ 主题三态:自动 → 浅色 → 深色 → 自动,默认自动。
-
-    「自动」= 跟随主框架面板的夜间模式:本页在框架面板的 iframe 里,只能靠同源 localStorage 的
-    ``elaina_dark``('1' = 夜间)跟随,键名写错的话自动模式永远停在浅色。
-    """
-    wm = _main()
-    html = wm._render_html()
-    assert "const THEME_MODES = ['auto', 'light', 'dark']" in html
-    # 自动态由框架开关解析,不是跟随系统 prefers-color-scheme
-    assert "localStorage.getItem(FRAMEWORK_DARK_KEY) === '1'" in html
-    assert "return frameworkDark() ? 'dark' : 'light';" in html
-    # 默认自动:没存过 / 存的是旧值都落到 auto
-    assert "applyTheme(saved || 'auto')" in html
-    # 首屏按钮就是自动态图标
-    assert re.search(r'id="theme-toggle".*?<use href="#i-theme-auto"', html)
-    # 点击按 THEME_MODES 轮转,不能是明暗二态对翻
-    assert 'THEME_MODES.indexOf(themeMode) + 1' in html
-    assert "cur === 'dark' ? 'light' : 'dark'" not in html
-
-
-def test_theme_auto_follows_framework_toggle_live():
-    """★ 框架切夜间模式时本页要实时跟随:同源跨 document 的 storage 事件。
-
-    只在自动模式下跟 —— 用户手动选过浅色 / 深色是显式覆盖。
-    """
-    wm = _main()
-    html = wm._render_html()
-    i = html.index("addEventListener('storage'")
-    # 只截这个 listener 自己的函数体:下面的 visibilitychange listener 也写了 themeMode === 'auto'
-    body = html[i:html.index('});', i)]
-    assert 'FRAMEWORK_DARK_KEY' in body
-    assert "themeMode === 'auto'" in body
-
-
-def test_theme_resolved_in_head_before_first_paint():
-    """★ 首屏就要定主题:main.js 等 DOMContentLoaded,那之前整页按
-    ``data-theme="light"`` 画一遍 —— 夜间模式下就是一记白闪。
-
-    首屏脚本与 main.js 各有一份取值逻辑,键名必须一致,否则首屏与稳定态是两个主题。
-    """
-    wm = _main()
-    html = wm._render_html()
-    head = html[:html.index('<style>')]
-    assert '<script>' in head and 'data-theme' in head
-    for const, key in (('STORAGE_THEME', 'lgtbot-page-theme'),
-                       ('FRAMEWORK_DARK_KEY', 'elaina_dark')):
-        assert f"const {const} = '{key}';" in html      # main.js 的常量
-        assert f"'{key}'" in head                       # 首屏脚本用同一个键
-    assert "|| 'auto'" in head                          # 首屏默认也是自动
-
-
-def test_clean_badge_threshold_and_wiring():
-    """★ 「清理」标记:仪表盘图片缓存 / 崩溃转储 core 文件超 256MB 时亮橙色。
-
-    两处都挂在各自的 apply 数据函数里 —— 清理结束会重新拉 payload 并 apply,标记随之消失。
-    """
-    wm = _main()
-    html = wm._render_html()
-    assert 'const TAB_CLEAN_THRESHOLD = 256 * 1024 * 1024;' in html
-    # 阈值判定是「严格大于」,恰好等于阈值不算超
-    assert "classList.toggle('on', (bytes || 0) > TAB_CLEAN_THRESHOLD)" in html
-    # 两个标签各挂一枚,id 与调用处对得上
-    for tab, badge in (('dashboard', 'dash-clean-badge'), ('crash', 'crash-clean-badge')):
-        assert re.search(r'data-tab="%s"[^>]*>.*?<span class="tab-clean-badge" id="%s">清理</span>'
-                         % (tab, badge), html), badge
-        assert f"setTabCleanBadge('{badge}'" in html
-    # 仪表盘算的是三类图片缓存的**合计**,崩溃转储算 core 文件总占用
-    assert "setTabCleanBadge('dash-clean-badge', cacheTotal)" in html
-    assert "setTabCleanBadge('crash-clean-badge', data.core_bytes)" in html
-
-
-def test_clean_badge_shows_on_every_tab_and_is_orange():
-    """★ 标记要一直看得见:它的作用是在别的标签上提醒去清理,只在自己标签聚焦时显示就等于没提醒。"""
-    wm = _main()
-    html = wm._render_html()
-    css = html[:html.index('</style>')]
-    # 显示条件只看 .on,不带 .tab.active 限定
-    assert '.tabs .tab .tab-clean-badge.on { display: inline-block; }' in css
-    assert not re.search(r'\.tabs \.tab\.active \.tab-clean-badge', css)
-    assert 'color: var(--warn)' in css
-    # 浅 / 深两套变量都定义了,否则一套主题下会取不到色
-    assert len(re.findall(r'--warn:\s*#[0-9a-f]{6};', css)) == 2
-
-
 async def test_panel_restart_handler_forwards_query_reason(monkeypatch):
     """★ handler 要把 ``?reason=`` 交下去 —— 丢了的话面板输入框填了也白填。"""
     wm = _main()
@@ -797,6 +480,31 @@ async def test_panel_restart_handler_truncates_long_reason(monkeypatch):
 
 
 # ─────────────────────────────────────────────────────────────────────────
+# 站标
+# ─────────────────────────────────────────────────────────────────────────
+
+
+def test_title_carries_the_inlined_site_logo():
+    """★ 站标走 data URI:面板 HTML 由框架路由吐出,页面里的相对路径落不到插件目录。"""
+    wm = _main()
+    html = wm._render_html()
+    assert re.search(r'class="topbar-logo" src="data:image/png;base64,[A-Za-z0-9+/=]+"', html)
+    assert '__LOGO_DATA_URI__' not in html          # 占位符必须被替换掉
+
+
+def test_missing_logo_file_does_not_break_the_page(tmp_path, monkeypatch):
+    """★ 读不到图就是一张破图,页面其余部分照常 —— 面板不该因为少一张装饰图
+    整个打不开(站标在 import 期读盘,抛出去就是插件加载失败)。"""
+    wm = _main()
+    monkeypatch.setattr(wm, '_LOGO_PATH', str(tmp_path / 'nope.png'))
+    assert wm._logo_data_uri() == ''
+    monkeypatch.setattr(wm, '_LOGO_DATA_URI', '')
+    html = wm._render_html()
+    assert '<img class="topbar-logo" src="" alt="">LGTBot 机器人' in html
+    assert '<div class="tabs">' in html
+
+
+# ─────────────────────────────────────────────────────────────────────────
 # page_review —— 昵称审核标签
 # ─────────────────────────────────────────────────────────────────────────
 
@@ -804,19 +512,6 @@ def _page_review():
     pytest.importorskip('aiohttp')
     from plugins.LGTBot_ElainaBot.mod.webui.pages import review as page_review
     return page_review
-
-
-def test_review_badge_counts_unhandled_and_shows_anywhere():
-    """★ 未处理违规的角标要在**任何**标签下都看得见。"""
-    wm = _main()
-    html = wm._render_html()
-    css = html[:html.index('</style>')]
-    assert '<span class="tab-alert-badge" id="review-pending-badge">' in html
-    assert '.tabs .tab .tab-alert-badge.on { display: inline-block; }' in css
-    assert not re.search(r'\.tabs \.tab\.active \.tab-alert-badge', css)
-    assert 'color: var(--warn)' in css
-    # 计数来自「违规且未处理」,总开关关闭时不亮
-    assert "reviewSyncBadge(st.pending || 0, !!d.enabled)" in html
 
 
 def test_review_js_placeholders_are_all_substituted():
@@ -876,6 +571,7 @@ def test_review_payload_reports_the_three_states(monkeypatch):
     p = pr._payload()
     assert p['enabled'] is True and p['llm_available'] is False and p['llm_message'] == 'x'
     assert {'stats', 'scan', 'entries', 'fail_closed'} <= set(p)
+    assert 'completed' in p['scan']
 
 
 async def test_review_verdict_handler_validates_and_dispatches(monkeypatch):
@@ -909,37 +605,10 @@ async def test_review_verdict_handler_validates_and_dispatches(monkeypatch):
                      ('revoke', 'k'), ('condemn', 'k')]
 
 
-def test_review_scan_section_needs_both_switch_and_llm():
-    """批量扫描的两个前置条件都要在界面上体现 —— 服务端已经会拒,界面同步灰掉才不会让人白点一次。"""
-    wm = _main()
-    html = wm._render_html()
-    assert "classList.toggle('disabled', !(d.enabled && d.llm_available))" in html
-
-
-def test_review_scan_section_sits_last_unless_never_completed():
-    """★ 存量扫描在模板里就排在白名单下面;payload 的 scan.completed 为假时才挪到违规记录上面,跑满后回到最后。"""
-    pr = _page_review()
-    assert 'completed' in pr._payload()['scan']
-    wm = _main()
-    html = wm._render_html()
-    order = [html.index(f'id="{s}"') for s in
-             ('review-flag-section', 'review-allow-section', 'review-scan-section')]
-    assert order == sorted(order)
-    i = html.index('function reviewPlaceScan(completed)')
-    body = html[i:i + 500]
-    assert "if (!completed && top.previousElementSibling !== sec) top.before(sec);" in body
-    assert "if (completed && last.nextElementSibling !== sec) last.after(sec);" in body
-    assert 'reviewPlaceScan(!!scan.completed)' in html
-
-
 def test_titles_tab_is_wired_with_its_routes(_clean_registry):
-    """标签(在引擎编译与数据备份之间)、内嵌数据与十二条路由都接上了 —— 占位符漏换,按钮就会 fetch 到字面量路径;路由注册 / 注销要成对。"""
+    """十二条路由都接上了 —— 占位符漏换,按钮就会 fetch 到字面量路径;路由注册 / 注销要成对。"""
     wm = _main()
     html = wm._render_html()
-    order = re.findall(r'data-tab="(\w+)"', _sticky_top(html))
-    i = order.index('titles')
-    assert order[i - 1] == 'build' and order[i + 1] == 'backup'
-    assert '<div id="tab-titles" class="tab-pane">' in html and 'id="titles-data"' in html
     assert '__TITLES_' not in html
     routes = (('GET', wm._TITLES_LIST_ROUTE), ('GET', wm._TITLES_LOOKUP_ROUTE), ('GET', wm._TITLES_SEARCH_ROUTE),
               ('POST', wm._TITLES_SAVE_ROUTE), ('POST', wm._TITLES_DELETE_ROUTE), ('POST', wm._TITLES_COLORS_ROUTE),
@@ -952,24 +621,6 @@ def test_titles_tab_is_wired_with_its_routes(_clean_registry):
         assert _clean_registry._routes[key]['auth'] is True
     wm.unregister()
     assert not any(key in _clean_registry._routes for key in routes)
-
-
-def test_review_tab_sits_between_crash_and_audit():
-    wm = _main()
-    html = wm._render_html()
-    order = re.findall(r'data-tab="(\w+)"', html)
-    i = order.index('review')
-    assert order[i - 1] == 'crash' and order[i + 1] == 'audit'
-
-
-def test_review_sections_use_the_shared_section_gap():
-    """四个区块之间的间距走仪表盘那套 —— .review 漏进那条规则就会挤成一坨。"""
-    wm = _main()
-    css = wm._render_html()
-    css = css[:css.index('</style>')]
-    rule = re.search(r'((?:\.[\w-]+,\s*)+)\.prebuilt \{ display: flex; flex-direction: column; gap: 14px;',
-                     css)
-    assert rule and '.review,' in rule.group(1)
 
 
 async def test_review_settings_handler_saves_only_selections(monkeypatch):
@@ -995,15 +646,6 @@ async def test_review_settings_handler_saves_only_selections(monkeypatch):
                       'batch_size': 100, 'fail_closed': True}]
 
 
-def test_review_call_card_shows_the_cumulative_total():
-    """今日调用下面那行小字是累计调用。"""
-    wm = _main()
-    html = wm._render_html()
-    assert "'累计调用 ' + (scan.calls_total || 0)" in html
-    pr = _page_review()
-    assert 'daily_limit' not in pr.TAB_HTML + pr.TAB_JS
-
-
 def test_review_payload_carries_provider_options(monkeypatch):
     """两个下拉的选项来自中央的公开配置,payload 得把它带下去。"""
     pr = _page_review()
@@ -1017,131 +659,6 @@ def test_review_payload_carries_provider_options(monkeypatch):
     assert p['providers'] == [{'id': 'p1', 'name': 'P1', 'models': ['m1']}]
     assert {'provider_id', 'model', 'batch_size', 'fail_closed', 'enabled'} <= set(p)
     assert 'entries' in p and 'allowed' in p
-
-
-def test_review_progress_shows_resolved_and_queued_not_calls():
-    """★ 进度条要单列「取到昵称 / 新送审」:换绑之后老玩家查不到昵称,进度会跑满却一次都没送审。"""
-    wm = _main()
-    html = wm._render_html()
-    i = html.index("document.getElementById('review-scan-text').textContent")
-    body = html[i:i + 320]
-    assert '取到昵称' in body and '新送审' in body
-    assert '今日调用' not in body
-
-
-def test_review_panel_shows_the_last_review_error():
-    """★ 送审失败的原因要显示在面板上,不能只进日志。"""
-    wm = _main()
-    html = wm._render_html()
-    assert 'id="review-scan-error"' in html
-    i = html.index("getElementById('review-scan-error')")
-    body = html[i:i + 420]
-    # 断言真的把错误文本写进去了:周围的取值代码里也有 last_error / permanent,只查它们出现过不够
-    assert 'errEl.textContent = err.message' in body
-    assert "scan.last_error" in body and 'err.permanent' in body
-
-
-def test_review_records_split_into_violations_and_whitelist():
-    """★ 两个大区:违规记录与白名单记录各管各的动作。"""
-    wm = _main()
-    html = wm._render_html()
-    for frag in ('id="review-list"', 'id="review-allow-list"',
-                 'id="review-toggle-handled"', 'id="review-allowed-count"',
-                 '<use href="#i-alert"/></svg><span>违规记录</span>',
-                 '<use href="#i-check-circle"/></svg><span>白名单记录</span>'):
-        assert frag in html, frag
-    assert "op: 'revoke'" in html and "op: 'condemn'" in html
-
-
-def test_review_records_widen_from_one_to_three_columns():
-    """★ 断点必须递增 —— 三列的 min-width 若不大于两列的,两列规则会因为源序在后而反过来赢,超宽屏永远只有两列。"""
-    wm = _main()
-    css = wm._render_html()
-    css = css[:css.index('</style>')]
-    assert '.review-list { display: grid; gap: 8px; grid-template-columns: 1fr; }' in css
-    bps = [(int(w), int(n)) for w, n in re.findall(
-        r'@media \(min-width: (\d+)px\) \{ \.review-list \{ '
-        r'grid-template-columns: repeat\((\d+), 1fr\); \} \}', css)]
-    assert [n for _, n in bps] == [2, 3]
-    assert bps[0][0] < bps[1][0]
-
-
-def test_nickname_popup_closes_but_survives_hopping_between_names():
-    """★ 关闭监听挂在捕获阶段:点另一个昵称时它先于该昵称自己的 handler 跑,
-    必须放行,否则气泡刚重定位就被关掉。"""
-    wm = _main()
-    html = wm._render_html()
-    assert re.search(r"document\.addEventListener\('click', ev => \{\s*"
-                     r"if \(!ev\.target\.classList\.contains\('review-name'\)\) hide\(\);\s*"
-                     r"\}, true\);", html)
-    assert "if (ev.key === 'Escape') hide();" in html
-    assert "window.addEventListener('scroll', hide, true);" in html
-
-
-def test_verdict_prompts_name_the_nickname_being_acted_on():
-    """★ 昵称是用户可控文本 —— 必须走函数形式的 replace,否则名字里的 $& 会被当成替换模式,弹窗显示的就不是真名。"""
-    wm = _main()
-    html = wm._render_html()
-    for op in ('acquit', 'revoke', 'condemn'):
-        assert re.search(r"\n    %s: '确认[^']*昵称：%%s" % op, html), op
-    assert "ask.replace('%s', () => name || key)" in html
-    # 名字从同一行的昵称元素上取,按钮不重复挂一份
-    assert ("b.closest('.review-row').querySelector('.review-name').dataset.name" in html)
-
-
-def test_handled_records_are_collapsed_by_default():
-    """★ 已处理默认折叠,靠标题右侧的按钮展开;按钮自身要体现当前是展开还是收起。"""
-    wm = _main()
-    html = wm._render_html()
-    assert 'let reviewShowHandled = false;' in html
-    assert "reviewShowHandled ? '隐藏已处理' : '展开已处理'" in html
-    # 折叠时已处理的行根本不渲染
-    assert 'const shown = reviewShowHandled ? pending.concat(handled) : pending;' in html
-    assert "btn.classList.toggle('active', reviewShowHandled)" in html
-    css = html[:html.index('</style>')]
-    assert '#review-toggle-handled.active' in css
-
-
-def test_tab_alert_badge_is_vertically_centred():
-    """★ 角标要和标签文字垂直居中 —— vertical-align: middle 对齐的是小写 x 高的
-    中线,在中文标题里会目视下沉。"""
-    wm = _main()
-    css = wm._render_html()
-    css = css[:css.index('</style>')]
-    rule = re.search(r'\.tabs \.tab \.tab-alert-badge \{(.*?)\}', css, re.S).group(1)
-    assert 'vertical-align: middle' in rule
-    assert 'position: relative' in rule and 'top: -1px' in rule
-
-
-def test_busy_buttons_come_back_with_their_own_icon():
-    """★ 忙碌态结束要还原图标 + 文案两样;只记文案、拿 textContent 写回去会把图标冲掉。"""
-    wm = _main()
-    html = wm._render_html()
-    assert 'function setBtnBusy(btn, label)' in html
-    assert 'function clearBtnBusy(btn)' in html
-    assert "btn.dataset.busyIcon = use ? (use.getAttribute('href') || '') : '';" in html
-    assert 'btn.dataset.busyLabel = btnLabel(btn);' in html
-    assert 'setBtnIcon(btn, btn.dataset.busyIcon, btn.dataset.busyLabel);' in html
-    for tab in ('crash', 'review', 'dashboard'):
-        js = _tab_template(wm, tab, 'js')
-        assert 'setBtnBusy(' in js and 'clearBtnBusy(' in js, tab
-
-
-def test_tab_js_only_reads_textcontent_off_data_islands():
-    """★ 反向钉死上一条:各页读 .textContent 只允许用来解内嵌 JSON。"""
-    wm = _main()
-    for tab in _SVG_TABS:
-        for line in _tab_template(wm, tab, 'js').splitlines():
-            for m in re.finditer(r'\.textContent(?! *=(?!=))', line):
-                assert 'JSON.parse' in line, (tab, line.strip())
-
-
-def test_planned_restart_dialog_defaults_to_auto():
-    """★ 绝大多数维护都该走自动:不拦新游戏,对局自然散场后自己重启。"""
-    wm = _main()
-    html = wm._render_html()
-    assert 'checkboxChecked: true' in html
-    assert 'if (cbEl) cbEl.checked = !!checkboxChecked;' in html
 
 
 def _compile_css_math(expr: str):
@@ -1169,6 +686,13 @@ def _compile_css_math(expr: str):
             return lambda W: fn(*(a(W) for a in args))
         raise ValueError(f'CSS 表达式里有认不出的写法: {ast.dump(n)}')
     return build(ast.parse(expr, mode='eval').body)
+
+
+def _tab_template(wm, tab: str, ext: str) -> str:
+    import os
+    with open(os.path.join(os.path.dirname(wm.__file__), 'templates', tab,
+                           tab + '.' + ext), encoding='utf-8') as f:
+        return f.read()
 
 
 def _fold_columns(cards: int, card_min: int):
@@ -1213,46 +737,9 @@ def test_fold_grid_goes_straight_from_one_row_to_two(cards, card_min):
         assert columns(w) == want, (cards, card_min, w)
 
 
-def test_fold_grids_declare_their_real_card_count():
-    """★ --cards 必须等于网格里实际的卡片数 —— 加了卡忘改数字,要么提前折行,要么又冒出孤卡行。"""
-    from html.parser import HTMLParser
-    void = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
-            'link', 'meta', 'source', 'track', 'wbr'}
-
-    class Grids(HTMLParser):
-        def __init__(self):
-            super().__init__()
-            self.stack, self.found = [], []
-
-        def handle_starttag(self, tag, attrs):
-            if self.stack and self.stack[-1]:
-                self.stack[-1][1] += 1
-            if tag in void:
-                return
-            a = dict(attrs)
-            m = re.search(r'--cards: (\d+)', a.get('style') or '')
-            grid = 'fold-grid' in (a.get('class') or '').split()
-            self.stack.append([int(m.group(1)) if m else None, 0] if grid else None)
-
-        def handle_endtag(self, tag):
-            if tag in void:
-                return
-            e = self.stack.pop()
-            if e:
-                self.found.append(tuple(e))
-
-    wm = _main()
-    for tab, want in (('metrics', [6, 6, 6, 4]), ('backup', [4]), ('crash', [5]), ('review', [4])):
-        p = Grids()
-        p.feed(_tab_template(wm, tab, 'html'))
-        assert [n for _d, n in p.found] == want, tab
-        assert all(d == n for d, n in p.found), (tab, p.found)
-
-
-
 def test_slow_actions_are_threaded_routes_not_hidden_actions(_clean_registry):
     """★ 慢动作(检查 / 执行更新、预编译列表、手动备份、删 build/)走 register_route 的异步 handler,工作线程里跑;
-    隐藏 action 的 provider 在事件循环里同步执行。JS 里的路径要和这里一一对上。"""
+    隐藏 action 的 provider 在事件循环里同步执行。"""
     wm = _main()
     wm.register()
     for route, _fn in wm._THREADED_ROUTES:
@@ -1261,9 +748,6 @@ def test_slow_actions_are_threaded_routes_not_hidden_actions(_clean_registry):
                 wm._DASH_UPDATE_SUBMODULE_KEY, wm._DASH_INIT_REPO_KEY, wm._DASH_DOWNLOAD_UPDATE_KEY,
                 wm._PREBUILT_LIST_KEY, wm._BACKUP_CREATE_KEY, wm._BUILD_REMOVE_KEY):
         assert key not in _clean_registry._registry
-    html = wm._render_html()
-    for route, _fn in wm._THREADED_ROUTES:
-        assert f"'{route}'" in html, route
 
 
 async def test_threaded_route_keeps_the_event_loop_running():

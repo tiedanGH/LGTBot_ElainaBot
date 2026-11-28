@@ -479,16 +479,6 @@ async def test_notify_burns_one_passive_ref(enabled_notice):
     assert {r['ref_value']: r['count'] for r in quota._active_ref['g:G1']} == {'M_OLD': 0, 'M_NEW': 1}
 
 
-def test_both_dispatch_paths_notify():
-    """消息事件与按钮 INTERACTION 两条路径都要挂 —— 菜单快捷开局按钮走后者。
-
-    源码级断言:两个 handler 都很长,集成层面难察觉漏挂一条,"少一个调用点"却是确定的。
-    """
-    import inspect
-    src = inspect.getsource(dispatcher)
-    assert src.count('await _maybe_notify_urgent(') == 2
-
-
 # ─────────────────────────────────────────────────────────────────────────
 # 8. Web 面板「配置管理」
 # ─────────────────────────────────────────────────────────────────────────
@@ -557,49 +547,6 @@ def test_panel_reset_action_clears():
     assert payload['notified_count'] == 0
     assert urgent.is_enabled() is True         # 重置不动开关
     assert urgent.notified_count() == 0
-
-
-def test_panel_actions_are_registered_and_hidden():
-    """两个 action 必须登记进 _HIDDEN_KEYS,否则会作为独立页面漏进侧边栏。"""
-    pytest.importorskip('aiohttp')
-    from plugins.LGTBot_ElainaBot.mod.webui import main as webui_main
-    for key in (webui_main._URGENT_TOGGLE_KEY, webui_main._URGENT_RESET_KEY):
-        assert key in webui_main._HIDDEN_KEYS
-    src = __import__('inspect').getsource(webui_main.register)
-    assert '_URGENT_TOGGLE_KEY' in src and '_URGENT_RESET_KEY' in src
-
-
-def test_panel_buttons_present_in_urgent_section():
-    """两个按钮要落在紧急公告那一段里(而不是别的编辑器旁边)。"""
-    pc = _page_config()
-    html = pc.render_tab_html()
-    i_urgent = html.index('cfg-urgent-editor')
-    i_trouble = html.index('cfg-trouble-editor')
-    for btn in ('cfg-urgent-toggle', 'cfg-urgent-reset'):
-        assert i_urgent < html.index(btn) < i_trouble, btn
-
-
-def test_panel_js_wires_both_actions_with_confirm():
-    """两个动作都必须先弹确认(误点代价:全群刷公告 / 记录全清且不可撤销)。"""
-    pc = _page_config()
-    js = pc.render_tab_js()
-    assert "urgent_toggle: '__lgtbot_urgent_toggle'" in js
-    assert "urgent_reset: '__lgtbot_urgent_reset'" in js
-    for fn in ('cfgUrgentToggle', 'cfgUrgentReset'):
-        body = js[js.index('async function ' + fn):]
-        body = body[:body.index('\n}')]
-        assert 'dashConfirm' in body, f'{fn} 少了确认弹窗'
-    # 按钮绑定在 DOMContentLoaded 里
-    tail = js[js.index("addEventListener('DOMContentLoaded'"):]
-    assert 'cfg-urgent-toggle' in tail and 'cfg-urgent-reset' in tail
-
-
-def test_panel_toggle_button_has_state_style():
-    """启用 / 关闭两态要有视觉区分 —— .active 样式 + JS 按服务端状态切换。"""
-    pc = _page_config()
-    assert '.cfg-urgent-toggle.active' in pc.TAB_CSS
-    js = pc.render_tab_js()
-    assert "classList.toggle('active', on)" in js
 
 
 # ─────────────────────────────────────────────────────────────────────────

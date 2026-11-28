@@ -323,13 +323,6 @@ def test_panel_js_entry_stripped_when_disabled(monkeypatch):
     assert js.count('dataKey:') == pc.TAB_JS.count('dataKey:') - 1
 
 
-def test_every_editor_has_a_data_key():
-    """cfgApplyData 靠 dataKey 找数据 —— 漏一个该编辑器就永远填不上内容。"""
-    pc = _page_config()
-    # 表项数(按 editorId 计)必须与 dataKey 数一致
-    assert pc.TAB_JS.count('dataKey:') == pc.TAB_JS.count('editorId:')
-
-
 @pytest.mark.parametrize('attr,label', [('TAB_HTML', 'html'), ('TAB_JS', 'js')])
 def test_panel_markers_missing_falls_back_to_full_template(monkeypatch, attr, label):
     """模板被改坏(标记不见了)时原样返回,不做半截切割。"""

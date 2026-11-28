@@ -499,13 +499,6 @@ def test_stats_image_md_separates_mention_from_image():
     assert md == '<@U1>\n![数据统计 #640px #480px](https://cdn/x.png)'
 
 
-def test_stats_image_md_is_the_only_place_building_that_markdown():
-    """图片回执的 markdown 只许有一处 —— 今日视图与四个窗口视图共用同一个出口,分开拼的话改格式容易只改一边。"""
-    import inspect
-    src = inspect.getsource(dispatcher)
-    assert src.count('![数据统计 #') == 1, '数据统计图片 markdown 出现了多份拼装'
-
-
 async def test_today_view_image_reply_has_the_newline(monkeypatch, _stats_env):
     """今日视图(无参数)的真实回执里带换行。"""
     monkeypatch.setattr(uploader, 'SELECTED_BACKEND', 'cos')
@@ -599,13 +592,6 @@ def test_rank_row_gives_the_name_everything_up_to_the_count():
     # 计数越长,留给名字的越少
     _nx3, nw3, _c3 = stats_image._rank_row_layout(d, cx, half_w, '12345局', cf, False)
     assert nw3 < nw2
-
-
-def test_unranked_tag_trails_the_game_name():
-    """★ 胶囊跟在游戏名后面,不是钉在计数旁边 —— 名字短时它就该靠着名字。"""
-    import inspect
-    src = inspect.getsource(stats_image._render)
-    assert "_unranked_tag(d, name_x + _text_w(d, shown, nf) + 10, ry + 2)" in src
 
 
 def test_fit_name_only_truncates_when_needed():

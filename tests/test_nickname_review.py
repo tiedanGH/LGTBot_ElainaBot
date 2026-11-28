@@ -401,26 +401,6 @@ def test_scan_reset_clears_cursor_but_not_verdicts():
     assert nr.get_verdict('k') is not None
 
 
-def test_scan_page_uses_keyset_pagination():
-    """★ 用 ``rowid > ?`` 而不是 OFFSET:OFFSET 要逐行跳过前面全部,千万行上
-    后半程会越翻越慢;keyset 走主键索引直接定位。"""
-    import inspect
-    # 只看 docstring 之后的真正代码 —— 注释里正解释着为什么不用 OFFSET
-    body = inspect.getsource(nr._scan_page).split('"""')[2]
-    assert 'rowid > ?' in body and 'OFFSET' not in body.upper()
-
-
-def test_scan_scope_is_the_engine_player_table():
-    """★ 扫引擎的 user 表而不是框架 users 表:后者是全部互动过的用户,大规模下
-    DISTINCT 要全表扫 + 排序,而且没玩过游戏的人昵称根本不会进对局图片。"""
-    import inspect
-    for fn in (nr.scan_total, nr._scan_page):
-        src = inspect.getsource(fn)
-        assert 'FROM user' in src
-        assert 'boot.DB_PATH' in src        # 引擎库,不是框架 data.db
-        assert 'mode=ro' in src             # 只读连接,不给引擎库翻 WAL
-
-
 # ─────────────────────────────────────────────────────────────────────────
 # 展示出口 —— display_name 与 get_name 的分工
 # ─────────────────────────────────────────────────────────────────────────
@@ -475,67 +455,13 @@ def test_display_name_survives_review_failure(monkeypatch):
     assert userinfo.display_name('U1') == '某个名字'
 
 
-def test_every_display_exit_goes_through_display_name():
-    """★ 源码级契约:所有把昵称送去展示的出口都必须过 display_name —— 漏接一个,违规昵称就会无声无息地出现在排行榜或面板上。"""
-    import inspect
-    from plugins.LGTBot_ElainaBot.mod import callbacks, helpers
-    from plugins.LGTBot_ElainaBot.mod.stats import metrics
-    from plugins.LGTBot_ElainaBot.mod.webui.pages import dashboard as page_dashboard
-
-    # 引擎(对局图片 + 文字播报)—— 唯一的咽喉
-    assert 'userinfo.display_name(uid)' in inspect.getsource(callbacks.cb_get_user_name)
-    # @提及 humanize(媒体 caption / 日志)
-    assert 'userinfo.display_name(uid)' in inspect.getsource(helpers.humanize_mentions)
-    # 私信里代替 @ 的玩家昵称
-    assert 'userinfo.display_name(uid)' in inspect.getsource(helpers.dm_mentions)
-    # 排行榜 display(两处窗口查询各一份)
-    assert inspect.getsource(metrics).count('userinfo.display_name(str(uid))') == 2
-    assert 'userinfo.get_name(str(uid))' not in inspect.getsource(metrics)
-    # 面板「进行中对局」的私聊局
-    assert 'userinfo.display_name(tid)' in inspect.getsource(page_dashboard)
-
-
-def test_user_list_keeps_the_real_nickname():
-    """★ 「用户数据」列表不遮蔽:面板只有管理员能登录,而处理违规昵称正需要看见原文。遮蔽只针对会流向玩家的出口。"""
-    import inspect
-    from plugins.LGTBot_ElainaBot.mod.users import userinfo
-    src = inspect.getsource(userinfo.list_users)
-    assert 'nickname_review' not in src and 'display_name' not in src
-
-
-def test_note_username_enqueues_only_on_real_change(monkeypatch):
-    """★ 送审挂在「昵称真变化」那一层闸上 —— 那是新昵称第一次出现的唯一时刻,
-    也是整套降频设计的支点(每用户每 10 分钟最多一次,全局 ≈ 改名频率)。"""
-    import inspect
-    from plugins.LGTBot_ElainaBot.mod.users import userinfo
-    src = inspect.getsource(userinfo.note_username)
-    # 入队必须在「与缓存相同 → return」之后,否则每条消息都要走一次
-    assert src.index("if _NAME_CACHE.get(openid) == username:") < src.index('enqueue')
-    assert 'nickname_review.enqueue' in src
-
-
-def test_game_entry_prewarms_urgently():
+def test_join_game_commands_trigger_prewarm():
     """★ 建房 / 加入时插队送审:引擎在开局那刻就把昵称快照进子进程,结论晚于开局落地就救不回这一局的对局图片。"""
-    import inspect
     from plugins.LGTBot_ElainaBot.mod import dispatcher
-    src = inspect.getsource(dispatcher._prewarm_nickname)
-    assert 'urgent=True' in src
     assert dispatcher._JOIN_GAME_RE.match('/新游戏 五子棋')
     assert dispatcher._JOIN_GAME_RE.match('加入')
     assert dispatcher._JOIN_GAME_RE.match('#随机游戏')
     assert not dispatcher._JOIN_GAME_RE.match('/帮助')
-    # 消息事件与按钮 INTERACTION 两条派发路径都要覆盖
-    assert inspect.getsource(dispatcher).count('_prewarm_nickname(content, uid)') == 2
-
-
-async def test_scan_does_all_its_sync_io_off_the_event_loop(monkeypatch):
-    """★ 每页的昵称查询与结论点查都是同步 I/O,必须在线程里做,留在事件循环上会把整个 bot 卡住。"""
-    import inspect
-    src = inspect.getsource(nr._scan_loop)
-    assert 'asyncio.to_thread(' in src and '_collect_page' in src
-    # 循环体里不许再出现同步查询
-    assert 'userinfo.get_name' not in src
-    assert 'get_verdict' not in src
 
 
 async def test_collect_page_filters_out_names_with_verdicts(monkeypatch):

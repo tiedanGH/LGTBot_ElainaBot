@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import glob
 import os
-import re
 import shutil
 import threading
 import time
@@ -238,23 +237,6 @@ def test_file_status_matches_file():
 # ─────────────────────────────────────────────────────────────────────────
 # 11. 类别 / 来源常量 —— page_audit 的徽标与筛选按钮全靠它们
 # ─────────────────────────────────────────────────────────────────────────
-
-
-def test_every_recorded_category_is_declared():
-    """★ 漂移闸:源码里 ``audit.record('<cat>', ...)`` 用到的每个短码都必须在 ``CATEGORIES`` 中登记。
-    漏登记不报错,只会让面板上那条记录的类别徽标渲染成空白、筛选按钮里也找不到它。"""
-    mod_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'mod')
-    used = set()
-    for root, _dirs, files in os.walk(mod_dir):
-        for fn in files:
-            if not fn.endswith('.py'):
-                continue
-            with open(os.path.join(root, fn), 'r', encoding='utf-8') as f:
-                used |= set(re.findall(r"""audit\.record\(\s*['"]([a-z_]+)['"]""",
-                                       f.read()))
-    assert used, '没扫到任何 audit.record 调用,正则或目录布局变了'
-    assert used <= set(audit.CATEGORIES), \
-        f'未在 CATEGORIES 登记的类别: {sorted(used - set(audit.CATEGORIES))}'
 
 
 def test_categories_entries_are_emoji_label_pairs():

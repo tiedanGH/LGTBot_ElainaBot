@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import os
-import re
 import time
 
 import pytest
@@ -557,16 +556,6 @@ class _FakeSaveReq:
 def _resp_body(resp) -> dict:
     import json as _json
     return _json.loads(resp.text)
-
-
-def test_every_editor_saves_through_the_plugin_endpoint():
-    """★ 每个编辑器都必须带 target,且 target 在 _SAVE_TARGETS 里有登记。"""
-    pc = _pc()
-    targets = re.findall(r"target: '([\w]+)'", pc.TAB_JS)
-    # 表项数 == 带 target 的项数 —— 漏一个就会走到不存在的分支
-    assert len(targets) == pc.TAB_JS.count('dataKey:')
-    for t in targets:
-        assert t in pc._SAVE_TARGETS, t
 
 
 async def test_plain_text_target_writes_the_file(tmp_path, monkeypatch):

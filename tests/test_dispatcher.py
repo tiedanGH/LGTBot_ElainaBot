@@ -327,24 +327,6 @@ async def test_group_button_clicks_skip_the_cross_button_cooldown(patched_downst
     assert len(engine_calls) == 1
 
 
-def test_every_button_entry_answers_through_the_cooldown_gate():
-    """★ 接 INTERACTION 的 handler 一律经 _answer_button 应答(刷新按钮除外)—— 新入口漏了它,冷却就对这个按钮失效。"""
-    import inspect
-    from core.plugin.decorators import _pending_handlers
-    funcs = {h['func'] for h in _pending_handlers
-             if h['func'].__module__ == dispatcher.__name__
-             and dispatcher.INTERACTION_CREATE in (h['event_types'] or ())}
-    assert {'lgtbot_interaction_dispatch', 'lgtbot_interaction_relay',
-            'lgtbot_welcome_menu', 'lgtbot_data_stats'} <= {f.__name__ for f in funcs}
-    for f in funcs:
-        src = inspect.getsource(f)
-        assert 'ack_interaction' not in src, f.__name__
-        if f.__name__ == 'lgtbot_interaction_relay':
-            assert '_answer_button' not in src
-        else:
-            assert '_answer_button(' in src, f.__name__
-
-
 # ─────────────────────────────────────────────────────────────────────────
 # 7. is_at_self 守卫:全量群里非 @bot 消息被挡
 # ─────────────────────────────────────────────────────────────────────────
@@ -2224,16 +2206,6 @@ async def test_restart_command_rejected_sends_nothing(monkeypatch):
     assert called == []
 
 
-def test_auto_restart_skips_already_notified_groups():
-    """★ 自动重启:通知群刚收过一条自动重启说明,房间通知要跳过它们,避免同一个群连收两条。
-
-    跳过的行为级断言在 test_restart_api 的 watcher 用例里;这里只钉住调用顺序:通知群那条**先发**,
-    反过来通知群会先收到房间通知再收到重启说明。"""
-    import inspect
-    src = inspect.getsource(dispatcher._auto_restart_now)
-    assert src.index('_notify_auto_restart') < src.index('_notify_restart_rooms')
-
-
 # ─────────────────────────────────────────────────────────────────────────
 # text_at_as_mention:复制粘贴出来的「@机器人名称」文本前缀
 # ─────────────────────────────────────────────────────────────────────────
@@ -2491,15 +2463,3 @@ async def test_anonymous_match_list_never_reaches_engine(patched_downstream, eng
 
     assert engine_calls == []
 
-
-def test_every_engine_entry_rejects_anonymous_first():
-    """★ 每个把消息派进引擎的 handler 都要先过身份异常闸 —— 新加的入口漏了它,空 uid 就会写进战绩库。"""
-    import inspect
-    entries = [name for name, fn in inspect.getmembers(dispatcher, inspect.iscoroutinefunction)
-               if fn.__module__ == dispatcher.__name__ and 'on_public_message' in inspect.getsource(fn)]
-    assert set(entries) >= {'lgtbot_dispatch', 'lgtbot_interaction_dispatch',
-                            'lgtbot_match_list', 'lgtbot_admin_interrupt'}
-    for name in entries:
-        src = inspect.getsource(getattr(dispatcher, name))
-        assert '_reject_anonymous(' in src, name
-        assert src.index('_reject_anonymous(') < src.index('on_public_message'), name

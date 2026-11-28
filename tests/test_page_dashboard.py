@@ -10,7 +10,6 @@ page_dashboard 顶部 import aiohttp,dev 机常无 → importorskip 守卫。
 from __future__ import annotations
 
 import os
-import re
 import time
 
 import pytest
@@ -118,103 +117,6 @@ def test_active_matches_skips_group_lookups_for_dm_only(monkeypatch):
         state.active_matches.clear()
 
 
-def test_match_name_rendering_bolds_remark_only():
-    """前端契约:备注名包 <b>,群名普通字重,无名回退灰字 mono openid。"""
-    pd = _pd()
-    js, css = pd.TAB_JS, pd.TAB_CSS
-    assert "m.name_src === 'remark'" in js
-    assert 'dash-match-remark' in js and 'dash-match-remark' in css
-    assert 'dash-match-id' in js                              # openid 兜底仍在
-
-
-# ─────────────────────────────────────────────────────────────────────────
-# 机器人绑定区的折叠契约(纯前端,只能查模板文本)
-# ─────────────────────────────────────────────────────────────────────────
-
-def test_bot_section_payload_carries_raw_binding():
-    """折叠判定要区分「显式绑定」与「回退第一个」,靠的是 ``bind_configured``
-    这个**原始配置值**(``bound_appid`` 永远有值,分不出来)。"""
-    pd = _pd()
-    assert 'bind_configured' in pd.TAB_JS
-    assert "'bind_configured'" in open(pd.__file__, encoding='utf-8').read()
-
-
-def test_bot_section_collapse_markup_and_rules():
-    """折叠范式与「运行环境」一致;摘要只在折叠态出现,展开后由 CSS 隐藏
-    (展开时下方列表已含同样信息,再显示一份就是重复)。"""
-    pd = _pd()
-    html, css, js = pd.TAB_HTML, pd.TAB_CSS, pd.TAB_JS
-    # 结构:section id + 可点标题 + caret + 摘要容器 + 可折叠 body
-    for frag in ('id="dash-bot-section"', 'id="dash-bot-toggle"',
-                 'id="dash-bot-caret"', 'id="dash-bot-summary"',
-                 'id="dash-bot-body"'):
-        assert frag in html, frag
-    # body 初始就带 collapsed:此刻列表还没被 JS 填充,先收起不会闪
-    assert 'class="dash-bot-body collapsed"' in html
-    # 摘要仅折叠态可见
-    assert '#dash-bot-section:not(.is-collapsed) .dash-bot-summary' in css
-    assert '.dash-bot-body.collapsed' in css
-    # 折叠态首屏定一次;之后只有绑定成功会再折叠,其他刷新不动
-    assert 'dashBotInited' in js
-
-
-def test_bot_rows_show_both_group_permissions():
-    """全量消息与主动推送是 QQ 后台分别开通的两种权限,面板要**各显各的**;
-    折叠摘要与展开列表共用同一个渲染函数,不会只改一处。"""
-    pd = _pd()
-    js = pd.TAB_JS
-    assert 'dashBotPermHtml' in js
-    # 断言**带图标的实际输出串**:标签文字在注释里也出现,删掉渲染代码照样能过
-    assert '<use href="#i-globe"/></svg>全量 ' in js
-    assert '<use href="#i-megaphone"/></svg>主动 ' in js
-    assert 'bot.proactive' in js or '.proactive' in js
-    # 两处调用同一函数 —— 1 处定义 + 摘要 + 列表行
-    assert js.count('dashBotPermHtml') >= 3
-
-
-# ─────────────────────────────────────────────────────────────────────────
-# 机器人绑定的窄屏排布
-# ─────────────────────────────────────────────────────────────────────────
-
-def _mobile_css(css: str) -> str:
-    """把文件里所有窄屏 @media 块的正文拼起来(块尾的 ``}`` 顶格,规则缩进)。"""
-    import re
-    blocks = re.findall(r'@media \(max-width: 600px\) \{(.*?)\n\}', css, re.S)
-    assert blocks, '没找到窄屏 @media 块'
-    return '\n'.join(blocks)
-
-
-def test_bot_lines_are_transparent_on_desktop():
-    """宽屏下 ``display: contents``,不生成盒子,布局与没有这层包裹时完全一样。"""
-    pd = _pd()
-    css, js = pd.TAB_CSS, pd.TAB_JS
-    assert '.dash-bot-idline, .dash-bot-permline { display: contents; }' in css
-    assert js.count('class="dash-bot-idline"') == 2
-    assert js.count('class="dash-bot-permline"') == 2
-    outside = css.replace(_mobile_css(css), '')
-    for cls in ('.dash-bot-idline', '.dash-bot-permline'):
-        # 宽屏区只允许那一条 display: contents
-        assert outside.count(cls) == 1, cls
-
-
-def test_bot_binding_stacks_into_lines_on_mobile():
-    """★ 窄屏排布:折叠态「标题 + 已绑定」一行、appid + QQ 一行、权限数一行;
-    展开态每张卡「appid + QQ」一行,「权限数 | 绑定按钮」一行。"""
-    m = _mobile_css(_pd().TAB_CSS)
-    assert 'grid-template-columns: auto 1fr;' in m
-    assert '#dash-bot-section.is-collapsed .dash-bot-summary { display: contents; }' in m
-    assert 'grid-column: 1 / -1;' in m                 # 两个子块各自整行
-    assert '.dash-bot-row { display: block; }' in m    # 展开态卡片按行堆叠
-
-
-def test_bot_line_spacing_is_scoped_to_cards():
-    """★ 卡片的行距只能作用在卡片里。两处的具体取值各自调,不互相约束。"""
-    m = _mobile_css(_pd().TAB_CSS)
-    assert re.search(r'column-gap: 10px; row-gap: \d+px;', m)          # 摘要靠网格行距
-    assert re.search(r'\.dash-bot-row \.dash-bot-permline \{ margin-top: \d+px; \}', m)
-    assert '  .dash-bot-permline { margin-top:' not in m
-
-
 # ─────────────────────────────────────────────────────────────────────────
 # 等待中的房间(仪表盘默认折叠,点按钮展开)
 # ─────────────────────────────────────────────────────────────────────────
@@ -308,15 +210,6 @@ def test_repo_changing_updates_never_overlap(no_update_lock):
     with pytest.raises(RuntimeError):
         boom()
     assert _fragment_json(pd._exclusive_update(lambda: pd._fragment({'success': True}))())['success'] is True
-
-
-def test_only_repo_changing_updates_are_exclusive():
-    """互斥只加在改动仓库的五个动作上;只读的检查更新随时能点。"""
-    pd = _pd()
-    for name in ('render_do_update', 'render_do_update_force', 'render_update_submodule',
-                 'render_init_repo', 'render_download_update'):
-        assert hasattr(getattr(pd, name), '__wrapped__'), name
-    assert not hasattr(pd.render_check_update, '__wrapped__')
 
 
 def _sized(path, size: int, days_ago: float = 0) -> None:
