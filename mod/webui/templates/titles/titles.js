@@ -1729,7 +1729,7 @@ function titlesRenderDraw() {
   }
   const field = (label, hint, control, opts) => '<div class="pcfg-field' + (opts && opts.wide ? ' titles-draw-wide' : '') + '"><div class="pcfg-head"><span class="pcfg-label"><span class="pcfg-label-text">' + label + '</span></span>' +
     (opts && opts.head ? opts.head : '') + '</div>' + control + '<p class="pcfg-hint">' + hint + '</p></div>';
-  const num = (key, step, max, unit) => '<span class="titles-draw-numwrap"><input type="number" class="pcfg-input titles-draw-num" data-key="' + key + '" min="0" max="' + max + '" step="' + step + '" value="' + escapeHtml(e[key]) + '">' +
+  const num = (key, step, max, unit) => '<span class="titles-draw-numwrap"><input type="number" class="pcfg-input titles-draw-num" data-key="' + key + '" min="0" max="' + escapeHtml(max) + '" step="' + step + '" value="' + escapeHtml(e[key]) + '">' +
     (unit ? '<span class="titles-draw-unit">' + unit + '</span>' : '') + '</span>';
   const rows = e.colors.map((c, i) => '<div class="titles-draw-color" data-row="' + i + '">' + titlesSelect('color', 'titles-draw-pick', c.color) +
     '<span class="titles-draw-numwrap"><input type="number" class="pcfg-input titles-draw-pct" min="0" max="100" step="0.1" value="' + escapeHtml(c.percent) + '"><span class="titles-draw-unit">%</span></span>' +
