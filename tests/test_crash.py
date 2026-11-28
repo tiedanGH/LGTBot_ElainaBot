@@ -9,6 +9,7 @@ boot 由 conftest 假桩提供,CRASH_DIR 落在 tmp 插件目录内。
 from __future__ import annotations
 
 import os
+import time
 
 import pytest
 
@@ -236,6 +237,20 @@ def _clear_cores(pc) -> None:
                     os.remove(os.path.join(d, n))
         except OSError:
             pass
+
+
+def test_scheduled_core_cleanup_removes_only_old_crashes():
+    """定时清理按崩溃时刻(文件名里的秒数优先)判断,近 N 天内的 core 留着。"""
+    pc = _crash()
+    _clear_cores(pc)
+    now = int(time.time())
+    try:
+        _write_core(pc, 0, f'core-old-1-{now - 5 * 86400}', now)          # mtime 新,但崩溃时刻在 5 天前
+        _write_core(pc, 1, f'core-new-2-{now - 3600}', now - 3600)
+        assert pc.cleanup_cores(3) == (True, '已保留近 3 天的 core 文件', 1, 8)
+        assert [c['name'] for c in pc._list_cores(analyze=False)] == [f'core-new-2-{now - 3600}']
+    finally:
+        _clear_cores(pc)
 
 
 def test_core_dirs_cover_local_and_prebuilt():

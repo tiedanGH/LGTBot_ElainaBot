@@ -44,7 +44,7 @@ from plugins.LGTBot_ElainaBot.mod.webui.pages import dashboard as _page_dashboar
 from plugins.LGTBot_ElainaBot.mod import dispatcher        # noqa: F401  @handler 注册（消息派发 + INTERACTION）
 from plugins.LGTBot_ElainaBot.mod import callbacks         # C++ 回调（被 LGTBot_ElainaBot.start 注入）
 from plugins.LGTBot_ElainaBot.mod import config as _config
-from plugins.LGTBot_ElainaBot.mod.ops import backup as _backup  # noqa: F401  数据库备份(自动 + 手动 + 恢复)
+from plugins.LGTBot_ElainaBot.mod.ops import scheduler as _scheduler  # 定时任务:每日备份 / 定期清理
 from plugins.LGTBot_ElainaBot.mod import game_switch as _game_switch  # 游戏开关:启动前跳过停用的游戏
 from plugins.LGTBot_ElainaBot.mod.messaging import log_attribution as _log_attribution  # noqa: F401
 
@@ -121,8 +121,7 @@ async def _setup():
             log.warning('   ▸ 注意：本次不刷新游戏列表 / 配置项，需引擎重启后才生效')
             log.warning('=' * 60)
             _state.started = True   # 让新 dispatcher 正常派发消息
-            # 复用旧引擎也属于热重载成功,触发备份检查(若距上次 > 24h 才真备)
-            _backup.schedule_on_load_check()
+            _scheduler.start()
             return
 
     if not os.path.isdir(boot.GAME_PATH):
@@ -157,12 +156,13 @@ async def _setup():
     _state.started = True
     log.info('✅ LGTBot 引擎已就绪')
 
-    # 距上次备份 > 24h 时自动备份一次;只在每次 reload / restart 时检查,没有常驻定时器。
-    _backup.schedule_on_load_check()
+    # 定时任务:每日备份等;当天错过的在这里补跑
+    _scheduler.start()
 
 
 @on_unload
 async def _teardown():
+    _scheduler.stop()
     # 注销 Web 面板页面（无论引擎状态如何）
     try:
         webui.unregister()

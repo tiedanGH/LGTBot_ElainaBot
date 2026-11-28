@@ -5,8 +5,7 @@
 
 设计要点:
   · SQLite 用 ``sqlite3.Connection.backup()`` 在线备份,引擎正在写也能拿到一致 snapshot。
-  · 触发:启动 60s 后最新 zip 早于 24h 才备份(`schedule_on_load_check`);WebUI 手动按钮
-    (`create_backup`)。不做常驻定时器、不挂任何高频 hook,reload / restart 时各检查一次。
+  · 触发:定时任务每天固定时刻(默认 06:00)调 `run_auto_backup`,当天错过的在下次启动时补一份;WebUI 手动按钮(`create_backup`)。
   · 轮转:每次成功备份后按 mtime 保留最近 ``RETENTION_COUNT`` 份。
   · 恢复:`restore_backup()` 逐个文件 ``os.replace`` 原子换入,**不停引擎**即热生效
     (原理见其 docstring);只有 ``lgtbot.json`` 引擎配置要重启 LGTBot 才重新加载。
@@ -37,10 +36,8 @@ log = get_logger(PLUGIN, 'LGTBot')
 _FRAMEWORK_ROOT = os.path.dirname(os.path.dirname(boot.PLUGIN_DIR))
 BACKUP_DIR = os.path.join(_FRAMEWORK_ROOT, 'data', 'backup', 'lgtbot')
 
-# 轮转 / 自动备份参数
+# 轮转参数
 RETENTION_COUNT = 7              # 保留最近 N 份
-AUTO_INTERVAL_S = 24 * 3600.0    # 启动检查阈值:最新 zip 早于 24h 才触发新备份
-_ON_LOAD_DELAY_S = 60.0          # @on_load 后等 N 秒再检查,避开启动忙峰
 
 
 # ──────── 需要备份的源文件清单(相对 plugin_dir,zip 内保留 data/ 前缀)──
@@ -79,6 +76,8 @@ def _collect_sources() -> list[tuple[str, str, str]]:
         ('data/titles/limited.json',    os.path.join(boot.DATA_DIR, 'titles', 'limited.json'),    'plain'),
         ('data/titles/sets.json',       os.path.join(boot.DATA_DIR, 'titles', 'sets.json'),       'plain'),
         ('data/titles/draw.json',       os.path.join(boot.DATA_DIR, 'titles', 'draw.json'),       'plain'),
+        # 定时任务的设置与执行记录
+        ('data/schedule.json',          os.path.join(boot.DATA_DIR, 'schedule.json'),             'plain'),
     ]
     return [(arc, abs_p, kind) for arc, abs_p, kind in candidates
             if os.path.isfile(abs_p)]
@@ -410,56 +409,28 @@ def prune_old(retention: int = RETENTION_COUNT) -> list[str]:
     return deleted
 
 
-# ──────── @on_load 自动备份检查 ──────────────────────────────────────────
+# ──────── 定时任务入口 ──────────────────────────────────────────────────
 
-def schedule_on_load_check() -> None:
-    """@on_load 钩子调用 —— 后台 asyncio task,等 60s 后查最新 zip 是否过期,
-    过期(> 24h)就触发一次新备份。不开常驻定时器,只在 startup / reload 时检查一次。
-
-    异常吞掉,不影响主流程。
-    """
-    from .. import state
-    loop = state.event_loop
-    if loop is None or loop.is_closed():
-        log.debug('[backup] state.event_loop 未就绪,跳过 on_load 自动备份检查')
-        return
-    try:
-        asyncio.run_coroutine_threadsafe(_on_load_check_coro(), loop)
-    except Exception as e:
-        log.warning(f'[backup] 调度 on_load 自动备份失败: {e}')
-
-
-async def _on_load_check_coro() -> None:
-    """asyncio 后台 task —— 等 60s 让插件 ready,再做时效检查 + 触发备份。"""
-    try:
-        await asyncio.sleep(_ON_LOAD_DELAY_S)
-    except asyncio.CancelledError:
-        return
-
+def latest_backup_ts() -> float:
+    """最新一份备份的时间戳,没有备份返回 0;定时任务据此判断今天是否已经备份过(手动备份也算)。"""
     backups = list_backups()
-    now = time.time()
-    if backups:
-        latest_age = now - backups[0]['mtime_ts']
-        if latest_age < AUTO_INTERVAL_S:
-            log.debug(f'[backup] 最新备份 {backups[0]["name"]} 仅 {latest_age:.0f}s 前,'
-                      f'未到 {AUTO_INTERVAL_S:.0f}s 自动备份阈值,跳过')
-            return
-        log.info(f'[backup] 最新备份 {backups[0]["name"]} 距今 {latest_age / 3600:.1f}h '
-                 f'(> {AUTO_INTERVAL_S / 3600:.0f}h),触发自动备份')
-    else:
-        log.info('[backup] 尚无任何备份,触发首次自动备份')
+    return backups[0]['mtime_ts'] if backups else 0.0
 
-    # 打包要整库读一遍,放进工作线程,不卡事件循环
+
+async def run_auto_backup() -> tuple[bool, str]:
+    """定时任务调用:打包放进工作线程(要整库读一遍,不卡事件循环),记审计,返回 ``(ok, 说明)``。"""
     try:
         result = await asyncio.to_thread(create_backup)
-        if result.get('success'):
-            log.info(f'[backup] 自动备份完成: {result.get("zip_name")}')
-            audit.record('backup', '自动备份', str(result.get('zip_name') or ''),
-                         src=audit.SRC_AUTO)
-        else:
-            log.warning(f'[backup] 自动备份失败: {result.get("message")}')
-            audit.record('backup', '自动备份', str(result.get('message') or ''),
-                         ok=False, src=audit.SRC_AUTO)
     except Exception as e:
         log.error(f'[backup] 自动备份异常: {e}')
         audit.record('backup', '自动备份', str(e), ok=False, src=audit.SRC_AUTO)
+        return False, str(e)
+    if result.get('success'):
+        name = str(result.get('zip_name') or '')
+        log.info(f'[backup] 自动备份完成: {name}')
+        audit.record('backup', '自动备份', name, src=audit.SRC_AUTO)
+        return True, name
+    msg = str(result.get('message') or '')
+    log.warning(f'[backup] 自动备份失败: {msg}')
+    audit.record('backup', '自动备份', msg, ok=False, src=audit.SRC_AUTO)
+    return False, msg

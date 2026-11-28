@@ -1468,6 +1468,17 @@ def _cache_dir(name: str) -> str:
     return os.path.join(boot.IMG_PATH, _CACHE_DIRNAMES.get(name, name))
 
 
+def cleanup_caches(days: int) -> tuple[bool, str, int, int]:
+    """定时清理:头像 / 图片 / 赛况三类缓存都只保留近 ``days`` 天,返回 ``(ok, 说明, 删除项数, 释放字节数)``。"""
+    ok_all, errs, removed, freed = True, [], 0, 0
+    for name in ('avatar', 'gen', 'match'):
+        ok, msg, n, size = _clear_dir_keep_recent(_cache_dir(name), days=days)
+        ok_all, removed, freed = ok_all and ok, removed + n, freed + size
+        if not ok:
+            errs.append(msg)
+    return ok_all, '；'.join(errs) or f'已保留近 {days} 天数据', removed, freed
+
+
 def _audit_clear(action: str, ok: bool, msg: str, n: int, freed: int) -> None:
     """清缓存审计:目录不存在(n=0)也照记 —— 用户确实按下了清理按钮。"""
     audit.record('cache', action, f'删除 {n} 项，释放 {audit.fmt_mb(freed)}' + ('' if ok else f'; {msg}'), ok=ok)

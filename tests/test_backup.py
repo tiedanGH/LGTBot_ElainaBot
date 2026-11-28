@@ -10,12 +10,11 @@
   · list_backups() 按 mtime 降序
   · prune_old() 保留 N 份
   · SQLite backup 失败时跳过该文件继续打包(不让整个 backup 失败)
-  · schedule_on_load_check 距上次备份 < 24h 时跳过
+  · 定时任务入口:latest_backup_ts 取最新一份的时间,run_auto_backup 在工作线程里打包并记审计
 """
 
 from __future__ import annotations
 
-import asyncio
 import os
 import sqlite3
 import time
@@ -367,41 +366,37 @@ def test_restore_preserves_old_inode_for_open_fd():
 
 
 # ─────────────────────────────────────────────────────────────────────────
-# 7. schedule_on_load_check 时效判断
+# 7. 定时任务入口
 # ─────────────────────────────────────────────────────────────────────────
 
 
-async def test_on_load_check_skips_if_recent_backup_exists():
-    """已有 zip < AUTO_INTERVAL_S(24h)→ 协程不触发新备份。"""
-    from plugins.LGTBot_ElainaBot.mod import state as _state
-    _state.event_loop = asyncio.get_running_loop()
-
-    # 造一个 "1 分钟前" 的 zip
-    fresh_path = os.path.join(backup.BACKUP_DIR, 'LGTBot_fresh.zip')
-    with zipfile.ZipFile(fresh_path, 'w') as zf:
-        zf.writestr('x', 'x')
-    os.utime(fresh_path, (time.time() - 60, time.time() - 60))
-
-    # mock create_backup 看是否被调
-    with patch.object(backup, 'create_backup') as mock_create, \
-         patch.object(backup, '_ON_LOAD_DELAY_S', 0):    # 跳过 60s 等待
-        await backup._on_load_check_coro()
-
-    mock_create.assert_not_called(), 'recent backup exists, create_backup 不应被调'
+def test_latest_backup_ts_is_the_newest_zip():
+    """定时任务据此判断今天是否已经备份过:取最新一份的时间,没有备份是 0。"""
+    assert backup.latest_backup_ts() == 0.0
+    for name, age in (('LGTBot_old.zip', 7200), ('LGTBot_new.zip', 60)):
+        path = os.path.join(backup.BACKUP_DIR, name)
+        with zipfile.ZipFile(path, 'w') as zf:
+            zf.writestr('x', 'x')
+        os.utime(path, (time.time() - age, time.time() - age))
+    assert abs(backup.latest_backup_ts() - (time.time() - 60)) < 5
 
 
-async def test_on_load_check_triggers_when_stale_or_missing():
-    """无 zip(冷启动)→ 触发首次备份。"""
-    from plugins.LGTBot_ElainaBot.mod import state as _state
-    _state.event_loop = asyncio.get_running_loop()
+async def test_auto_backup_runs_off_the_event_loop_and_audits():
+    """自动备份要整库读一遍打包,放进工作线程;成功失败都记审计。"""
+    import threading
+    seen, records = {}, []
 
-    # 备份目录是空的(_clean_backup_dir fixture 已清)
-    with patch.object(backup, 'create_backup') as mock_create, \
-         patch.object(backup, '_ON_LOAD_DELAY_S', 0):
-        mock_create.return_value = {'success': True, 'zip_name': 'mocked.zip'}
-        await backup._on_load_check_coro()
+    def fake_create():
+        seen['thread'] = threading.current_thread()
+        return {'success': True, 'zip_name': 'x.zip'}
 
-    mock_create.assert_called_once()
+    with patch.object(backup, 'create_backup', fake_create), \
+         patch.object(backup.audit, 'record', lambda *a, **k: records.append((a, k))):
+        assert await backup.run_auto_backup() == (True, 'x.zip')
+        with patch.object(backup, 'create_backup', lambda: {'success': False, 'message': '磁盘满'}):
+            assert await backup.run_auto_backup() == (False, '磁盘满')
+    assert seen['thread'] is not threading.main_thread()
+    assert [(a[1], k.get('ok', True)) for a, k in records] == [('自动备份', True), ('自动备份', False)]
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -457,22 +452,6 @@ def test_backup_and_restore_never_overlap():
         lock.release()
     _make_plain_file(os.path.join(boot.DATA_DIR, 'update_notice.txt'))
     assert backup.create_backup()['success'] is True
-
-
-async def test_auto_backup_runs_off_the_event_loop():
-    """自动备份要整库读一遍打包,放进工作线程,不在事件循环上跑。"""
-    import threading
-    seen = {}
-
-    def fake_create():
-        seen['thread'] = threading.current_thread()
-        return {'success': True, 'zip_name': 'x.zip'}
-
-    with patch.object(backup, 'create_backup', fake_create), \
-         patch.object(backup, 'list_backups', lambda: []), \
-         patch.object(backup, '_ON_LOAD_DELAY_S', 0):
-        await backup._on_load_check_coro()
-    assert seen['thread'] is not threading.main_thread()
 
 
 async def test_restore_route_runs_off_the_event_loop():

@@ -249,3 +249,14 @@ def test_cache_clear_audit_reports_freed_mb(tmp_path, monkeypatch):
 
     pd.render_clear_gen()                             # 目录不存在也照记
     assert seen[-1] == ('清理图片缓存 (全部)', '删除 0 项，释放 0.00 MB', True)
+
+
+def test_scheduled_cache_cleanup_keeps_recent_days_in_all_three_caches(tmp_path, monkeypatch):
+    """定时清理:头像 / 图片 / 赛况三类缓存一起只保留近 N 天,删除数与释放空间合计。"""
+    pd = _pd()
+    monkeypatch.setattr(pd, '_cache_dir', lambda name: str(tmp_path / name))
+    for name in ('avatar', 'gen', 'match'):
+        _sized(tmp_path / name / 'old.png', 1048576, days_ago=4)
+        _sized(tmp_path / name / 'new.png', 1048576, days_ago=1)
+    assert pd.cleanup_caches(3) == (True, '已保留近 3 天数据', 3, 3 * 1048576)
+    assert all(os.listdir(tmp_path / name) == ['new.png'] for name in ('avatar', 'gen', 'match'))

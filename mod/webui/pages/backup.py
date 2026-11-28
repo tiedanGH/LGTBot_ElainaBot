@@ -4,9 +4,7 @@
 
 ★ 安全准则 ★
   · 没有任何「自动恢复 / 自动删除」UI。create / restore / delete 全部用户
-    主动触发(restore / delete 还要 confirm);``backup.schedule_on_load_check()``
-    是后端 @on_load 钩子里的自动任务，本模块只让用户可见它的产物 + 提供手动
-    覆盖入口。
+    主动触发(restore / delete 还要 confirm);每日自动备份由定时任务(``ops.scheduler``)触发,本模块只让用户可见它的产物 + 提供手动覆盖入口。
   · ``restore_handler`` **不停引擎、不调用 ``release_bot_if_not_processing_games``**:
     ``backup.restore_backup`` 用 ``os.replace`` 原子覆盖 disk 上的 data/ 文件。
     引擎对 lgtbot.db 没有常驻连接(每条指令现 open by path),所以战绩 / 成就

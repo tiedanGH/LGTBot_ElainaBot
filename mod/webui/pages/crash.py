@@ -219,6 +219,24 @@ def _list_cores(analyze: bool = True) -> list:
     return out
 
 
+def cleanup_cores(days: int) -> tuple[bool, str, int, int]:
+    """定时清理:删除崩溃时刻早于 ``days`` 天的游戏 core 文件,返回 ``(ok, 说明, 删除个数, 释放字节数)``。"""
+    cutoff = time.time() - days * 86400
+    removed, freed, failed = 0, 0, []
+    for c in _list_cores(analyze=False):
+        if c['crash_ts'] >= cutoff:
+            continue
+        try:
+            os.remove(os.path.join(c['dir'], c['name']))
+            removed, freed = removed + 1, freed + c['size']
+        except OSError as e:
+            log.warning(f'[crash] 定时清理 core 失败 {c["name"]}: {e}')
+            failed.append(c['name'])
+    if failed:
+        return False, f'{len(failed)} 个删除失败', removed, freed
+    return True, f'已保留近 {days} 天的 core 文件', removed, freed
+
+
 def _restart_stats() -> dict:
     """引擎崩溃重启概况 —— 与「指标面板 · 运行指标」同源(stats/metrics 持久计数器),同格式展示(累计次数 / 分信号 / 最近一次)。"""
     snap = metrics.snapshot()
