@@ -29,6 +29,9 @@ light 变量:浅灰页底 + 白色细边框圆角卡 + #5b6ee8 强调色 + 左�
     ``year_mode`` + ``to_date``   今年  「数据统计年」
     ``total_mode``               累计  「数据统计总」(前两卡也改「累计玩家 / 累计群聊」)
 
+本群模式(``g['group_mode']`` 真,「数据统计群」与订阅推送):标题改「LGT-Bot 本群数据统计」,四卡为今日活跃玩家 / 今日对局 / 今日对局人次
+(前三张对比昨日同时段)/ 近 10 日对局(对比上一个 10 日),趋势图标题带「本群」;数据来自 ``metrics.query_group_stats``。
+
 第一行的好友 / 群聊总数只在调用方注入 ``bot_friends`` / ``bot_groups`` 时出现 ——
 即今日视图(带今日净变化角标)与累计总计视图(**无角标**,``*_delta`` 留空)。
 
@@ -464,8 +467,9 @@ def _render(g: dict, sub_title: str, elapsed_ms: int | None = None) -> bytes | N
     # ── 顶栏(accent 顶条 + accent 标题,同面板 topbar h1 用 accent 色)──
     y = pad
     _section(d, (pad, y, width - pad, y + head_h), top_accent=True)
-    _bold_text(d, (pad + 28, y + 30), 'LGT-Bot 数据统计', _font(40), _ACCENT)
-    tw = _text_w(d, 'LGT-Bot 数据统计', _font(40))
+    title = 'LGT-Bot 本群数据统计' if g.get('group_mode') else 'LGT-Bot 数据统计'
+    _bold_text(d, (pad + 28, y + 30), title, _font(40), _ACCENT)
+    tw = _text_w(d, title, _font(40))
     if sub_title:
         stf = _font(22)
         sw = _text_w(d, sub_title, stf) + 28
@@ -491,6 +495,14 @@ def _render(g: dict, sub_title: str, elapsed_ms: int | None = None) -> bytes | N
             (f'{who}群聊', g.get('today_groups'), g.get('prev_groups'), 'group', _ORANGE),
             (f'{period}对局', g.get('today_matches'), g.get('prev_matches'), 'die', _ACCENT),
             (f'{period}对局人次', g.get('attendances'), g.get('prev_attendances'), 'ticket', (232, 121, 249)),
+        ]
+    elif g.get('group_mode'):
+        total10 = sum(t['count'] for t in trend) if trend else None
+        cards = [
+            ('今日活跃玩家', g.get('today_players'), g.get('yesterday_players_same_span'), 'person', _GREEN),
+            ('今日对局', g.get('today_matches'), g.get('yesterday_matches_same_span'), 'die', _ACCENT),
+            ('今日对局人次', g.get('attendances'), g.get('yesterday_attendances_same_span'), 'ticket', _ORANGE),
+            ('近10日对局', total10, g.get('prev10_matches'), 'calendar', (232, 121, 249)),
         ]
     else:
         # 涨跌胶囊:前三卡对比「昨日同时段」(窗口与今日等长,见 metrics._YDAY_*);
@@ -628,7 +640,7 @@ def _render(g: dict, sub_title: str, elapsed_ms: int | None = None) -> bytes | N
 
     # ── 近 10 日活跃趋势 ──
     if trend:
-        _activity_trend(d, (pad, y, width - pad, y + trend_h), f'近 {len(trend)} 日活跃趋势',
+        _activity_trend(d, (pad, y, width - pad, y + trend_h), f'近 {len(trend)} 日{"本群" if g.get("group_mode") else ""}活跃趋势',
                         [(str(t.get('date') or '')[5:], t.get('count'), t.get('players'))
                          for t in reversed(trend)])
         y += trend_h + gap

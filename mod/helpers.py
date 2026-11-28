@@ -171,6 +171,19 @@ def mentioned_ids(text: str) -> list:
     return out
 
 
+
+def delta_suffix(cur, base) -> str:
+    """统计文本保底的增减后缀(同图片卡的涨跌胶囊;任一缺数据不显示)。"""
+    if cur is None or base is None:
+        return ''
+    diff = int(cur) - int(base)
+    if diff > 0:
+        return f'（↑{diff}）'
+    if diff < 0:
+        return f'（↓{abs(diff)}）'
+    return '（持平）'
+
+
 # ──── bot 绑定(config.yaml: bind_bot_appid) ──────────────────────────────
 # 本插件所有出站消息 / 数据库读取都固定走**绑定 bot**:配置了且在线用配置的,否则回退框架第一个 bot。
 # 解析每次调用惰性完成(bot 列表在框架侧可能晚于插件加载就绪,启动时缓存会拿到空)。

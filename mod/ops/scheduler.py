@@ -1,12 +1,12 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""定时任务 —— 系统任务(每日备份 / 缓存清理 / core 文件清理)与 @全体成员预约的统一调度。
+"""定时任务 —— 系统任务(每日备份 / 缓存清理 / core 文件清理)、群数据统计订阅与 @全体成员预约的统一调度。
 
-数据在 ``data/schedule.json``:系统任务设置、@全体预约、各任务上次执行的结果与近期已结束的预约。
+数据在 ``data/schedule.json``:系统任务设置、群订阅、@全体预约、各任务上次执行的结果与近期已结束的预约。
 
   · 调度循环每 30 秒巡检一次,task 挂在持久 dict:热重载时新模块先取消旧循环再起新的,进程里始终只有一个循环。
   · 每日任务在「今天的执行时刻已过、上次执行(及开关 / 时间的变更)早于这个时刻」时触发;进程重启后当天错过的任务就此补跑,过了零点不补前一天的。
-  · 每日备份把最新一份备份的时间也算作上次执行,手动备份过就不再补。
+  · 每日备份把最新一份备份的时间也算作上次执行,手动备份过就不再补;群订阅从订阅(或改时间)那一刻算起,今天已过的推送时刻不立刻推。
   · 每个任务单独起 task 并兜住异常,一个失败不拖垮其他任务;同一任务上一次还没结束时不重复触发。
   · @全体预约到点发送;错过发送时刻超过 ``AT_ALL_GRACE_S``(机器人当时不在线)不再补发,记为失败,当天的次数随之释放。
 """
@@ -36,6 +36,7 @@ KEEP_DAYS_MAX = 365
 AT_ALL_GRACE_S = 600.0         # @全体预约错过发送时刻多久以内仍补发(覆盖机器人短暂重启)
 AT_ALL_MAX_AHEAD_DAYS = 7      # @全体最多提前几天预约
 HISTORY_MAX = 20               # 保留的已结束预约条数
+SUB_DEFAULT_TIME = '23:00'     # 群数据统计订阅的默认推送时间
 
 # 系统任务:默认设置 + 面板文案;只有每日备份默认开启
 SYSTEM_JOBS = {
@@ -108,6 +109,14 @@ def _norm_runs(raw) -> dict:
             for k, v in raw.items() if isinstance(v, dict)}
 
 
+def _norm_subs(raw) -> dict:
+    out = {}
+    for gid, v in (raw if isinstance(raw, dict) else {}).items():
+        if isinstance(gid, str) and gid and isinstance(v, dict) and parse_hhmm(v.get('time')):
+            out[gid] = {'time': parse_hhmm(v['time']), 'by': str(v.get('by') or ''), 'since': _num(v.get('since'))}
+    return out
+
+
 def _norm_at_all(raw) -> list:
     out = []
     for r in raw if isinstance(raw, list) else []:
@@ -141,8 +150,8 @@ def _load_unlocked() -> dict:
             pass
         raw = {}
     raw = raw if isinstance(raw, dict) else {}
-    return {'system': _norm_system(raw.get('system')), 'at_all': _norm_at_all(raw.get('at_all')),
-            'runs': _norm_runs(raw.get('runs')), 'history': _norm_history(raw.get('history'))}
+    return {'system': _norm_system(raw.get('system')), 'subscriptions': _norm_subs(raw.get('subscriptions')),
+            'at_all': _norm_at_all(raw.get('at_all')), 'runs': _norm_runs(raw.get('runs')), 'history': _norm_history(raw.get('history'))}
 
 
 def _save_unlocked(data: dict) -> None:
@@ -190,6 +199,34 @@ def update_system(job_id: str, enabled=None, hhmm=None, keep_days=None) -> str |
             item['updated_at'] = time.time()
         _save_unlocked(data)
     return None
+
+
+# ──────── 群数据统计订阅 ──────────────────────────────────────────────────
+
+def subscribe(gid: str, hhmm: str, by: str = '') -> bool:
+    """订阅本群每日数据统计,已订阅时改推送时间;返回是否是新订阅。``hhmm`` 须已规整。"""
+    with _lock():
+        data = _load_unlocked()
+        new = gid not in data['subscriptions']
+        data['subscriptions'][gid] = {'time': hhmm, 'by': by, 'since': time.time()}
+        _save_unlocked(data)
+    return new
+
+
+def unsubscribe(gid: str) -> bool:
+    """取消订阅,返回原来是否订阅着。"""
+    with _lock():
+        data = _load_unlocked()
+        if gid not in data['subscriptions']:
+            return False
+        del data['subscriptions'][gid]
+        data['runs'].pop(f'sub:{gid}', None)
+        _save_unlocked(data)
+    return True
+
+
+def subscription(gid: str) -> dict | None:
+    return _read()['subscriptions'].get(gid)
 
 
 # ──────── @全体成员预约 ───────────────────────────────────────────────────
@@ -265,6 +302,10 @@ def _due_jobs(data: dict, now: float) -> list[str]:
         done = max(data['runs'].get(jid, {}).get('ts', 0.0), item['updated_at'])
         if _due_daily(item['time'], done, now) and not (jid == 'backup' and _backed_up_since(_slot(item['time'], now))):
             out.append(jid)
+    for gid, sub in data['subscriptions'].items():
+        jid = f'sub:{gid}'
+        if _due_daily(sub['time'], max(data['runs'].get(jid, {}).get('ts', 0.0), sub['since']), now):
+            out.append(jid)
     out += [f'at:{r["id"]}' for r in data['at_all'] if now >= r['send_at']]
     return out
 
@@ -280,6 +321,8 @@ def _mark_started(jid: str) -> None:
     """开跑就记下时刻:即使结果没能写盘,下一轮巡检也不会再次触发。"""
     with _lock():
         data = _load_unlocked()
+        if jid.startswith('sub:') and jid[4:] not in data['subscriptions']:
+            return
         data['runs'][jid] = {'ts': time.time(), 'ok': None, 'detail': '执行中'}
         _save_unlocked(data)
 
@@ -287,6 +330,8 @@ def _mark_started(jid: str) -> None:
 def _record_run(jid: str, ok: bool, detail: str) -> None:
     with _lock():
         data = _load_unlocked()
+        if jid.startswith('sub:') and jid[4:] not in data['subscriptions']:
+            return                      # 推送期间被退订
         data['runs'][jid] = {'ts': time.time(), 'ok': ok, 'detail': detail[:200]}
         _save_unlocked(data)
 
@@ -311,6 +356,11 @@ async def _execute(jid: str) -> tuple[bool, str]:
         return await backup.run_auto_backup()
     if jid in ('cache_cleanup', 'core_cleanup'):
         return await _cleanup(jid, _read()['system'][jid]['keep_days'])
+    if jid.startswith('sub:'):
+        if subscription(jid[4:]) is None:
+            return False, '已退订'
+        from ..stats import group_report
+        return await group_report.push(jid[4:])
     if jid.startswith('at:'):
         return await _send_at_all(jid[3:])
     return False, '未知任务'

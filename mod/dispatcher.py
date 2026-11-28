@@ -26,8 +26,8 @@ from core.message.event import (
 from . import state, helpers, boot, game_switch
 from .messaging import quota, buttons, uploader
 from .users import userinfo, nickname_review, titles, titles_image
-from .ops import audit
-from .stats import metrics, stats_image
+from .ops import audit, scheduler
+from .stats import metrics, stats_image, group_report
 from .announce import urgent, notice
 from .webui.pages import logs as page_logs
 
@@ -110,6 +110,8 @@ _P_MATCHLIST = r'^/?赛事列表$'
 _P_ADMIN_INTERRUPT = r'^%中断(?:\s+\S+)?$'
 _P_SPONSOR  = r'^/?赞助支持$'
 _P_TITLE    = r'^/?头衔\s*(\S[^\n]*?)?\s*$'
+_P_SUBSCRIBE   = r'^/?订阅数据统计\s*(\S[^\n]*?)?\s*$'
+_P_UNSUBSCRIBE = r'^/?取消订阅数据统计$'
 _P_ADMIN_INTERRUPT_AT = r'^(?:@.+?\s*)?%中断(?:\s+\S+)?$'
 _ADMIN_INTERRUPT_RE = re.compile(_P_ADMIN_INTERRUPT)
 
@@ -117,7 +119,7 @@ _ADMIN_INTERRUPT_RE = re.compile(_P_ADMIN_INTERRUPT)
 _EXCLUSIVE_RES = tuple(re.compile(p, re.DOTALL) for p in (
     _P_QUERY_ID, _P_MENU, _P_MORE, _P_NOTICE, _P_TROUBLE, _P_ABOUT,
     _P_RESTART, _P_PLANNED, _P_STATS, _P_MATCHLIST, _P_ADMIN_INTERRUPT,
-    _P_SPONSOR, _P_TITLE,
+    _P_SPONSOR, _P_TITLE, _P_SUBSCRIBE, _P_UNSUBSCRIBE,
 ))
 
 
@@ -876,7 +878,7 @@ def _stats_month(year: int, month: int, today) -> tuple:
 def _parse_stats_arg(arg: str, today) -> tuple:
     """解析「数据统计」的参数,返回 ``(kind, payload, error)``。
 
-    ``kind`` ∈ ``today`` / ``this_month`` / ``this_year`` / ``total`` / ``year`` / ``month`` / ``date`` /
+    ``kind`` ∈ ``today`` / ``this_month`` / ``this_year`` / ``total`` / ``group`` / ``year`` / ``month`` / ``date`` /
     ``game`` / ``ignore`` / ``error``;payload 只有 ``year``(年)/ ``month``((年, 月))/ ``date``(``date`` 对象)/
     ``game``(游戏名原文)非 None。
 
@@ -884,6 +886,7 @@ def _parse_stats_arg(arg: str, today) -> tuple:
         月          本月截至此刻        对比上月同期
         年          今年截至此刻        对比去年同期
         总          全部历史累计
+        群          本群今日            对比昨日同时段
         MM          当年某月            如 08
         MMDD        当年某日            如 0803
         YYYY        某年                如 2026
@@ -904,6 +907,8 @@ def _parse_stats_arg(arg: str, today) -> tuple:
         return 'this_month', None, ''
     if arg == '年':
         return 'this_year', None, ''
+    if arg == '群':
+        return 'group', None, ''
     if arg == '总':
         return 'total', None, ''
     if not arg.isdecimal():
@@ -1022,10 +1027,10 @@ async def _reply_period_stats(event, view: str, query, prefix: str,
     period, who = cfg['period'], cfg['who']
     lines = [
         f'📈 LGT-Bot 数据统计 ({label})',
-        f'🎮 {period}对局: {_n(matches)} 局{_delta_suffix(matches, prev["matches"])}',
-        f'👤 {who}玩家: {_n(players)} 人{_delta_suffix(players, prev["players"])}',
-        f'👥 {who}群聊: {_n(groups)} 个{_delta_suffix(groups, prev["groups"])}',
-        f'🎫 {period}对局人次: {_n(attendances)} 人次{_delta_suffix(attendances, prev["attendances"])}',
+        f'🎮 {period}对局: {_n(matches)} 局{helpers.delta_suffix(matches, prev["matches"])}',
+        f'👤 {who}玩家: {_n(players)} 人{helpers.delta_suffix(players, prev["players"])}',
+        f'👥 {who}群聊: {_n(groups)} 个{helpers.delta_suffix(groups, prev["groups"])}',
+        f'🎫 {period}对局人次: {_n(attendances)} 人次{helpers.delta_suffix(attendances, prev["attendances"])}',
     ]
     if view == 'total':
         # 与图片的 bot 规模行对齐
@@ -1042,6 +1047,16 @@ async def _reply_period_stats(event, view: str, query, prefix: str,
                   for i, p in enumerate(top_players[:3], 1)]
     lines.append(f'🕒 查询耗时: {elapsed}ms')
     await event.reply(_with_at(_at(event), '\n'.join(lines)))
+
+
+async def _reply_group_stats(event) -> None:
+    """「数据统计群」:本群今日统计,版式与订阅推送相同(group_report);私信里没有群,直接提示。"""
+    gid = event.group_id or ''
+    if not (event.is_group and gid):
+        await event.reply('❌ 请在群聊中使用「数据统计群」')
+        return
+    md = await group_report.markdown(gid)
+    await event.reply(_with_at(_at(event), md or '❌ 数据统计暂不可用，请稍后再试'))
 
 
 async def _reply_date_stats(event, target_day) -> None:
@@ -1086,18 +1101,6 @@ async def _reply_total_stats(event) -> None:
                               f'累计总统计 · 截至{time.strftime("%Y-%m-%d")}')
 
 
-def _delta_suffix(cur, base) -> str:
-    """文本保底的增减后缀(同图片卡的涨跌胶囊;任一缺数据不显示)。"""
-    if cur is None or base is None:
-        return ''
-    diff = int(cur) - int(base)
-    if diff > 0:
-        return f'（↑{diff}）'
-    if diff < 0:
-        return f'（↓{abs(diff)}）'
-    return '（持平）'
-
-
 def _game_not_found_md(at: str, suggestions: list) -> str:
     """游戏名对不上:报错 + 候选 + 日期查询用法(``at`` 是 ``_at`` 给的 @ 前缀)。候选取自库里的游戏名(可控白名单),可以列出来。"""
     lines = ['❌ 游戏不存在或暂无计分对局']
@@ -1126,9 +1129,9 @@ def _game_stats_text(at: str, gs: dict, elapsed_ms: int) -> str:
         f'🎲 累计对局: {_n(gs.get("matches"))} 局{_paren("" if att is None else f"{att} 人次")}',
         f'👤 累计玩家: {_n(gs.get("players"))} 人{_paren("" if gp is None else f"本群 {gp} 人")}',
         f'📅 近7日对局: {_n(gs.get("week_matches"))} 局'
-        f'{_delta_suffix(gs.get("week_matches"), gs.get("prev_week_matches"))}',
+        f'{helpers.delta_suffix(gs.get("week_matches"), gs.get("prev_week_matches"))}',
         f'🕹️ 近7日玩家: {_n(gs.get("week_players"))} 人'
-        f'{_delta_suffix(gs.get("week_players"), gs.get("prev_week_players"))}',
+        f'{helpers.delta_suffix(gs.get("week_players"), gs.get("prev_week_players"))}',
         f'👥 平均人数: {lab["avg"]} 人{_paren(lab["range"])}',
         f'💬 游戏群聊: {_n(gs.get("groups"))} 个{_paren("" if gm is None else f"本群 {gm} 局")}',
         f'🏆 近7日热度: {f"第 {wr} / {wn}" if wr else "无对局"}{_paren(f"总排名 第 {rank} / {gc}")}',
@@ -1208,6 +1211,7 @@ async def lgtbot_data_stats(event, match):
       · 「数据统计YYYY」                        某个自然年
       · 「数据统计年」                          今年截至此刻,对比去年同期
       · 「数据统计总」                          全部历史累计
+      · 「数据统计群」                          本群今日(见 _reply_group_stats)
     共同口径:无主动消息、无趋势图,第 4 卡为该期对局人次,双榜 TOP10;历史日 / 月 / 年无对局直接报错。
     涨跌标识只有本月 / 今年有;查的月份 / 年份就是本月 / 今年时自动换成这两个视图。
     「总」额外带好友 / 群聊总数一行(无增减角标)。「数据统计日」与输入今天的日期都等价于无参数(仍带涨跌)。
@@ -1242,6 +1246,9 @@ async def lgtbot_data_stats(event, match):
         return
     if kind == 'game':
         await _reply_game_stats(event, payload)
+        return
+    if kind == 'group':
+        await _reply_group_stats(event)
         return
     if kind == 'total':
         await _reply_total_stats(event)
@@ -1310,11 +1317,11 @@ async def lgtbot_data_stats(event, match):
     lines = [
         f'📈 LGT-Bot 数据统计 (截至{time.strftime("%H:%M")})',
         f'🎮 今日对局: {_n(g.get("today_matches"))} 局'
-        f'{_delta_suffix(g.get("today_matches"), g.get("yesterday_matches_same_span"))}',
+        f'{helpers.delta_suffix(g.get("today_matches"), g.get("yesterday_matches_same_span"))}',
         f'👤 活跃玩家: {_n(g.get("today_players"))} 人'
-        f'{_delta_suffix(g.get("today_players"), g.get("yesterday_players_same_span"))}',
+        f'{helpers.delta_suffix(g.get("today_players"), g.get("yesterday_players_same_span"))}',
         f'👥 活跃群聊: {_n(g.get("today_groups"))} 个'
-        f'{_delta_suffix(g.get("today_groups"), g.get("yesterday_groups_same_span"))}',
+        f'{helpers.delta_suffix(g.get("today_groups"), g.get("yesterday_groups_same_span"))}',
     ]
     # bot 规模 —— 括号里是今日净变化(不是与昨日对比),0 显示「持平」
     def _net(v):
@@ -1344,7 +1351,7 @@ async def lgtbot_data_stats(event, match):
         # 近10日的涨跌对比「上一个 10 日」整期(prev10_matches,不做时段对齐)
         total10 = sum(t['count'] for t in trend)
         lines.append(f'📅 近10日对局: {total10} 局'
-                     f'{_delta_suffix(total10, g.get("prev10_matches"))}')
+                     f'{helpers.delta_suffix(total10, g.get("prev10_matches"))}')
     pq = g.get('push_quota') or {}
     if pq.get('shown'):
         if pq.get('no_permission'):
@@ -1368,6 +1375,67 @@ async def lgtbot_data_stats(event, match):
                 lines.append(f'📮 {scope}今日主动消息: {pq["used"]} 条{total}')
     lines.append(f'🕒 查询耗时: {elapsed}ms')
     await event.reply(_with_at(_at(event), '\n'.join(lines)))
+
+
+def _stats_sub_denied(event, gid: str) -> str:
+    """订阅 / 退订的权限闸:只在群聊里、只给群主 / 群管理员与插件超级管理员;放行返回空串。按钮回调没有群身份,两条指令只认消息事件。"""
+    if not (event.is_group and gid):
+        return '❌ 请在群聊中使用此指令'
+    from . import config as _config
+    role = getattr(event, 'member_role', '') or ''
+    if role not in _GROUP_ADMIN_ROLES and (event.user_id or '') not in _config.ADMIN_UIDS:
+        return '❌ 仅群主 / 群管理员可以设置本群的数据统计订阅'
+    return ''
+
+
+@handler(_P_SUBSCRIBE,
+         name='订阅数据统计',
+         desc='群主 / 群管理员订阅本群每日数据统计推送，可指定时间（默认 23:00）',
+         priority=50,
+         block=True,
+         event_types=_LGT_MSG_EVENTS)
+async def lgtbot_subscribe_stats(event, match):
+    """「订阅数据统计 [HH:MM]」:订阅本群每日数据统计,已订阅时改推送时间;回复里的时间是规整过的 HH:MM,不回显原文。"""
+    if helpers.is_foreign_event(event):
+        return
+    gid = event.group_id or ''
+    err = _stats_sub_denied(event, gid)
+    if err:
+        await event.reply(_with_at(_at(event), err))
+        return
+    arg = ((match.group(1) or '') if match else '').strip()
+    hhmm = scheduler.parse_hhmm(arg) if arg else scheduler.SUB_DEFAULT_TIME
+    if hhmm is None:
+        await event.reply(_with_at(_at(event), '❌ 时间格式应为 HH:MM，例如：订阅数据统计 22:30'))
+        return
+    new = scheduler.subscribe(gid, hhmm, event.user_id or '')
+    audit.record('schedule', '订阅数据统计' if new else '修改订阅时间', f'群 {gid}，每天 {hhmm}', src=audit.SRC_CMD)
+    lines = [f'✅ 已订阅本群数据统计，每天 {hhmm} 推送当日数据' if new else f'✅ 已将本群数据统计的推送时间改为每天 {hhmm}']
+    if not helpers.can_push_group(gid):
+        lines.append('⚠️ 本群未开启主动消息权限，推送时需要群里 60 分钟内有消息可以回复，否则当天的推送会失败')
+    await event.reply(_with_at(_at(event), '\n'.join(lines)))
+
+
+@handler(_P_UNSUBSCRIBE,
+         name='取消订阅数据统计',
+         desc='群主 / 群管理员取消本群每日数据统计推送',
+         priority=50,
+         block=True,
+         event_types=_LGT_MSG_EVENTS)
+async def lgtbot_unsubscribe_stats(event, match):
+    """「取消订阅数据统计」:权限同订阅。"""
+    if helpers.is_foreign_event(event):
+        return
+    gid = event.group_id or ''
+    err = _stats_sub_denied(event, gid)
+    if err:
+        await event.reply(_with_at(_at(event), err))
+        return
+    if not scheduler.unsubscribe(gid):
+        await event.reply(_with_at(_at(event), '本群尚未订阅数据统计'))
+        return
+    audit.record('schedule', '取消订阅数据统计', f'群 {gid}', src=audit.SRC_CMD)
+    await event.reply(_with_at(_at(event), '✅ 已取消订阅本群数据统计'))
 
 
 @handler(_P_TROUBLE,

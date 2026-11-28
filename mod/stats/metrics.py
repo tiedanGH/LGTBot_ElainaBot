@@ -503,8 +503,8 @@ def record_unranked_match(game: str, players, gid: str = '', ts: float | None = 
         log.warning(f'[metrics] 不计分对局记录失败(不影响业务): {e}')
 
 
-def unranked_window(start: datetime, end: datetime | None = None) -> dict:
-    """``[start, end)`` 内的不计分对局汇总(``end`` 为 None = 到现在为止)。
+def unranked_window(start: datetime, end: datetime | None = None, gid: str | None = None) -> dict:
+    """``[start, end)`` 内的不计分对局汇总(``end`` 为 None = 到现在为止);给了 ``gid`` 只算这个群的。
 
     返回 ``{'matches', 'players', 'groups', 'games', 'player_counts'}``,
     其中 players / groups 是集合(要和库里的去重集合取并集,只给个数就没法去重)。
@@ -530,10 +530,12 @@ def unranked_window(start: datetime, end: datetime | None = None) -> dict:
                 continue
             if ts < lo or (hi is not None and ts >= hi):
                 continue
+            row_gid = str(row.get('gid') or '')
+            if gid is not None and row_gid != gid:
+                continue
             out['matches'] += 1
-            gid = str(row.get('gid') or '')
-            if gid:
-                out['groups'].add(gid)
+            if row_gid:
+                out['groups'].add(row_gid)
             name = str(row.get('game') or '')
             if name:
                 out['games'][name] = out['games'].get(name, 0) + 1
@@ -653,6 +655,33 @@ _TEN_DAY_SQL = {
 }
 
 
+def _merge_today_games(db_games: dict, extra: dict) -> list:
+    """今日游戏榜:库里的局数加上不计分账本,全部对局都不计分的游戏才打 ``unranked`` 标;既有计分又有不计分的只汇总。"""
+    games = dict(db_games)
+    for name, c in extra.items():
+        games[name] = games.get(name, 0) + c
+    return [{'game_name': n, 'count': c, 'unranked': n not in db_games}
+            for n, c in sorted(games.items(), key=lambda kv: (-kv[1], kv[0]))[:10]]
+
+
+def _merge_today_players(db_players: dict, extra: dict) -> list:
+    players = dict(db_players)
+    for uid, c in extra.items():
+        players[uid] = players.get(uid, 0) + c
+    return [{'display': userinfo.display_name(uid) or mask_id(uid), 'count': c}
+            for uid, c in sorted(players.items(), key=lambda kv: (-kv[1], kv[0]))[:10]]
+
+
+def _fill_trend(matches_by_date: dict, players_by_date: dict) -> list:
+    """SQL 只返回有对局的日期,这里补零成恒 10 项,新→旧。"""
+    today = datetime.now().date()
+    trend = []
+    for i in range(_TREND_WINDOW_DAYS):
+        ds = (today - timedelta(days=i)).strftime('%Y-%m-%d')
+        trend.append({'date': ds, 'count': matches_by_date.get(ds, 0), 'players': players_by_date.get(ds, 0)})
+    return trend
+
+
 def query_game_stats(ten_day: bool = False) -> dict:
     """lgtbot.db 游戏统计快照(只读)。任何失败不抛 —— 单项置 None/空 + errors。
 
@@ -748,35 +777,95 @@ def query_game_stats(ten_day: bool = False) -> dict:
             _plus('yesterday_attendances_same_span', sum(u_yday['player_counts'].values()))
 
         db_games = {str(g): int(c) for g, c in _rows(_TOP_GAMES_TODAY_SQL, 'top_games_today')}
-        games = dict(db_games)
-        for name, c in u_today['games'].items():
-            games[name] = games.get(name, 0) + c
-        # 全部对局都不计分的游戏才打标;既有计分又有不计分的只汇总,不打标
-        out['top_games_today'] = [
-            {'game_name': n, 'count': c, 'unranked': n not in db_games}
-            for n, c in sorted(games.items(), key=lambda kv: (-kv[1], kv[0]))[:10]]
+        out['top_games_today'] = _merge_today_games(db_games, u_today['games'])
+        db_players = {str(u): int(c) for u, c in _rows(_TOP_PLAYERS_TODAY_SQL, 'top_players_today')}
+        out['top_players_today'] = _merge_today_players(db_players, u_today['player_counts'])
+        out['trend_10d'] = _fill_trend({str(d): int(c) for d, c in _rows(_TREND_MATCHES_SQL, 'trend_10d')},
+                                       {str(d): int(c) for d, c in _rows(_TREND_PLAYERS_SQL, 'trend_players')})
+    except Exception as e:
+        out['errors'].append(f'打开 lgtbot.db 失败:{e}')
+        out['available'] = False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return out
 
-        players = {str(u): int(c)
-                   for u, c in _rows(_TOP_PLAYERS_TODAY_SQL, 'top_players_today')}
-        for uid, c in u_today['player_counts'].items():
-            players[uid] = players.get(uid, 0) + c
-        out['top_players_today'] = [
-            {'display': userinfo.display_name(uid) or mask_id(uid), 'count': c}
-            for uid, c in sorted(players.items(), key=lambda kv: (-kv[1], kv[0]))[:10]]
 
-        # 10 日趋势:SQL 只返回有对局的日期,Python 端补零成恒 10 项,新→旧。
-        matches_by_date = {str(d): int(c)
-                           for d, c in _rows(_TREND_MATCHES_SQL, 'trend_10d')}
-        players_by_date = {str(d): int(c)
-                           for d, c in _rows(_TREND_PLAYERS_SQL, 'trend_players')}
-        today = datetime.now().date()
-        trend = []
-        for i in range(_TREND_WINDOW_DAYS):
-            ds = (today - timedelta(days=i)).strftime('%Y-%m-%d')
-            trend.append({'date': ds,
-                          'count': matches_by_date.get(ds, 0),
-                          'players': players_by_date.get(ds, 0)})
-        out['trend_10d'] = trend
+# ── 本群统计(「数据统计群」/ 订阅推送):口径同今日视图,只算 group_id 是这个群的对局 ──
+# 每条 SQL 只有一个 ``?``(群 openid);今日与昨日同时段合并不计分账本,近 10 日与趋势只读数据库(同今日视图)。
+_IN_GROUP = 'group_id = ?'
+_GROUP_SCALAR_SQL = {
+    'today_matches': f'SELECT COUNT(*) FROM match WHERE {_IN_GROUP} AND finish_time >= {_TODAY}',
+    'yesterday_matches_same_span': (f'SELECT COUNT(*) FROM match WHERE {_IN_GROUP} '
+                                    f'AND finish_time >= {_YDAY_START} AND finish_time < {_YDAY_SAME}'),
+    'attendances': f'SELECT COUNT(*) FROM user_with_match WHERE {_uwm_in(f"{_IN_GROUP} AND finish_time >= {_TODAY}")}',
+    'yesterday_attendances_same_span': ('SELECT COUNT(*) FROM user_with_match WHERE '
+                                        + _uwm_in(f'{_IN_GROUP} AND finish_time >= {_YDAY_START} AND finish_time < {_YDAY_SAME}')),
+    'prev10_matches': (f'SELECT COUNT(*) FROM match WHERE {_IN_GROUP} '
+                       "AND finish_time >= datetime('now','localtime','start of day','-19 days') "
+                       "AND finish_time < datetime('now','localtime','start of day','-9 days')"),
+}
+_GROUP_SET_SQL = {
+    'today_players': f'SELECT DISTINCT user_id FROM user_with_match WHERE {_uwm_in(f"{_IN_GROUP} AND finish_time >= {_TODAY}")}',
+    'yesterday_players_same_span': ('SELECT DISTINCT user_id FROM user_with_match WHERE '
+                                    + _uwm_in(f'{_IN_GROUP} AND finish_time >= {_YDAY_START} AND finish_time < {_YDAY_SAME}')),
+}
+_GROUP_TOP_GAMES_SQL = f'SELECT game_name, COUNT(*) c FROM match WHERE {_IN_GROUP} AND finish_time >= {_TODAY} GROUP BY game_name'
+_GROUP_TOP_PLAYERS_SQL = (f'SELECT user_id, COUNT(*) c FROM user_with_match '
+                          f'WHERE {_uwm_in(f"{_IN_GROUP} AND finish_time >= {_TODAY}")} GROUP BY user_id')
+_GROUP_TREND_MATCHES_SQL = f'SELECT date(finish_time) d, COUNT(*) c FROM match WHERE {_IN_GROUP} AND finish_time >= {_TREND_SINCE} GROUP BY d'
+_GROUP_TREND_PLAYERS_SQL = ('SELECT date(m.finish_time) d, COUNT(DISTINCT uwm.user_id) c FROM user_with_match uwm '
+                            'JOIN match m ON m.match_id = uwm.match_id '
+                            f'WHERE {_uwm_in(f"{_IN_GROUP} AND finish_time >= {_TREND_SINCE}", "uwm.match_id")} GROUP BY d')
+
+
+def query_group_stats(gid: str) -> dict:
+    """群 ``gid`` 的今日统计快照(只读),键名同 ``query_game_stats`` 的今日视图,多出 ``attendances`` / ``yesterday_attendances_same_span``。
+
+    任何失败不抛 —— 单项置 None/空 + errors;今日双榜各取前 10,参与榜在此完成昵称解析与脱敏。
+    """
+    out: dict = {'available': False, 'errors': [], **{k: None for k in _GROUP_SCALAR_SQL}, **{k: None for k in _GROUP_SET_SQL},
+                 'top_games_today': [], 'top_players_today': [], 'trend_10d': []}
+    if not os.path.isfile(boot.DB_PATH):
+        out['errors'].append(f'lgtbot.db 不存在:{boot.DB_PATH}(引擎启动时自动创建)')
+        return out
+    conn = None
+    try:
+        conn = sqlite3.connect(f'file:{boot.DB_PATH}?mode=ro', uri=True, timeout=2.0)
+        out['available'] = True
+
+        def _rows(sql: str, tag: str) -> list | None:
+            try:
+                return conn.execute(sql, (gid,)).fetchall()
+            except sqlite3.OperationalError as e:
+                out['errors'].append(f'{tag}:{e}')
+                return None
+
+        now = datetime.now()
+        today0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        u_today = unranked_window(today0, gid=gid)
+        u_yday = unranked_window(today0 - timedelta(days=1), now - timedelta(days=1), gid=gid)
+        extra = {'today_matches': u_today['matches'], 'yesterday_matches_same_span': u_yday['matches'],
+                 'attendances': sum(u_today['player_counts'].values()),
+                 'yesterday_attendances_same_span': sum(u_yday['player_counts'].values()), 'prev10_matches': 0}
+        for key, sql in _GROUP_SCALAR_SQL.items():
+            rows = _rows(sql, key)
+            if rows is not None:
+                out[key] = int(rows[0][0] or 0) + extra[key]
+        sets = {'today_players': u_today['players'], 'yesterday_players_same_span': u_yday['players']}
+        for key, sql in _GROUP_SET_SQL.items():
+            rows = _rows(sql, key)
+            if rows is not None:
+                out[key] = len({str(r[0]) for r in rows} | sets[key])
+        out['top_games_today'] = _merge_today_games({str(g): int(c) for g, c in _rows(_GROUP_TOP_GAMES_SQL, 'top_games_today') or []},
+                                                    u_today['games'])
+        out['top_players_today'] = _merge_today_players({str(u): int(c) for u, c in _rows(_GROUP_TOP_PLAYERS_SQL, 'top_players_today') or []},
+                                                        u_today['player_counts'])
+        out['trend_10d'] = _fill_trend({str(d): int(c) for d, c in _rows(_GROUP_TREND_MATCHES_SQL, 'trend_10d') or []},
+                                       {str(d): int(c) for d, c in _rows(_GROUP_TREND_PLAYERS_SQL, 'trend_players') or []})
     except Exception as e:
         out['errors'].append(f'打开 lgtbot.db 失败:{e}')
         out['available'] = False

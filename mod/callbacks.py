@@ -84,7 +84,7 @@ _CRASH_COLLATERAL_MD = (
 #   · 引擎崩溃报告(_try_send_crash_notification)
 #   · 崩溃死循环熔断告警(_alert_crash_loop_tripped)
 #   · 自动重启说明(dispatcher._notify_auto_restart)
-# 通常填管理员监控的群 —— 开了主动推送权限的群发主动消息,没开的用群里还剩的被动额度(见 _notify_route)。
+# 通常填管理员监控的群 —— 开了主动推送权限的群发主动消息,没开的用群里还剩的被动额度(见 push_route)。
 NOTIFY_GROUPS: tuple = ()
 
 # 私信主动直推资格 —— 两个变量均由 config.py::_apply_runtime_tunables 按 yaml 的
@@ -295,8 +295,8 @@ async def _send_collateral_notice(target_id: str, is_uid: bool) -> None:
         log.warning(f'对局中断通知发送失败 ({target_id}): {e}')
 
 
-def _notify_route(group_id: str):
-    """通知群的发送通道 ``(sender, kwargs)``:有主动推送资格走主动;没有但还剩被动引用就用被动;都没有仍按主动试一次(权限缓存可能还没刷新)。"""
+def push_route(group_id: str):
+    """没有引用可回复的群消息(通知群 / 订阅推送)的发送通道 ``(sender, kwargs)``:有主动推送资格走主动;没有但还剩被动引用就用被动;都没有仍按主动试一次(权限缓存可能还没刷新)。"""
     if helpers.can_push_group(group_id) and _active_push_allowed(group_id, False):
         return helpers.get_sender(''), {}
     consumed = quota.try_consume_ref(helpers.target_key(group_id, False))
@@ -309,7 +309,7 @@ def _notify_route(group_id: str):
 async def broadcast_notify(md: str, label: str, *, timeout: float = 8.0) -> int:
     """把一条消息广播到 ``NOTIFY_GROUPS`` 的全部群,返回成功条数。
 
-    逐群选通道(``_notify_route``):有主动推送权限发主动消息,没有就用还剩的被动额度。
+    逐群选通道(``push_route``):有主动推送权限发主动消息,没有就用还剩的被动额度。
 
       · **并发发送 + ``return_exceptions=True``**:一个群失败绝不能连累其他群。
       · **每条独立 ``wait_for``**:崩溃善后路径整体只有 8s 预算,不能让一个 hung 住的 HTTP 把其他群的推送一起拖死。
@@ -323,7 +323,7 @@ async def broadcast_notify(md: str, label: str, *, timeout: float = 8.0) -> int:
         return 0
 
     async def _one(group_id: str) -> bool:
-        sender, kwargs = _notify_route(group_id)
+        sender, kwargs = push_route(group_id)
         if sender is None:
             return False
         page_logs.log_outgoing(group_id, False, md)
