@@ -1,0 +1,31 @@
+<div class="schedule">
+
+  <!-- ──── 系统任务 ──── -->
+  <section class="dash-section">
+    <div class="dash-section-header">
+      <h2 class="dash-section-title"><svg class="ui-icon title-icon"><use href="#i-clock"/></svg><span>系统任务</span></h2>
+      <div class="sched-head-actions">
+        <span id="sched-msg" class="sched-msg"></span>
+        <button class="dash-btn dash-btn-small" type="button" data-act="refresh"><svg class="ui-icon btn-icon"><use href="#i-refresh"/></svg><span class="btn-label">刷新</span></button>
+      </div>
+    </div>
+    <p class="sched-hint">每 30 秒检查一次；机器人重启后补跑当天错过的任务。打开开关或改时间时今天的时刻已过，第二天才首次执行。</p>
+    <div id="sched-system" class="sched-list"></div>
+  </section>
+
+  <!-- ──── 群统计订阅 ──── -->
+  <section class="dash-section">
+    <h2 class="dash-section-title"><svg class="ui-icon title-icon"><use href="#i-chart-bar"/></svg><span>群统计订阅</span><span id="sched-sub-count" class="sched-count">0</span></h2>
+    <p class="sched-hint">群主 / 群管理员在群里发「订阅数据统计 [HH:MM]」订阅本群每日统计，「取消订阅数据统计」退订；没开主动推送权限的群用剩余的被动额度推送。</p>
+    <div id="sched-subs" class="sched-list"></div>
+  </section>
+
+  <!-- ──── @全体预约 ──── -->
+  <section class="dash-section">
+    <h2 class="dash-section-title"><svg class="ui-icon title-icon"><use href="#i-megaphone"/></svg><span>@全体预约</span><span id="sched-at-count" class="sched-count">0</span></h2>
+    <p class="sched-hint">其他插件调用 @全体成员 API 时带上 send_at 即为预约；预约当天就占掉该群的 @全体 次数，错过发送时间超过 <span id="sched-grace">10</span> 分钟（机器人当时不在线）不再补发。</p>
+    <div id="sched-at-all" class="sched-list"></div>
+    <h3 class="sched-subtitle">最近结束</h3>
+    <div id="sched-history" class="sched-list"></div>
+  </section>
+</div>

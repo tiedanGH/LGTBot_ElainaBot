@@ -602,6 +602,19 @@ def _remark_name(val) -> str:
     return str(val) if val else ''
 
 
+def group_names(gids) -> dict:
+    """群 openid → 展示名:备注名优先,没有则取群名称;两样都没有的不在结果里(前端显示 openid)。定时任务标签也用。"""
+    gids = [g for g in dict.fromkeys(gids) if g]
+    if not gids:
+        return {}
+    remarks = _group_remarks()
+    out = {g: _remark_name(remarks.get(g)) for g in gids}
+    need = [g for g in gids if not out[g]]
+    if need:
+        out.update(userinfo.get_group_names(need))
+    return {g: n for g, n in out.items() if n}
+
+
 def _rooms_view(records: list) -> list:
     """把 ``active_matches`` / ``waiting_rooms`` 的记录整理成仪表盘可渲染的列表(最近的在前)。
 

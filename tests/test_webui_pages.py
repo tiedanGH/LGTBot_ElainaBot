@@ -623,6 +623,20 @@ def test_titles_tab_is_wired_with_its_routes(_clean_registry):
     assert not any(key in _clean_registry._routes for key in routes)
 
 
+def test_schedule_tab_is_wired_with_its_routes(_clean_registry):
+    """五条路由都接上了 —— 占位符漏换,按钮就会 fetch 到字面量路径;路由注册 / 注销要成对,都要登录态。"""
+    wm = _main()
+    html = wm._render_html()
+    assert '__SCHEDULE_' not in html
+    for _method, route, _fn in wm._SCHEDULE_ROUTES:
+        assert f"'{route}'" in html
+    wm.register()
+    for method, route, _fn in wm._SCHEDULE_ROUTES:
+        assert _clean_registry._routes[(method, route)]['auth'] is True
+    wm.unregister()
+    assert not any((m, r) in _clean_registry._routes for m, r, _f in wm._SCHEDULE_ROUTES)
+
+
 async def test_review_settings_handler_saves_only_selections(monkeypatch):
     """★ 面板只保存「选了哪个接口 / 哪个模型」;接口地址与 API Key 归中央模块。"""
     pr = _page_review()

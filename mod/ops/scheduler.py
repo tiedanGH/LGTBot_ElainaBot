@@ -20,7 +20,7 @@ import re
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from core.base.logger import get_logger, PLUGIN
 from .. import boot, state
@@ -308,6 +308,38 @@ def _due_jobs(data: dict, now: float) -> list[str]:
             out.append(jid)
     out += [f'at:{r["id"]}' for r in data['at_all'] if now >= r['send_at']]
     return out
+
+
+def _next_daily(hhmm: str, done: float, now: float) -> float:
+    """面板显示的下次执行时刻:今天的时刻还没到就是它,已过但还没执行就是现在(下一轮巡检),否则是明天。"""
+    slot = _slot(hhmm, now)
+    if now < slot:
+        return slot
+    if done < slot:
+        return now
+    return (datetime.fromtimestamp(slot) + timedelta(days=1)).timestamp()
+
+
+def snapshot() -> dict:
+    """面板「定时任务」标签的数据:系统任务(含上次结果与下次执行)、群订阅、待发的 @全体预约与最近结束的预约。"""
+    from . import backup
+    now = time.time()
+    data = _read()
+    running = _running()
+    system = []
+    for jid, item in data['system'].items():
+        last = data['runs'].get(jid)
+        done = max((last or {}).get('ts', 0.0), item['updated_at'], backup.latest_backup_ts() if jid == 'backup' else 0.0)
+        system.append({'id': jid, 'label': SYSTEM_JOBS[jid]['label'], 'enabled': item['enabled'], 'time': item['time'],
+                       'keep_days': item.get('keep_days'), 'running': jid in running, 'last': last,
+                       'next': _next_daily(item['time'], done, now) if item['enabled'] else None})
+    subs = []
+    for gid, sub in sorted(data['subscriptions'].items(), key=lambda kv: kv[1]['time']):
+        last = data['runs'].get(f'sub:{gid}')
+        subs.append({'gid': gid, 'time': sub['time'], 'since': sub['since'], 'running': f'sub:{gid}' in running, 'last': last,
+                     'next': _next_daily(sub['time'], max((last or {}).get('ts', 0.0), sub['since']), now)})
+    return {'system': system, 'subscriptions': subs, 'at_all': data['at_all'], 'history': data['history'],
+            'now': now, 'keep_days_max': KEEP_DAYS_MAX, 'at_all_grace_min': int(AT_ALL_GRACE_S // 60)}
 
 
 def _backed_up_since(ts: float) -> bool:

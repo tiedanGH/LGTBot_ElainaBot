@@ -13,7 +13,7 @@ LGTBot WebUI 入口 —— 注册「LGTBot 机器人」侧边栏页面并组装�
   · 面板标签:仪表盘(``page_dashboard``)/ 指标面板(``page_metrics``)/
     配置管理(``page_config``)/ 引擎编译(``page_build``)/ 数据备份
     (``page_backup``)/ 消息日志(``page_logs``)/ 操作审计(``page_audit``)/
-    用户数据(``page_users``)/ 头衔系统(``page_titles``);各自的 HTML / JS / 数据生成都委托给对应模块,
+    用户数据(``page_users``)/ 头衔系统(``page_titles``)/ 定时任务(``page_schedule``);各自的 HTML / JS / 数据生成都委托给对应模块,
     本文件只做组装
 
 HTML / CSS / JS 在 ``templates/main/`` 的 ``main.html`` / ``main.css`` /
@@ -49,7 +49,7 @@ from .api import at_all as at_all_api, build as build_api, restart as restart_ap
 from .pages import (audit as page_audit, backup as page_backup, build as page_build,
                     config as page_config, crash as page_crash, dashboard as page_dashboard,
                     logs as page_logs, metrics as page_metrics, prebuilt as page_prebuilt,
-                    review as page_review, titles as page_titles, users as page_users)
+                    review as page_review, schedule as page_schedule, titles as page_titles, users as page_users)
 
 
 PAGE_KEY = 'lgtbot'
@@ -190,6 +190,19 @@ _TITLES_TITLE_DELETE_ROUTE = '/api/ext/lgtbot/titles/title_delete'
 _TITLES_GRANT_ROUTE      = '/api/ext/lgtbot/titles/grant'
 _TITLES_SETS_ROUTE       = '/api/ext/lgtbot/titles/sets'
 _TITLES_DRAW_ROUTE       = '/api/ext/lgtbot/titles/draw'
+# 定时任务:列表刷新(GET)+ 系统任务设置 / 立即执行 / 订阅改时间与退订 / 取消 @全体预约(POST JSON)
+_SCHEDULE_LIST_ROUTE   = '/api/ext/lgtbot/schedule/list'
+_SCHEDULE_SYSTEM_ROUTE = '/api/ext/lgtbot/schedule/system'
+_SCHEDULE_RUN_ROUTE    = '/api/ext/lgtbot/schedule/run'
+_SCHEDULE_SUB_ROUTE    = '/api/ext/lgtbot/schedule/subscription'
+_SCHEDULE_AT_ALL_ROUTE = '/api/ext/lgtbot/schedule/at_all_cancel'
+_SCHEDULE_ROUTES = (
+    ('GET', _SCHEDULE_LIST_ROUTE, page_schedule.list_handler),
+    ('POST', _SCHEDULE_SYSTEM_ROUTE, page_schedule.system_handler),
+    ('POST', _SCHEDULE_RUN_ROUTE, page_schedule.run_handler),
+    ('POST', _SCHEDULE_SUB_ROUTE, page_schedule.subscription_handler),
+    ('POST', _SCHEDULE_AT_ALL_ROUTE, page_schedule.at_all_cancel_handler),
+)
 
 # 所有「不该出现在侧边栏列表」的 key —— filter wrap 据此过滤
 _HIDDEN_KEYS = frozenset({
@@ -291,6 +304,7 @@ def _render_html() -> str:
             .replace('__CRASH_CSS__', page_crash.TAB_CSS)
             .replace('__PREBUILT_CSS__', page_prebuilt.TAB_CSS)
             .replace('__TITLES_CSS__', page_titles.TAB_CSS)
+            .replace('__SCHEDULE_CSS__', page_schedule.TAB_CSS)
             .replace('__DASHBOARD_HTML__', page_dashboard.TAB_HTML)
             .replace('__METRICS_HTML__', page_metrics.TAB_HTML)
             .replace('__CONFIG_HTML__', page_config.render_tab_html())
@@ -303,6 +317,7 @@ def _render_html() -> str:
             .replace('__CRASH_HTML__', page_crash.TAB_HTML)
             .replace('__PREBUILT_HTML__', page_prebuilt.TAB_HTML)
             .replace('__TITLES_HTML__', page_titles.TAB_HTML)
+            .replace('__SCHEDULE_HTML__', page_schedule.TAB_HTML)
             .replace('__DASHBOARD_DATA__', page_dashboard.get_data())
             .replace('__METRICS_DATA__', page_metrics.get_data())
             .replace('__CONFIG_DATA__', page_config.get_data())
@@ -315,6 +330,7 @@ def _render_html() -> str:
             .replace('__CRASH_DATA__', page_crash.get_data())
             .replace('__PREBUILT_DATA__', page_prebuilt.get_data())
             .replace('__TITLES_DATA__', page_titles.get_data())
+            .replace('__SCHEDULE_DATA__', page_schedule.get_data())
             .replace('__MAIN_JS__', _MAIN_JS)
             .replace('__DASHBOARD_JS__', page_dashboard.TAB_JS)
             .replace('__METRICS_JS__', page_metrics.TAB_JS)
@@ -347,6 +363,12 @@ def _render_html() -> str:
                      .replace('__TITLES_GRANT_ROUTE__', _TITLES_GRANT_ROUTE)
                      .replace('__TITLES_SETS_ROUTE__', _TITLES_SETS_ROUTE)
                      .replace('__TITLES_DRAW_ROUTE__', _TITLES_DRAW_ROUTE))
+            .replace('__SCHEDULE_JS__', page_schedule.TAB_JS
+                     .replace('__SCHEDULE_LIST_ROUTE__', _SCHEDULE_LIST_ROUTE)
+                     .replace('__SCHEDULE_SYSTEM_ROUTE__', _SCHEDULE_SYSTEM_ROUTE)
+                     .replace('__SCHEDULE_RUN_ROUTE__', _SCHEDULE_RUN_ROUTE)
+                     .replace('__SCHEDULE_SUB_ROUTE__', _SCHEDULE_SUB_ROUTE)
+                     .replace('__SCHEDULE_AT_ALL_ROUTE__', _SCHEDULE_AT_ALL_ROUTE))
             .replace('__PAGE_KEY__', PAGE_KEY)
             .replace('__RESTART_ROUTE__', _RESTART_PANEL_ROUTE)
             .replace('__PLANNED_ON__', '1' if _plugin_state.is_planned_restart() else '0'))
@@ -605,6 +627,8 @@ def register():
     web_pages.register_route('POST', _TITLES_GRANT_ROUTE, page_titles.grant_handler, auth=True)
     web_pages.register_route('POST', _TITLES_SETS_ROUTE, page_titles.sets_handler, auth=True)
     web_pages.register_route('POST', _TITLES_DRAW_ROUTE, page_titles.draw_handler, auth=True)
+    for method, route, fn in _SCHEDULE_ROUTES:
+        web_pages.register_route(method, route, fn, auth=True)
 
     _ensure_get_pages_filters_hidden()
 
@@ -653,3 +677,5 @@ def unregister():
     web_pages.unregister_route('POST', _TITLES_GRANT_ROUTE)
     web_pages.unregister_route('POST', _TITLES_SETS_ROUTE)
     web_pages.unregister_route('POST', _TITLES_DRAW_ROUTE)
+    for method, route, _fn in _SCHEDULE_ROUTES:
+        web_pages.unregister_route(method, route)

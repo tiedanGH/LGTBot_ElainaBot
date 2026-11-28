@@ -208,6 +208,13 @@ async def test_cleanup_jobs_use_the_kept_days_and_audit(monkeypatch):
     assert [(a[0], a[1], k['src']) for a, k in records] == [('cache', '定时清理缓存', '自动'), ('cache', '定时清理游戏 core', '自动')]
 
 
+def test_next_run_shown_on_the_panel():
+    """下次执行:时刻没到就是今天的时刻,已过但还没跑就是现在(下一轮巡检),跑过了是明天。"""
+    assert scheduler._next_daily('06:00', 0.0, _at('05:00')) == _at('06:00')
+    assert scheduler._next_daily('06:00', 0.0, _at('07:00')) == _at('07:00')
+    assert scheduler._next_daily('06:00', _at('06:01'), _at('07:00')) == _at('06:00', days=1)
+
+
 def test_schedule_file_is_backed_up():
     with open(scheduler.SCHEDULE_PATH, 'w', encoding='utf-8') as f:
         json.dump({}, f)

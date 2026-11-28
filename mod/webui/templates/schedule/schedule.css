@@ -1,0 +1,64 @@
+/* ───── 定时任务 tab 专属样式 ─────
+   三块列表(系统任务 / 群统计订阅 / @全体预约)共用一种行卡:名称 | 设置 | 上次与下次 | 操作。
+   宽屏一行四列,系统任务的设置列定宽,上下几行对齐;中等宽度拆成两行两列;手机单列。 */
+
+.schedule { display: flex; flex-direction: column; gap: 14px; }
+
+.sched-head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sched-msg { font-size: 12px; }
+.sched-msg:empty { display: none; }
+.sched-hint { margin: 8px 0 0; font-size: 12px; color: var(--text-muted); line-height: 1.6; }
+
+.sched-count {
+  margin-left: 2px; padding: 0 8px; border-radius: 10px; font-size: 12px; font-weight: 600;
+  background: var(--tag-bg); color: var(--tag-text);
+}
+
+.sched-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.sched-row {
+  display: grid; grid-template-columns: minmax(170px, 1fr) 380px minmax(190px, 1fr) auto;
+  grid-template-areas: 'main controls status actions';
+  align-items: center; gap: 10px 16px;
+  padding: 10px 14px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
+}
+.sched-row.sched-sub { grid-template-columns: minmax(170px, 1fr) auto minmax(190px, 1fr) auto; }
+.sched-row.sched-at { grid-template-columns: minmax(170px, 1fr) minmax(190px, 1fr) auto; grid-template-areas: 'main status actions'; }
+.sched-row.sched-hist { grid-template-columns: minmax(170px, 1fr) minmax(190px, 1fr); grid-template-areas: 'main status'; }
+.sched-main { grid-area: main; min-width: 0; }
+.sched-name { font-weight: 600; }
+.sched-desc { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.sched-group { font-weight: 600; margin-right: 8px; }
+.sched-gid { font-family: 'Consolas', 'Menlo', monospace; font-size: 12px; color: var(--text-faint); word-break: break-all; }
+.sched-content { margin-top: 4px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.sched-controls { grid-area: controls; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sched-field { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); white-space: nowrap; }
+.sched-time { width: 100px; }
+.sched-days { width: 60px; }
+
+.sched-status { grid-area: status; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); min-width: 0; }
+.sched-state { display: inline-flex; align-items: center; gap: 4px; color: var(--text); }
+.sched-state .ui-icon { width: 14px; height: 14px; }
+.sched-state.ok { color: var(--in); }
+.sched-state.err { color: #dc3545; }
+.sched-state.run { color: var(--warn); }
+.sched-detail { margin-left: 6px; color: var(--text-faint); overflow-wrap: anywhere; }
+.sched-next { color: var(--text); font-weight: 500; }
+
+.sched-actions { grid-area: actions; display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+
+.sched-subtitle { font-size: 13px; font-weight: 600; margin: 16px 0 0; color: var(--text-muted); }
+.sched-empty {
+  padding: 14px; text-align: center; font-size: 13px; color: var(--text-muted);
+  border: 1px dashed var(--border-2); border-radius: 8px;
+}
+
+@media (max-width: 1100px) {
+  .sched-row, .sched-row.sched-sub { grid-template-columns: 1fr 1fr; grid-template-areas: 'main actions' 'controls status'; }
+}
+@media (max-width: 600px) {
+  .sched-row, .sched-row.sched-sub, .sched-row.sched-at, .sched-row.sched-hist {
+    grid-template-columns: 1fr; grid-template-areas: 'main' 'controls' 'status' 'actions';
+  }
+  .sched-actions { justify-content: flex-start; }
+}
