@@ -84,7 +84,7 @@ _CRASH_COLLATERAL_MD = (
 #   · 引擎崩溃报告(_try_send_crash_notification)
 #   · 崩溃死循环熔断告警(_alert_crash_loop_tripped)
 #   · 自动重启说明(dispatcher._notify_auto_restart)
-# 通常填管理员监控的全量群 —— 这些群要给本 bot 开全量推送权限,主动消息(没 msg_id 引用)才能落地。
+# 通常填管理员监控的群 —— 开了主动推送权限的群发主动消息,没开的用群里还剩的被动额度(见 _notify_route)。
 NOTIFY_GROUPS: tuple = ()
 
 # 私信主动直推资格 —— 两个变量均由 config.py::_apply_runtime_tunables 按 yaml 的
@@ -295,10 +295,21 @@ async def _send_collateral_notice(target_id: str, is_uid: bool) -> None:
         log.warning(f'对局中断通知发送失败 ({target_id}): {e}')
 
 
-async def broadcast_notify(md: str, label: str, *, timeout: float = 8.0) -> int:
-    """把一条**主动消息**广播到 ``NOTIFY_GROUPS`` 的全部群,返回成功条数。
+def _notify_route(group_id: str):
+    """通知群的发送通道 ``(sender, kwargs)``:有主动推送资格走主动;没有但还剩被动引用就用被动;都没有仍按主动试一次(权限缓存可能还没刷新)。"""
+    if helpers.can_push_group(group_id) and _active_push_allowed(group_id, False):
+        return helpers.get_sender(''), {}
+    consumed = quota.try_consume_ref(helpers.target_key(group_id, False))
+    if consumed is not None:
+        ref_type, ref_value, _used, ref_appid = consumed
+        return helpers.get_sender(ref_appid), {ref_type: ref_value}
+    return helpers.get_sender(''), {}
 
-    不带 ``msg_id``/``event_id`` 走 push API —— 仅在该群 QQ 后台给本 bot 开了「全量推送」权限时能落地。
+
+async def broadcast_notify(md: str, label: str, *, timeout: float = 8.0) -> int:
+    """把一条消息广播到 ``NOTIFY_GROUPS`` 的全部群,返回成功条数。
+
+    逐群选通道(``_notify_route``):有主动推送权限发主动消息,没有就用还剩的被动额度。
 
       · **并发发送 + ``return_exceptions=True``**:一个群失败绝不能连累其他群。
       · **每条独立 ``wait_for``**:崩溃善后路径整体只有 8s 预算,不能让一个 hung 住的 HTTP 把其他群的推送一起拖死。
@@ -307,21 +318,25 @@ async def broadcast_notify(md: str, label: str, *, timeout: float = 8.0) -> int:
     """
     if not NOTIFY_GROUPS:
         return 0
-    sender = helpers.get_sender('')
-    if sender is None:
+    if helpers.get_sender('') is None:
         log.warning(f'无可用 sender，跳过{label}推送')
         return 0
 
     async def _one(group_id: str) -> bool:
+        sender, kwargs = _notify_route(group_id)
+        if sender is None:
+            return False
         page_logs.log_outgoing(group_id, False, md)
         try:
             with log_attribution.mark_outbound():
-                await asyncio.wait_for(sender.send_to_group(group_id, md),
+                await asyncio.wait_for(sender.send_to_group(group_id, md, **kwargs),
                                        timeout=timeout)
-            return True
         except Exception as e:
             log.warning(f'{label}推送失败 ({group_id}): {e}')
             return False
+        if not kwargs:
+            metrics.record_active_push(group_id, False)
+        return True
 
     results = await asyncio.gather(*(_one(g) for g in NOTIFY_GROUPS),
                                    return_exceptions=True)
@@ -349,18 +364,16 @@ def snapshot_waiting_rooms() -> list:
 def _restart_notice_route(target_id: str, is_uid: bool):
     """重启通知的发送通道,返回 ``(sender, kwargs)``;送不到返回 None。
 
-    群只走主动推送,没权限的群直接丢弃。私信先用被动引用,用完了只对有主动私信资格的玩家直推。
+    群有主动推送资格时走主动,没有就用还剩的被动引用,都没有才丢弃。私信先用被动引用,用完了只对有主动私信资格的玩家直推。
     主动推送受每日主动消息额度限制;都不等刷新,通知夹在释放引擎与换进程 / 重建引擎之间。
     """
-    if is_uid:
-        consumed = quota.try_consume_ref(helpers.target_key(target_id, True))
-        if consumed is not None:
-            ref_type, ref_value, _used, ref_appid = consumed
-            return helpers.get_sender(ref_appid), {ref_type: ref_value}
-        can_push = _is_sandbox_dm(target_id, True)
-    else:
-        can_push = helpers.can_push_group(target_id)
-    if not (can_push and _active_push_allowed(target_id, is_uid)):
+    if not is_uid and helpers.can_push_group(target_id) and _active_push_allowed(target_id, False):
+        return helpers.get_sender(''), {}
+    consumed = quota.try_consume_ref(helpers.target_key(target_id, is_uid))
+    if consumed is not None:
+        ref_type, ref_value, _used, ref_appid = consumed
+        return helpers.get_sender(ref_appid), {ref_type: ref_value}
+    if not (is_uid and _is_sandbox_dm(target_id, True) and _active_push_allowed(target_id, True)):
         return None
     return helpers.get_sender(''), {}
 
@@ -417,7 +430,7 @@ async def notify_restart_rooms(reason: str = '', *, skip_keys=(),
 async def _try_send_crash_notification(sig_name: str, uid: str, gid: str,
                                        is_uid: bool, msg_len: int,
                                        *, is_belated: bool = False) -> None:
-    """向全部通知群推送一条**主动消息**汇报崩溃(发送细节见 broadcast_notify)。
+    """向全部通知群推送一条消息汇报崩溃(发送通道见 broadcast_notify)。
 
     ``is_belated=True`` 走补发路径(OnCxxTerminate marker):此时进程已经重启完成,
     状态行改为「机器人已自动重启恢复服务」。
@@ -688,7 +701,7 @@ def check_crash_loop() -> bool:
 
 
 async def _alert_crash_loop_tripped(count: int) -> None:
-    """向全部通知群推送一条「崩溃死循环已熔断」主动消息。未配置通知群时静默跳过。"""
+    """向全部通知群推送一条「崩溃死循环已熔断」告警(发送通道见 broadcast_notify)。未配置通知群时静默跳过。"""
     md = (
         '$$\\textcolor{red}{\\Huge\\text{严重告警}}$$'
         '\n'
@@ -727,9 +740,9 @@ _pending_draw_keys: set[str] = set()
 _drawn_matches: collections.deque = collections.deque(maxlen=64)
 
 # ─────────────────────────────────────────────────────────────────────────
-# 「带开局私信」游戏白名单 —— 此集合内的游戏在**能主动推送的群**里建房(new_game)时
+# 「带开局私信」游戏白名单 —— 此集合内的游戏在**不发回复限制教学的群**(主动群 / 全量群)里建房(new_game)时
 # 记入 _pending_dm_warn_keys,建房公告发完后追加一条「主动私信」提示,排队方式同上面的教学提示。
-# 与「消息回复限制」教学**互斥**:不能推送的群发回复限制教学(覆盖面更广),私信提示被抑制。
+# 与「消息回复限制」教学**互斥**:要发回复限制教学的群(覆盖面更广)里私信提示被抑制。
 # **私信里新建游戏不提示**(玩家已在私信会话内)。
 # ─────────────────────────────────────────────────────────────────────────
 _DM_LIMITED_GAMES: frozenset = frozenset({
@@ -775,10 +788,10 @@ def _get_send_lock(key: str) -> asyncio.Lock:
         _send_locks[key] = lock
     return lock
 
-# 教学文案按场景给出真实限制(官方「被动消息」表:群 5 条/5 分钟,单聊 4 条/60 分钟)
+# 教学文案按场景给出真实限制(官方「被动消息」表:群 5 条/60 分钟,单聊 4 条/60 分钟)
 _REFRESH_TIP_BASE_GROUP = (
     '## ⚠️ 消息回复限制\n'
-    '机器人每条消息**最多回复5次**，且**5分钟**后失效。\n'
+    '机器人每条消息**最多回复5次**，且**60分钟**后失效。\n'
     '🔄 ***请及时点击刷新按钮***，否则将**影响消息接收和游戏进程**。'
 )
 _REFRESH_TIP_BASE_DM = (
@@ -787,25 +800,25 @@ _REFRESH_TIP_BASE_DM = (
     '🔄 ***请及时点击刷新按钮***，否则将**影响消息接收和游戏进程**。'
 )
 
-# 全量申请段 —— 只在群聊里拼到末尾,私信里没有「群号」概念
+# 免刷新授权段 —— 只在群聊里拼到末尾,私信里没有「群号」概念
 _REFRESH_TIP_GROUP_TAIL = (
     '\n'
     '\n'
-    '> 💡 群主授权**主动消息权限**后可规避此限制，点击下方按钮或发送“全量申请”，然后按照提示进行操作'
+    '> 💡 授权存在延迟，**点击下方按钮**刷新'
 )
 
 
 async def _send_refresh_tip(target_id: str, is_uid: bool) -> None:
     """走标准 `_send_text_quota_managed` 通道发出教学提示。
 
-    真正的刷新按钮由 ``_send_text_quota_managed`` 按用量自动挂载;教学消息本身视场景另带「全量申请」按钮。
+    真正的刷新按钮由 ``_send_text_quota_managed`` 按用量自动挂载;教学消息本身视场景另带「免刷新授权」按钮。
 
     走 per-target Lock 排队 —— 跟 ``_serialized_text_send`` 共用同一把锁,
     保证教学提示永远在建房公告之后到达 QQ。
 
     分支:
       · 私信(``is_uid=True``):DM 版 BASE(4 条/60 分钟),无附加按钮。
-      · 群聊(``is_uid=False``):群版 BASE(5 条/5 分钟)+ GROUP_TAIL 段,底部挂一行「全量申请」按钮。
+      · 群聊(``is_uid=False``):群版 BASE(5 条/60 分钟)+ GROUP_TAIL 段,底部挂一行「免刷新授权」按钮。
     """
     if is_uid:
         msg = _REFRESH_TIP_BASE_DM
@@ -835,6 +848,11 @@ def _schedule_refresh_tip(target_id: str, is_uid: bool) -> None:
         log.debug(f'调度刷新按钮使用说明失败: {e}')
 
 
+def _group_skips_tip(gid: str) -> bool:
+    """群里不发《消息回复限制》教学:开了主动推送,或是全量群(闲聊与指令一直在登记新引用,60 分钟的时限基本不会断)。"""
+    return helpers.can_push_group(gid) or helpers.is_full_group(gid)
+
+
 def _consume_pending_tip(key: str, target_id: str, is_uid: bool) -> None:
     """若本 key 之前在 cb_match_event(kind='new_game')里被打了标记,这里弹掉并发出。
 
@@ -842,14 +860,13 @@ def _consume_pending_tip(key: str, target_id: str, is_uid: bool) -> None:
     持有期间、本条已发完之后调用。教学提示走 ``_schedule_refresh_tip`` 投到 asyncio loop,
     内部再次抢同一把 Lock —— 当前 send task 释放锁后,教学提示 task 自然排到下一位。
 
-    能主动推送的群(判据是 ``can_push_group``,不看是否全量)与直推私信用户不依赖刷新按钮,
-    讲刷新按钮的教学只会误导 —— 只清掉标记,不发送。
+    主动群 / 全量群(``_group_skips_tip``)与直推私信用户都不需要这份教学,只清掉标记,不发送。
     """
     if key not in _pending_tip_keys:
         return
     _pending_tip_keys.discard(key)
-    if (not is_uid) and helpers.can_push_group(target_id):
-        log.debug(f'主动群 {target_id} 跳过刷新按钮使用说明')
+    if (not is_uid) and _group_skips_tip(target_id):
+        log.debug(f'主动群 / 全量群 {target_id} 跳过刷新按钮使用说明')
         return
     if _is_sandbox_dm(target_id, is_uid):
         log.debug(f'直推私信用户 {target_id} 跳过刷新按钮使用说明')
@@ -1097,7 +1114,7 @@ def cb_match_event(target_id: str, is_uid: bool, kind: str, game_name: str):
             _pending_tip_keys.add(key)
             # 「主动私信」提示只在回复限制教学**不会**发送的群里标记 —— 两条都跟在建房公告后太吵。
             if (not is_uid and game_name and game_name in _DM_LIMITED_GAMES
-                    and helpers.can_push_group(target_id)):
+                    and _group_skips_tip(target_id)):
                 _pending_dm_warn_keys.add(key)
     elif kind == 'all_left':
         state.pending_buttons[key] = buttons.build_dissolve_buttons()
@@ -1302,7 +1319,7 @@ def _drop_scope(is_uid: bool) -> str:
 
 
 def _no_ref_reason(key: str) -> str:
-    """「无有效引用」的丢弃说明,带上该场景的 TTL(群 5 分钟 / 私信 60 分钟)。"""
+    """「无有效引用」的丢弃说明,带上该场景的 TTL(群与私信都是 60 分钟)。"""
     return f'{key} 无有效消息ID（未登记或已超 {quota.ref_ttl(key) / 60:.0f} 分钟）'
 
 

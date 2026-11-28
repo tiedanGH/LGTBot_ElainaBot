@@ -44,6 +44,7 @@ _persistent: dict = {
     'active_matches': {},
     'pending_new_game_name': {},
     'group_push_cache': {},
+    'group_full_cache': {},
     'group_push_probe_at': {},
     'mention_rewrites': {},
     'force_interrupt_hints': {},
@@ -107,6 +108,7 @@ def _clean_runtime_state():
     _persistent['active_matches'].clear()
     _persistent['pending_new_game_name'].clear()
     _persistent['group_push_cache'].clear()
+    _persistent['group_full_cache'].clear()
     _persistent['group_push_probe_at'].clear()
     _persistent['mention_rewrites'].clear()
     _persistent['force_interrupt_hints'].clear()

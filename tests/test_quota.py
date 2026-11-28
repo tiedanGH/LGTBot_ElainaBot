@@ -181,14 +181,15 @@ async def test_multiple_waiters_all_woken():
 
 
 # ─────────────────────────────────────────────────────────────────────────
-# 场景区分:单聊 4 条 / 60 分钟,群聊 5 条 / 5 分钟(官方「被动消息」表)
+# 场景区分:单聊 4 条 / 60 分钟,群聊 5 条 / 60 分钟(官方「被动消息」表)
 # ─────────────────────────────────────────────────────────────────────────
 
 
 def test_scene_constants_group_vs_dm():
     assert quota.ref_quota('g:g1') == 5
     assert quota.ref_quota('u:u1') == 4
-    assert quota.ref_ttl('g:g1') == pytest.approx(290.0)
+    # 群与单聊都是 60 分钟,各留 60s 余量
+    assert quota.ref_ttl('g:g1') == pytest.approx(3540.0)
     assert quota.ref_ttl('u:u1') == pytest.approx(3540.0)
     # 刷新按钮阈值 = 倒数第 2 条:群 4/5,单聊 3/4
     assert quota.refresh_threshold('g:g1') == 4
@@ -208,19 +209,13 @@ def test_dm_quota_is_four():
     assert quota.has_valid_ref('u:dm4') is True        # ref 未过期,值得等刷新
 
 
-def test_dm_ttl_survives_past_group_ttl():
-    """单聊引用在群聊 TTL(290s)过后仍然有效 —— 60 分钟窗口。"""
-    quota.refresh_ref('u:long', 'msg_id', 'm')
-    quota.refresh_ref('g:short', 'msg_id', 'm')
-    dm_exp = quota._active_ref['u:long'][0]['expires_at']
-    g_exp = quota._active_ref['g:short'][0]['expires_at']
-    # 两者由同一时刻刷新,单聊应比群聊晚过期约 54 分钟
-    assert dm_exp - g_exp == pytest.approx(quota.REF_TTL_DM - quota.REF_TTL_GROUP, abs=1.0)
-
-    # 模拟 10 分钟后:群聊已过期,单聊仍可消费
-    quota._active_ref['g:short'][0]['expires_at'] = time.time() - 1
-    assert quota.try_consume_ref('g:short') is None
-    assert quota.try_consume_ref('u:long') is not None
+def test_group_ref_stays_valid_for_an_hour():
+    """群聊引用按 60 分钟计时:登记 10 分钟后仍可被动回复。"""
+    quota.refresh_ref('g:hour', 'msg_id', 'm')
+    ref = quota._active_ref['g:hour'][0]
+    assert ref['expires_at'] - time.time() == pytest.approx(quota.REF_TTL_GROUP, abs=1.0)
+    ref['expires_at'] -= 600                      # 模拟 10 分钟后
+    assert quota.try_consume_ref('g:hour') is not None
 
 
 # ─────────────────────────────────────────────────────────────────────────

@@ -545,6 +545,31 @@ def test_push_cache_prunes_expired_entries(monkeypatch):
     assert len(helpers._push_cache()) == 1            # 过期项被清掉,只剩新的
 
 
+def test_is_full_group_reads_db_and_caches(monkeypatch):
+    """全量权限按 is_full_access 判:有 → 长 TTL;没有 / 查不到 / bot 未就绪 → False 且只缓存短 TTL。"""
+    _set_bots(monkeypatch, {'A': _FakeBot('A', rows={'groups_users': [{'is_full_access': 1}]})})
+    assert helpers.is_full_group('GF') is True
+    _set_bots(monkeypatch, {'A': _FakeBot('A', rows={'groups_users': [{'is_full_access': 0}]})})
+    assert helpers.is_full_group('GN') is False
+    assert helpers.is_full_group('GF') is True            # 仍走缓存
+    assert helpers._full_cache()['GF'][1] - time.time() > helpers._PUSH_MISS_TTL + 1
+    assert helpers._full_cache()['GN'][1] - time.time() <= helpers._PUSH_MISS_TTL + 1
+    _set_bots(monkeypatch, None)
+    assert helpers.is_full_group('GX') is False
+    assert helpers.is_full_group('') is False
+
+
+def test_group_message_marks_full_group_without_db(monkeypatch):
+    """★ 收到 GROUP_MESSAGE_CREATE 即记为全量群,不等 DB;换绑清缓存时一并作废。"""
+    monkeypatch.setattr(state, 'event_loop', None)
+    _set_bots(monkeypatch, {'A': _FakeBot('A', rows={'groups_users': []})})
+    assert helpers.is_full_group('GMSG') is False
+    helpers.note_group_message('GMSG')
+    assert helpers.is_full_group('GMSG') is True
+    helpers.invalidate_push_cache()
+    assert helpers.is_full_group('GMSG') is False
+
+
 def test_mentioned_ids_extracts_in_order_without_duplicates():
     """结算广播里电脑玩家渲染成纯文本,不带 <@…>,所以抽出来的天然只有真人。"""
     text = ('游戏结束，公布分数：\n[0号：<@U1>] 3\n[1号：<@U2>] -3\n'

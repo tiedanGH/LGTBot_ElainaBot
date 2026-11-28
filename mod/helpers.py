@@ -360,11 +360,26 @@ def _push_cache() -> dict:
 
 
 def invalidate_push_cache() -> None:
-    """换绑 bot / 手动刷新后清空 —— 权限是 per-bot 的,换个 bot 结论全变。"""
+    """换绑 bot / 手动刷新后清空(全量群缓存一并清) —— 权限是 per-bot 的,换个 bot 结论全变。"""
     try:
         _push_cache().clear()
+        _full_cache().clear()
     except Exception:
         pass
+
+
+# ──── 全量消息权限:按群号点查 + TTL 缓存(口径同上) ─────────────────────
+_SQL_GROUP_FULL = ('SELECT is_full_access FROM groups_users '
+                   'WHERE group_id = ? AND COALESCE(in_group, 1) = 1')
+_FULL_CACHE_KEY = 'group_full_cache'
+
+
+def _full_cache() -> dict:
+    p = boot._get_persistent()
+    c = p.get(_FULL_CACHE_KEY)
+    if c is None:
+        c = p[_FULL_CACHE_KEY] = {}
+    return c
 
 
 # ──── 权限时效:主动向 QQ 拉一次 bot_state ────────────────────────────────
@@ -445,25 +460,56 @@ async def _do_probe(sender, gid: str) -> None:
 
 
 def note_group_message(gid: str) -> None:
-    """收到 ``GROUP_MESSAGE_CREATE`` 时调用 —— 借机探一次主动推送权限。
+    """收到 ``GROUP_MESSAGE_CREATE`` 时调用 —— 记下该群是全量群,并借机探一次主动推送权限。
 
     这个事件说明群里开了全量消息,而全量与主动推送通常在同一次授权流程里一起变动,
     它是我们能拿到的**最快**的变动信号(否则要等 DB 被别的路径刷新)。节流由 ``refresh_group_push_permission`` 负责。
     """
     if not gid:
         return
+    try:
+        _full_cache()[gid] = (True, time.time() + _PUSH_TTL)
+    except Exception:
+        pass
     refresh_group_push_permission(gid)
+
+
+def is_full_group(gid: str) -> bool:
+    """``gid`` 是否开了全量消息权限(``is_full_access``),只用来决定发不发《消息回复限制》教学。
+
+    全量群的闲聊与指令一直在登记新引用,60 分钟的时限基本不会断;没开主动推送时配额耗尽仍要靠刷新按钮,所以刷新按钮不看它。
+    收到 ``GROUP_MESSAGE_CREATE`` 即记为 True(``note_group_message``);查不到 / bot 未就绪判 False 并短 TTL 重试。
+    """
+    if not gid:
+        return False
+    try:
+        cache = _full_cache()
+        now = time.time()
+        hit = cache.get(gid)
+        if hit is not None and now < hit[1]:
+            return hit[0]
+        bot = get_bound_bot()
+        rows = bot.log_service.query_data(_SQL_GROUP_FULL, (gid,)) if bot is not None else []
+        ok = bool(rows) and bool(rows[0].get('is_full_access'))
+        if len(cache) >= _PUSH_CACHE_MAX:
+            for k in [k for k, v in cache.items() if v[1] <= now]:
+                cache.pop(k, None)
+        cache[gid] = (ok, now + (_PUSH_TTL if ok else _PUSH_MISS_TTL))
+        return ok
+    except Exception as e:
+        log.warning(f'查询群 {gid} 全量消息权限失败: {e}')
+        return False
 
 
 def can_push_group(gid: str) -> bool:
     """``gid`` 能否让 bot **不依赖刷新按钮**正常发消息(主动推送资格)。
 
-    这是决定「挂不挂刷新按钮 / 发不发《消息回复限制》教学」的**唯一**判据。
+    这是决定「挂不挂刷新按钮」的**唯一**判据;《消息回复限制》教学另外跳过全量群(见 ``is_full_group``)。
 
     只认 ``allow_proactive_msg``,**不含**全量群 —— 两者是 QQ 后台分别开通的
     不同权限:全量消息只管 bot 收得到什么,能不能不引用 msg_id 主动发消息完全
     由主动推送权限决定。开了全量却没开主动推送的群,配额耗尽照样发不出去,
-    该收到教学提示。
+    仍要挂刷新按钮。
 
     数据来源是框架 ``groups_users.allow_proactive_msg``(``get_group_bot_state``
     查 QQ bot_state 接口后落库)。查不到 / bot 未就绪一律判 False 并短 TTL 重试,

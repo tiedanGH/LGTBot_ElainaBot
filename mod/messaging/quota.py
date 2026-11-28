@@ -3,7 +3,7 @@
 """被动消息引用配额管理（绕过 QQ 单条消息被动回复条数限制）
 
 QQ 协议事实（官方文档「被动消息」表,按场景区分）：
-  · 群聊:每个 msg_id 可被回复 **5** 次（msg_seq=1..5），**5 分钟**后过期
+  · 群聊:每个 msg_id 可被回复 **5** 次（msg_seq=1..5），**60 分钟**后过期
   · 单聊:每个 msg_id 可被回复 **4** 次，**60 分钟**后过期
   · 每个 event_id（INTERACTION 等）独立计一轮配额（按所在场景取上限）
   · 在消息上挂 callback 按钮，用户点击 → 新 INTERACTION_CREATE → 新 event_id
@@ -33,10 +33,10 @@ from .. import state, boot
 log = get_logger(PLUGIN, 'LGTBot')
 
 # ──────── 常量配置 ────────────────────────────────────────────────────────
-# TTL 各留余量(群 5min-10s / 单聊 60min-60s):QQ 从消息发出计时,我们从收到计时。
+# TTL 各留余量(群与单聊都是 60min-60s):QQ 从消息发出计时,我们从收到计时。
 REF_QUOTA_GROUP = 5
 REF_QUOTA_DM = 4
-REF_TTL_GROUP = 290.0
+REF_TTL_GROUP = 3540.0
 REF_TTL_DM = 3540.0
 REFRESH_WAIT_TIMEOUT = 15.0      # 配额耗尽时等待刷新的最长秒数（可在 config.yaml 覆盖）
 REF_POOL_MAX = 32                # 单个目标同时保留的引用数;32 条 × 5 次
@@ -54,7 +54,7 @@ def ref_quota(key: str) -> int:
 
 
 def ref_ttl(key: str) -> float:
-    """该 key 场景下引用的有效期秒数(群 ~5min / 单聊 ~60min)。"""
+    """该 key 场景下引用的有效期秒数(群与单聊都是 ~60min)。"""
     return REF_TTL_DM if is_dm_key(key) else REF_TTL_GROUP
 
 

@@ -63,7 +63,7 @@ CONFIG_COMMENTS = {
     'image_upload_dedup_ttl': '同份图片重复上传去重 TTL（秒）：并发请求会共享上传结果；设 0 = 关闭去重',
     'active_push_daily_limit': '单个群 / 用户每日主动消息条数上限（官方接口限制）：用满后退回「刷新按钮」被动机制，次日 0 点自动恢复；设 0 = 不限制',
     'admin_uids': '每行填写一个 LGTBot 超级管理员 OpenID：这些用户可执行 LGTBot 管理命令（如 %帮助 等）',
-    'notify_groups': '每行填写一个 LGTBot 重要通知群 OpenID：引擎崩溃 / 引擎告警 / 自动重启 会同时推送给全部群。通知群需要主动消息权限',
+    'notify_groups': '每行填写一个 LGTBot 重要通知群 OpenID：引擎崩溃 / 引擎告警 / 自动重启 会同时推送给全部群。未开启主动消息权限的群使用被动回复额度推送',
     'sandbox_dm_users': '每行填写一个沙箱用户 OpenID：列表内用户私信走主动消息直推；填 all（仅此一项）= 全员直推模式',
     'blocked_commands': '每行填写一个屏蔽指令：命中的消息不再转发给引擎，用于化解与其他插件的指令冲突',
     'text_at_as_mention': '把复制粘贴出来的「@机器人名称」文本前缀也当成 @（仅影响全量群）；关闭则只认真实 @',

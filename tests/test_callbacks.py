@@ -36,6 +36,13 @@ def mark_push_group(gid: str, ok: bool = True) -> None:
     _h._push_cache()[gid] = (ok, _t.time() + 3600)
 
 
+def mark_full_group(gid: str, ok: bool = True) -> None:
+    """把某群标记成(不)是全量群 —— 同上,写 helpers 的全量权限缓存。"""
+    import time as _t
+    from plugins.LGTBot_ElainaBot.mod import helpers as _h
+    _h._full_cache()[gid] = (ok, _t.time() + 3600)
+
+
 
 @pytest.fixture(autouse=True)
 def _clean_active_matches():
@@ -410,8 +417,8 @@ def test_dm_mid_quit_clears_only_the_leaver_by_own_reply():
 
 
 def test_new_game_marks_reply_limit_tip_and_suppresses_dm_warn():
-    """新建房间(new_game)即标记「消息回复限制」教学(开局消息发得晚,配额可能已耗尽把提示吞掉);带开局私信的游戏在**非全量群**只发教学、私信提示被抑制,
-    **全量群**(教学不发)才标私信提示;私信新建不标私信提示;game_started 不标教学。"""
+    """新建房间(new_game)即标记「消息回复限制」教学(开局消息发得晚,配额可能已耗尽把提示吞掉);带开局私信的游戏在**要发教学的群**只发教学、私信提示被抑制,
+    **主动群 / 全量群**(教学不发)才标私信提示;私信新建不标私信提示;game_started 不标教学。"""
     game = next(iter(callbacks._DM_LIMITED_GAMES))     # 任取一个带开局私信的游戏
     callbacks._pending_dm_warn_keys.clear()
     callbacks._pending_tip_keys.clear()
@@ -426,6 +433,10 @@ def test_new_game_marks_reply_limit_tip_and_suppresses_dm_warn():
         mark_push_group('grpF')
         callbacks.cb_match_event('grpF', False, 'new_game', game)
         assert 'g:grpF' in callbacks._pending_dm_warn_keys
+        # 没开主动推送的全量群同样不发教学 → 私信提示打标
+        mark_full_group('grpA')
+        callbacks.cb_match_event('grpA', False, 'new_game', game)
+        assert 'g:grpA' in callbacks._pending_dm_warn_keys
         # 可推送群新建非私信游戏 → 不标私信提示
         callbacks._pending_dm_warn_keys.clear()
         callbacks.cb_match_event('grpF', False, 'new_game', '五子棋')
@@ -445,10 +456,10 @@ def test_new_game_marks_reply_limit_tip_and_suppresses_dm_warn():
         state.pending_buttons.clear()
 
 
-def test_reply_limit_tip_targets_only_targets_without_push_permission(monkeypatch):
-    """★「消息回复限制」教学的投递面 —— 只发给**发不出主动消息**的目标:
+def test_reply_limit_tip_skips_push_and_full_groups(monkeypatch):
+    """★「消息回复限制」教学的投递面:
 
-      · 群聊看 ``allow_proactive_msg``(DB 权限位)。
+      · 群聊看 ``allow_proactive_msg`` 与 ``is_full_access``(DB 权限位),开了任一个就不发。
       · 私信没有平台侧权限位可查(框架 users 表没有该字段),沿用沙箱名单,
         ``sandbox_dm_users: ["all"]`` 即全员有权限。
     """
@@ -463,8 +474,10 @@ def test_reply_limit_tip_targets_only_targets_without_push_permission(monkeypatc
 
     try:
         mark_push_group('gPush')                      # 有主动推送权限
+        mark_full_group('gFull')                      # 全量群,没开主动推送
         _consume('gPush', False)
-        _consume('gPlain', False)                     # 没有主动推送权限
+        _consume('gFull', False)
+        _consume('gPlain', False)                     # 两个都没开
         assert sent == [('gPlain', False)]
 
         # 私信:白名单内跳过、白名单外照发
@@ -693,8 +706,27 @@ async def test_broadcast_notify_reaches_every_group(monkeypatch):
     assert sent == {'G1': '# 告警', 'G2': '# 告警', 'G3': '# 告警'}
 
 
+async def test_broadcast_notify_routes_each_group(monkeypatch):
+    """★ 逐群选通道:有主动推送权限发主动消息;没有就用还剩的被动引用;都没有仍按主动尽力一试。只有主动消息计入每日额度。"""
+    sender = _fake_sender()
+    monkeypatch.setattr(callbacks.helpers, 'get_sender', lambda appid='': sender)
+    pushes = []
+    monkeypatch.setattr(callbacks.metrics, 'record_active_push', lambda tid, is_uid: pushes.append((tid, is_uid)))
+    monkeypatch.setattr(callbacks, 'NOTIFY_GROUPS', ('GPUSH', 'GREF', 'GNONE'))
+    mark_push_group('GPUSH')
+    mark_push_group('GREF', False)
+    mark_push_group('GNONE', False)
+    quota.refresh_ref(callbacks.helpers.target_key('GREF', False), 'msg_id', 'M1', 'APP')
+
+    assert await callbacks.broadcast_notify('# 告警', '测试通知') == 3
+
+    sent = {c.args[0]: c.kwargs for c in sender.send_to_group.await_args_list}
+    assert sent == {'GPUSH': {}, 'GREF': {'msg_id': 'M1'}, 'GNONE': {}}
+    assert sorted(pushes) == [('GNONE', False), ('GPUSH', False)]
+
+
 async def test_broadcast_notify_one_failure_does_not_block_others(monkeypatch):
-    """★ 一个群失败(最常见:没开全量推送权限被 QQ 拒)不能连累其他群 ——
+    """★ 一个群失败(最常见:没开主动推送权限、也没有被动额度,被 QQ 拒)不能连累其他群 ——
     这几条恰恰是最不能漏的消息。异常吞掉,只反映在返回的成功条数上。"""
     sender = _fake_sender()
 
@@ -1174,22 +1206,27 @@ def test_waiting_room_join_keeps_since_and_fills_game():
     assert state.waiting_rooms['g:G2']['game'] == '狼人杀'
 
 
-async def test_restart_notice_only_to_push_groups(monkeypatch):
-    """★ 只发有主动推送权限的群;没权限的直接丢弃(重启这刻多半没有被动引用)。"""
+async def test_restart_notice_group_route(monkeypatch):
+    """★ 群:有主动推送权限发主动消息;没有就用还剩的被动引用;两样都没有才丢弃。只有主动消息计入每日额度。"""
     sender = _fake_sender()
     monkeypatch.setattr(callbacks.helpers, 'get_sender', lambda appid='': sender)
-    for gid in ('GOK1', 'GOK2', 'GNOPUSH'):
+    pushes = []
+    monkeypatch.setattr(callbacks.metrics, 'record_active_push', lambda tid, is_uid: pushes.append((tid, is_uid)))
+    for gid in ('GPUSH', 'GREF', 'GNONE'):
         callbacks.cb_match_event(gid, False, 'new_game', 'X')
-    mark_push_group('GOK1')
-    mark_push_group('GOK2')
-    mark_push_group('GNOPUSH', False)
+    mark_push_group('GPUSH')
+    mark_push_group('GREF', False)
+    mark_push_group('GNONE', False)
+    quota.refresh_ref(callbacks.helpers.target_key('GREF', False), 'msg_id', 'M1', 'APP')
 
     ok = await callbacks.notify_restart_rooms('修了个 bug')
 
     assert ok == 2
-    sent = {c.args[0]: c.args[1] for c in sender.send_to_group.await_args_list}
-    assert set(sent) == {'GOK1', 'GOK2'}
-    assert '即将重启' in sent['GOK1'] and '修了个 bug' in sent['GOK1']
+    sent = {c.args[0]: c for c in sender.send_to_group.await_args_list}
+    assert set(sent) == {'GPUSH', 'GREF'}
+    assert sent['GPUSH'].kwargs == {} and sent['GREF'].kwargs == {'msg_id': 'M1'}
+    assert '即将重启' in sent['GPUSH'].args[1] and '修了个 bug' in sent['GPUSH'].args[1]
+    assert pushes == [('GPUSH', False)]
 
 
 async def test_restart_notice_skips_keys_and_started_games(monkeypatch):
