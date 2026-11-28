@@ -34,7 +34,7 @@ import time
 from aiohttp import web
 
 from core.base.logger import get_logger, PLUGIN
-from ...ops import audit, backup
+from ...ops import audit, backup, scheduler
 
 log = get_logger(PLUGIN, 'LGTBot')
 
@@ -67,17 +67,18 @@ def get_data() -> str:
     含字段:
       · backup_dir       —— 完整绝对路径(展示给用户验证 / 排查)
       · retention_count  —— 保留份数上限(常量)
-      · auto_interval_h  —— 自动备份间隔小时数(常量)
+      · auto_backup      —— 每日自动备份的时间(定时任务设置,关闭时为「已关闭」)
       · query_time       —— 服务端拍照时刻
       · backups[]        —— 备份列表(name / size_bytes / mtime_ts)
       · total_size_bytes —— 所有备份占用合计
     """
     backups = backup.list_backups()
     total = sum(b['size_bytes'] for b in backups)
+    job = scheduler._read()['system']['backup']
     payload = {
         'backup_dir': backup.BACKUP_DIR,
         'retention_count': backup.RETENTION_COUNT,
-        'auto_interval_h': int(backup.AUTO_INTERVAL_S / 3600),
+        'auto_backup': f'每天 {job["time"]}' if job['enabled'] else '已关闭',
         'query_time': int(time.time()),
         'backups': backups,
         'total_size_bytes': total,

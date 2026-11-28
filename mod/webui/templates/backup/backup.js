@@ -72,7 +72,7 @@ function backupApplyData(data) {
   document.getElementById('backup-total-count').textContent = backups.length;
   document.getElementById('backup-total-meta').textContent = '保留上限 ' + (data.retention_count || 7);
   document.getElementById('backup-total-size').textContent = backupFmtBytes(data.total_size_bytes || 0);
-  document.getElementById('backup-auto-interval').textContent = '每 ' + (data.auto_interval_h || 24) + ' 小时';
+  document.getElementById('backup-auto-interval').textContent = data.auto_backup || '—';
 
   /* 备份列表表格 */
   const tbody = document.getElementById('backup-table-body');
@@ -196,12 +196,12 @@ async function backupRefresh() {
   try {
     const data = await backupCallAction(BACKUP_KEYS.list);
     if (data.success) {
-      /* list 不返 backup_dir / retention_count / auto_interval_h,从首屏 inline data 补齐后复用同一套渲染 */
+      /* list 不返 backup_dir / retention_count / auto_backup,从首屏 inline data 补齐后复用同一套渲染 */
       const inlineData = JSON.parse(document.getElementById('backup-data').textContent);
       backupApplyData({
         backup_dir: inlineData.backup_dir,
         retention_count: inlineData.retention_count,
-        auto_interval_h: inlineData.auto_interval_h,
+        auto_backup: inlineData.auto_backup,
         backups: data.backups,
         total_size_bytes: data.total_size_bytes,
       });
