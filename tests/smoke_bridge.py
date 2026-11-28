@@ -2,10 +2,11 @@
 # -*- coding: utf-8 -*-
 """真桥接冒烟测试 —— import 真编译出的 LGTBot_ElainaBot.so 起引擎跑一遍。
 
-覆盖 mock 单测(conftest 假 boot)照不到的两类回归:
+覆盖 mock 单测(conftest 假 boot)照不到的三类回归:
   · Boost.Python ABI —— .so 与当前 python3 的转换层(str / list / callback)
   · ``g_bot_core`` 生命周期 —— start → 指令响应 → release → 再 start(重启路径)
     → 活跃房间时 release 拒绝 → 退出后放行
+  · 回调引用 —— 回调所在模块被丢弃 + GC 后桥接层仍持有回调(热重载复用引擎),换代 start() 后放掉旧回调
 
 **完全独立于 ElainaBot 主框架**(CI 只 checkout 本插件仓库):不 import
 core.* / mod.*,自己完成 boot.py 同款的 chdir + RTLD_GLOBAL 预加载。
@@ -17,6 +18,7 @@ core.* / mod.*,自己完成 boot.py 同款的 chdir + RTLD_GLOBAL 预加载。
 """
 
 import ctypes
+import gc
 import glob
 import os
 import signal
@@ -24,6 +26,8 @@ import sys
 import tempfile
 import threading
 import time
+import types
+import weakref
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD_DIR = os.path.join(REPO_ROOT, 'build')
@@ -78,6 +82,32 @@ def cb_match_event(target_id: str, is_uid: bool, kind: str, game_name: str) -> N
 def texts() -> list:
     with _lock:
         return [t for _, _, t in _received]
+
+
+# 插件里的回调住在 mod.callbacks 模块里:
+# 热重载把模块从 sys.modules 摘掉后,函数只剩与模块 dict 之间的循环引用,一次 GC 就回收。这里照样造一个,转发给上面的收集函数。
+_CB_MODULE_SRC = '''
+def cb_get_user_name(uid):
+    return SINK.cb_get_user_name(uid)
+def cb_get_user_avatar_url(uid):
+    return SINK.cb_get_user_avatar_url(uid)
+def cb_send_text(target_id, is_uid, msg):
+    SINK.cb_send_text(target_id, is_uid, msg)
+def cb_send_image(target_id, is_uid, image_path, content=''):
+    SINK.cb_send_image(target_id, is_uid, image_path, content)
+def cb_match_event(target_id, is_uid, kind, game_name):
+    SINK.cb_match_event(target_id, is_uid, kind, game_name)
+'''
+
+
+def make_callbacks_module() -> tuple:
+    """返回 (回调五元组, 其中发文本回调的弱引用);调用方丢掉五元组后,只有桥接层还能留住它们。"""
+    m = types.ModuleType('smoke_callbacks')
+    m.SINK = sys.modules[__name__]
+    exec(_CB_MODULE_SRC, m.__dict__)
+    cbs = (m.cb_get_user_name, m.cb_get_user_avatar_url, m.cb_send_text,
+           m.cb_send_image, m.cb_match_event)
+    return cbs, weakref.ref(m.cb_send_text)
 
 
 def wait_for(pred, timeout: float = 8.0, interval: float = 0.1):
@@ -146,13 +176,10 @@ def main() -> None:
     with open(conf, 'w', encoding='utf-8') as f:
         f.write('{}')
 
-    def start_engine(tag: str) -> None:
+    def start_engine(tag: str, cbs: tuple = (cb_get_user_name, cb_get_user_avatar_url,
+                                             cb_send_text, cb_send_image, cb_match_event)) -> None:
         db = os.path.join(tmp, f'lgtbot_{tag}.db')
-        ok = bridge.start(
-            GAME_PATH, db, conf, img_dir, '',
-            cb_get_user_name, cb_get_user_avatar_url,
-            cb_send_text, cb_send_image, cb_match_event,
-        )
+        ok = bridge.start(GAME_PATH, db, conf, img_dir, '', *cbs)
         if not ok:
             die(1, f'引擎 start({tag}) 返回 False')
         step(f'引擎 start({tag}) 成功(db={os.path.basename(db)})')
@@ -228,6 +255,31 @@ def main() -> None:
         dump_state('重启后 /关于 无响应')
         die(1, '重启(g_bot_core 换代)后 /关于 无回执')
     step('重启后指令仍正常响应(g_bot_core 生命周期 OK)')
+
+    # ── 回调引用:有对局时热重载跳过 start(),引擎继续调已被丢弃的旧模块里的回调 ──
+    # 桥接层只存借用指针的话,旧模块一被 GC 回收,下一次引擎回调就是 use-after-free。
+    if not bridge.release_bot_if_not_processing_games():
+        die(1, '换回调前 release 返回 False')
+    cbs, old_alive = make_callbacks_module()
+    start_engine('discarded-callbacks', cbs)
+    del cbs
+    gc.collect()
+    if old_alive() is None:
+        die(1, '回调模块被丢弃 + GC 后回调已被回收 —— 桥接层没有持有回调的引用')
+    n4 = len(texts())
+    bridge.on_private_message('/关于', 'smoke_user_4')
+    if not wait_for(lambda: [t for t in texts()[n4:] if 'LGTBot' in t]):
+        dump_state('回调模块被丢弃后 /关于 无响应')
+        die(1, '回调模块被丢弃 + GC 后引擎回调失败')
+    step('回调模块被丢弃 + GC 后桥接层仍持有回调,引擎回调正常')
+
+    if not bridge.release_bot_if_not_processing_games():
+        die(1, '换代前 release 返回 False')
+    start_engine('replaced-callbacks')
+    gc.collect()
+    if old_alive() is not None:
+        die(1, '换代 start() 后旧回调仍被持有 —— 桥接层没有放掉旧引用')
+    step('换代 start() 后旧回调被放掉')
 
     if not bridge.release_bot_if_not_processing_games():
         die(1, '最终 release 返回 False')

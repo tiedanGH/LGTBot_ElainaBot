@@ -32,12 +32,22 @@
 #include <execinfo.h>      // backtrace, backtrace_symbols_fd
 
 // ──── 全局 Python 回调句柄 ────────────────────────────────────────────────
+// 五个回调都持有强引用:热重载时框架只把旧模块从 sys.modules 摘掉,有对局在跑就复用引擎、继续调旧模块的回调。
 void* g_bot_core              = nullptr;
 PyObject* g_get_user_name     = nullptr;
 PyObject* g_get_user_avatar_url = nullptr;
 PyObject* g_send_text_message = nullptr;
 PyObject* g_send_image_message = nullptr;
 PyObject* g_match_event       = nullptr;
+
+// 必须持有 GIL。先引用新值再释放旧值,新旧是同一个对象时也安全。
+void SetCallback(PyObject*& slot, PyObject* fn)
+{
+    Py_XINCREF(fn);
+    PyObject* const old = slot;
+    slot = fn;
+    Py_XDECREF(old);
+}
 
 // ──── GIL 辅助 RAII ──────────────────────────────────────────────────────
 class AcquireGIL {
@@ -916,6 +926,13 @@ bool Start(
     // 期间 wrapper 还没 arm,引擎初始化阶段的段错误仍走 SIG_DFL(进程退出)。
     InstallSigSegvHandler(game_path);
 
+    // 改引用计数要持有 GIL,必须在 ReleaseGIL 之前
+    SetCallback(g_get_user_name, get_user_name);
+    SetCallback(g_get_user_avatar_url, get_user_avatar_url);
+    SetCallback(g_send_text_message, send_text_message);
+    SetCallback(g_send_image_message, send_image_message);
+    SetCallback(g_match_event, match_event);
+
     ReleaseGIL r;
 
     // 预编译包可解压到任意路径,而 config_runner 的绝对路径编译期烤进 libbot_core(-DCONFIG_RUNNER_PATH,仅作 fallback);
@@ -946,11 +963,6 @@ bool Start(
             .handle_messages       = HandleMessages,
         },
     };
-    g_get_user_name      = get_user_name;
-    g_get_user_avatar_url = get_user_avatar_url;
-    g_send_text_message  = send_text_message;
-    g_send_image_message = send_image_message;
-    g_match_event        = match_event;
 
     const char* errmsg = nullptr;
     g_bot_core = LGTBot_Create(&option, &errmsg);

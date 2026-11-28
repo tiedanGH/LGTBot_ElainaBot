@@ -249,6 +249,7 @@ PluginManager 文件保存触发热重载时：
 - 要跨重载共享的可变状态都挂在 C++ 扩展属性上（`boot._get_persistent()`）
 - 检测到引擎已运行 + 有进行中的游戏时，**不要再调 `LGTBot_ElainaBot.start()`**（会覆盖 `g_bot_core`，所有活跃 match 失联）
 - 复用引擎时回调不会重新注册：C++ 继续调用**旧模块**的 `cb_*`，旧 callbacks 连同它 import 时绑定的旧 quota / metrics 等模块一直运行到引擎下次真正重启，与新代码共用 `_get_persistent()` 里的同一份 dict
+- 旧模块能一直活着，靠的是桥接层 `Start()` 对这 5 个回调持有强引用（`SetCallback`）。框架卸载时只把旧模块从 `sys.modules` 摘掉，存裸指针的话旧模块一被 GC 回收，下一次引擎回调就是 use-after-free —— 线上崩溃转储表现为 `si_addr` 很小、栈顶 `PyEval_CallFunction`
 
 任何新增的需要跨重载持久的状态，都要走 `_get_persistent()` 路径。
 
