@@ -1,13 +1,14 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""定时任务 —— 系统任务(每日备份 / 缓存清理 / core 文件清理)的统一调度。
+"""定时任务 —— 系统任务(每日备份 / 缓存清理 / core 文件清理)与 @全体成员预约的统一调度。
 
-数据在 ``data/schedule.json``:系统任务设置与各任务上次执行的结果。
+数据在 ``data/schedule.json``:系统任务设置、@全体预约、各任务上次执行的结果与近期已结束的预约。
 
   · 调度循环每 30 秒巡检一次,task 挂在持久 dict:热重载时新模块先取消旧循环再起新的,进程里始终只有一个循环。
   · 每日任务在「今天的执行时刻已过、上次执行(及开关 / 时间的变更)早于这个时刻」时触发;进程重启后当天错过的任务就此补跑,过了零点不补前一天的。
   · 每日备份把最新一份备份的时间也算作上次执行,手动备份过就不再补。
   · 每个任务单独起 task 并兜住异常,一个失败不拖垮其他任务;同一任务上一次还没结束时不重复触发。
+  · @全体预约到点发送;错过发送时刻超过 ``AT_ALL_GRACE_S``(机器人当时不在线)不再补发,记为失败,当天的次数随之释放。
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import os
 import re
 import threading
 import time
+import uuid
 from datetime import datetime
 
 from core.base.logger import get_logger, PLUGIN
@@ -31,6 +33,9 @@ SCHEDULE_PATH = os.path.join(boot.DATA_DIR, 'schedule.json')
 _TICK_S = 30.0
 _START_DELAY_S = 60.0          # 加载后等一分钟再巡检,避开启动忙峰
 KEEP_DAYS_MAX = 365
+AT_ALL_GRACE_S = 600.0         # @全体预约错过发送时刻多久以内仍补发(覆盖机器人短暂重启)
+AT_ALL_MAX_AHEAD_DAYS = 7      # @全体最多提前几天预约
+HISTORY_MAX = 20               # 保留的已结束预约条数
 
 # 系统任务:默认设置 + 面板文案;只有每日备份默认开启
 SYSTEM_JOBS = {
@@ -68,6 +73,11 @@ def _valid_days(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= KEEP_DAYS_MAX
 
 
+def day_of(ts: float) -> str:
+    """时间戳所在的自然日 ``YYYY-MM-DD``(@全体次数按自然日计)。"""
+    return datetime.fromtimestamp(ts).strftime('%Y-%m-%d')
+
+
 def _lock() -> threading.Lock:
     return boot._get_persistent().setdefault(_LOCK_KEY, threading.Lock())
 
@@ -98,6 +108,24 @@ def _norm_runs(raw) -> dict:
             for k, v in raw.items() if isinstance(v, dict)}
 
 
+def _norm_at_all(raw) -> list:
+    out = []
+    for r in raw if isinstance(raw, list) else []:
+        if isinstance(r, dict) and all(isinstance(r.get(k), str) and r[k] for k in ('id', 'gid', 'content')) and _num(r.get('send_at')):
+            out.append({'id': r['id'], 'gid': r['gid'], 'content': r['content'], 'send_at': _num(r['send_at']),
+                        'created_at': _num(r.get('created_at')), 'src': str(r.get('src') or '')})
+    return sorted(out, key=lambda r: r['send_at'])
+
+
+def _norm_history(raw) -> list:
+    out = []
+    for r in raw if isinstance(raw, list) else []:
+        if isinstance(r, dict) and isinstance(r.get('gid'), str):
+            out.append({'id': str(r.get('id') or ''), 'gid': r['gid'], 'content': str(r.get('content') or ''), 'send_at': _num(r.get('send_at')),
+                        'ts': _num(r.get('ts')), 'ok': bool(r.get('ok')), 'detail': str(r.get('detail') or '')})
+    return out[:HISTORY_MAX]
+
+
 def _load_unlocked() -> dict:
     """读 schedule.json 并规整成合法形状;不存在按默认,损坏改名留证后按默认。必须在持有 ``_lock`` 时调用。"""
     try:
@@ -113,7 +141,8 @@ def _load_unlocked() -> dict:
             pass
         raw = {}
     raw = raw if isinstance(raw, dict) else {}
-    return {'system': _norm_system(raw.get('system')), 'runs': _norm_runs(raw.get('runs'))}
+    return {'system': _norm_system(raw.get('system')), 'at_all': _norm_at_all(raw.get('at_all')),
+            'runs': _norm_runs(raw.get('runs')), 'history': _norm_history(raw.get('history'))}
 
 
 def _save_unlocked(data: dict) -> None:
@@ -163,6 +192,63 @@ def update_system(job_id: str, enabled=None, hhmm=None, keep_days=None) -> str |
     return None
 
 
+# ──────── @全体成员预约 ───────────────────────────────────────────────────
+
+def add_at_all(gid: str, content: str, send_at: float, src: str) -> dict:
+    """记一条 @全体预约,返回它(带 ``id``)。次数与时间的校验在 messaging.at_all。"""
+    item = {'id': uuid.uuid4().hex[:12], 'gid': gid, 'content': content, 'send_at': float(send_at), 'created_at': time.time(), 'src': src}
+    with _lock():
+        data = _load_unlocked()
+        data['at_all'] = sorted(data['at_all'] + [item], key=lambda r: r['send_at'])
+        _save_unlocked(data)
+    return dict(item)
+
+
+def cancel_at_all(rid: str) -> dict | None:
+    """取消一条还没发出的预约,返回被取消的那条;找不到返回 None。"""
+    with _lock():
+        data = _load_unlocked()
+        hit = next((r for r in data['at_all'] if r['id'] == rid), None)
+        if hit is not None:
+            data['at_all'] = [r for r in data['at_all'] if r['id'] != rid]
+            _save_unlocked(data)
+    return hit
+
+
+def at_all_reserved(gid: str, day: str, exclude: str = '') -> list[dict]:
+    """群 ``gid`` 在 ``day`` 的 @全体预约(按时间排序);``exclude`` 是正在执行的那一条。"""
+    return [r for r in _read()['at_all'] if r['gid'] == gid and r['id'] != exclude and day_of(r['send_at']) == day]
+
+
+def _finish_at_all(rid: str, ok: bool, detail: str) -> None:
+    """预约发完(或没发成)就移出队列,留一条历史给面板看。"""
+    with _lock():
+        data = _load_unlocked()
+        hit = next((r for r in data['at_all'] if r['id'] == rid), None)
+        if hit is None:
+            return
+        data['at_all'] = [r for r in data['at_all'] if r['id'] != rid]
+        data['history'] = ([{**hit, 'ts': time.time(), 'ok': ok, 'detail': detail[:200]}] + data['history'])[:HISTORY_MAX]
+        _save_unlocked(data)
+
+
+async def _send_at_all(rid: str) -> tuple[bool, str]:
+    hit = next((r for r in _read()['at_all'] if r['id'] == rid), None)
+    if hit is None:
+        return False, '预约已取消'
+    if time.time() - hit['send_at'] > AT_ALL_GRACE_S:
+        ok, detail = False, '错过发送时间（机器人当时不在线），未补发'
+    else:
+        from ..messaging import at_all
+        try:
+            res = await at_all.send(hit['gid'], hit['content'], reservation_id=rid)
+            ok, detail = True, f'已发送（当日 {res["used_today"]}/{res["daily_limit"]}）'
+        except at_all.AtAllError as e:
+            ok, detail = False, e.message
+    audit.record('schedule', '定时 @全体成员', f'群 {hit["gid"]}' + ('' if ok else f'：{detail}'), ok=ok, src=audit.SRC_AUTO)
+    return ok, detail
+
+
 # ──────── 触发判定 ────────────────────────────────────────────────────────
 
 def _due_daily(hhmm: str, done: float, now: float) -> bool:
@@ -179,6 +265,7 @@ def _due_jobs(data: dict, now: float) -> list[str]:
         done = max(data['runs'].get(jid, {}).get('ts', 0.0), item['updated_at'])
         if _due_daily(item['time'], done, now) and not (jid == 'backup' and _backed_up_since(_slot(item['time'], now))):
             out.append(jid)
+    out += [f'at:{r["id"]}' for r in data['at_all'] if now >= r['send_at']]
     return out
 
 
@@ -224,19 +311,23 @@ async def _execute(jid: str) -> tuple[bool, str]:
         return await backup.run_auto_backup()
     if jid in ('cache_cleanup', 'core_cleanup'):
         return await _cleanup(jid, _read()['system'][jid]['keep_days'])
+    if jid.startswith('at:'):
+        return await _send_at_all(jid[3:])
     return False, '未知任务'
 
 
 async def _run(jid: str) -> None:
-    """执行一个任务并记结果;异常只记成失败,不往外抛。调用前 ``jid`` 已放进 running。"""
+    """执行一个任务并记结果;异常只记成失败,不往外抛。调用前 ``jid`` 已放进 running。@全体预约结束后移出队列,不记每日执行。"""
+    once = jid.startswith('at:')
     try:
-        _mark_started(jid)
+        if not once:
+            _mark_started(jid)
         ok, detail = await _execute(jid)
     except Exception as e:
         log.warning(f'[定时任务] {jid} 执行异常: {e}')
         ok, detail = False, f'执行异常：{e}'
     try:
-        _record_run(jid, ok, detail)
+        (_finish_at_all if once else _record_run)(jid[3:] if once else jid, ok, detail)
     except Exception as e:
         log.warning(f'[定时任务] {jid} 记录结果失败: {e}')
     finally:

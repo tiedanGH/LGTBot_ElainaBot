@@ -52,6 +52,7 @@ CATEGORIES = {
     'cache':   ('#i-broom', '缓存清理'),
     'title':   ('#i-title', '头衔系统'),
     'backup':  ('#i-backup', '数据备份'),
+    'schedule': ('#i-clock', '定时任务'),
     'match':   ('#i-gamepad', '对局干预'),
     'bind':    ('#i-bot', '机器人绑定'),
 }

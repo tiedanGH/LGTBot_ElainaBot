@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""@全体成员:发送前校验(当日次数 / 主动消息额度 / 管理员身份 / 主动推送权限)、发送与记账、API 的错误码。
+"""@全体成员:发送前校验(当日次数 / 主动消息额度 / 管理员身份 / 主动推送权限)、发送与记账、定时预约、API 的错误码。
 
 sender 全部替身:bot_state 返回给定的群状态,send_to_group 只记下发出去的内容。
 """
@@ -17,6 +17,7 @@ import pytest
 
 from plugins.LGTBot_ElainaBot.mod import callbacks, helpers
 from plugins.LGTBot_ElainaBot.mod.messaging import at_all
+from plugins.LGTBot_ElainaBot.mod.ops import scheduler
 from plugins.LGTBot_ElainaBot.mod.stats import metrics
 
 GID = 'G_AT_ALL'
@@ -44,8 +45,12 @@ class _Sender:
 def _clean_metrics():
     shutil.rmtree(metrics.METRICS_DIR, ignore_errors=True)
     at_all._inflight.clear()
+    if os.path.exists(scheduler.SCHEDULE_PATH):
+        os.remove(scheduler.SCHEDULE_PATH)
     yield
     shutil.rmtree(metrics.METRICS_DIR, ignore_errors=True)
+    if os.path.exists(scheduler.SCHEDULE_PATH):
+        os.remove(scheduler.SCHEDULE_PATH)
 
 
 @pytest.fixture
@@ -276,10 +281,10 @@ async def test_api_rejects_bad_requests(token, sender, body):
 
 
 async def test_api_sends_and_reports_today_usage(token, sender):
-    """★ 成功:200 + 当日用量;可选的 send_at 只是预留,收下但不影响发送(立即发)。"""
+    """★ 不带 send_at:立即发送,200 + 当日用量。"""
     at_all_api, _b = _api()
     resp = await at_all_api.at_all_handler(_Req(token=token, body={
-        'group_openid': f' {GID} ', 'content': ' 明晚八点开赛 ', 'send_at': '2026-11-01 20:00'}))
+        'group_openid': f' {GID} ', 'content': ' 明晚八点开赛 '}))
     assert resp.status == 200
     data = _body(resp)
     assert data['success'] is True and data['group_openid'] == GID
@@ -310,3 +315,105 @@ def test_copied_token_lists_the_at_all_endpoint(token):
     frag = build_api.render_api_token()
     payload = json.loads(html.unescape(frag[len('<pre id="result">'):-len('</pre>')]))
     assert payload['endpoints']['at_all'] == wm._AT_ALL_API_ROUTE == '/api/ext/lgtbot/at-all'
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 定时预约
+# ─────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def one_day(monkeypatch):
+    """所有时间都算同一天:预约时刻与「今天」不会因为测试恰好跑在午夜前后而落到两天。"""
+    monkeypatch.setattr(scheduler, 'day_of', lambda ts: '2026-11-29')
+
+
+async def test_reservation_takes_the_day_even_before_its_time(sender, one_day):
+    """★ 当天有预约:之后的立即发送(哪怕在预约时刻之前)和第二条预约都按次数用完拒绝,说明里带上预约时刻。"""
+    item = await at_all.reserve(GID, '晚上开赛', time.time() + 3600)
+    assert scheduler.at_all_reserved(GID, '2026-11-29') == [item]
+    err = await _refused()
+    assert (err.status, err.code) == (429, 'at_all_limit') and '预约' in err.message
+    with pytest.raises(at_all.AtAllError) as ei:
+        await at_all.reserve(GID, '再来一条', time.time() + 7200)
+    assert ei.value.code == 'at_all_limit'
+    assert sender.sent == []
+
+
+async def test_reservation_on_another_day_leaves_today_alone(sender):
+    await at_all.reserve(GID, '后天开赛', time.time() + 2 * 86400)
+    assert (await at_all.send(GID, '今天的通知'))['used_today'] == 1
+
+
+async def test_executing_a_reservation_does_not_count_itself(sender, one_day):
+    item = await at_all.reserve(GID, '晚上开赛', time.time() + 3600)
+    assert (await at_all.send(GID, '晚上开赛', reservation_id=item['id']))['used_today'] == 1
+
+
+async def test_reservation_checks_bot_state_up_front(sender, one_day):
+    """身份或权限现在就不满足的预约到点也发不出去,当场拒绝,不留预约。"""
+    sender.state['member_role'] = 'member'
+    with pytest.raises(at_all.AtAllError) as ei:
+        await at_all.reserve(GID, '晚上开赛', time.time() + 3600)
+    assert ei.value.code == 'not_admin'
+    assert scheduler.at_all_reserved(GID, '2026-11-29') == []
+
+
+async def _run_reservation(item) -> None:
+    jid = f'at:{item["id"]}'
+    scheduler._running().add(jid)
+    await scheduler._run(jid)
+
+
+async def test_due_reservation_is_sent_and_kept_in_history(sender, one_day):
+    """★ 到点发出,记次数,移出队列并留一条成功的历史。"""
+    item = await at_all.reserve(GID, '晚上开赛', time.time() + 3600)
+    assert f'at:{item["id"]}' in scheduler._due_jobs(scheduler._read(), item['send_at'])
+    await _run_reservation(item)
+    assert sender.sent == [(GID, '<qqbot-at-everyone />\n晚上开赛')]
+    data = scheduler._read()
+    assert data['at_all'] == [] and data['history'][0]['ok'] is True and data['history'][0]['id'] == item['id']
+    assert metrics.at_all_used(GID) == 1
+
+
+async def test_reservation_missed_while_offline_is_not_sent(sender, one_day, monkeypatch):
+    """★ 机器人不在线错过发送时刻太久:不补发(时间不对的 @全体 比不发更糟),记失败,当天次数随之释放。"""
+    item = await at_all.reserve(GID, '晚上开赛', time.time() + 60)
+    monkeypatch.setattr(scheduler, 'time', type('T', (), {'time': staticmethod(lambda: item['send_at'] + scheduler.AT_ALL_GRACE_S + 60)}))
+    await _run_reservation(item)
+    monkeypatch.setattr(scheduler, 'time', time)
+    hist = scheduler._read()['history'][0]
+    assert hist['ok'] is False and '错过' in hist['detail']
+    assert sender.sent == []
+    assert (await at_all.send(GID, '改成现在发'))['used_today'] == 1
+
+
+async def test_cancelled_reservation_frees_the_day(sender, one_day):
+    item = await at_all.reserve(GID, '晚上开赛', time.time() + 3600)
+    assert scheduler.cancel_at_all(item['id'])['id'] == item['id']
+    assert scheduler.cancel_at_all(item['id']) is None
+    assert (await at_all.send(GID, '改成现在发'))['used_today'] == 1
+
+
+async def test_api_schedules_with_send_at(token, sender):
+    """★ 带 send_at(本地时间字符串或 Unix 秒):200 + scheduled + task_id,当下不发送。"""
+    from datetime import datetime
+    at_all_api, _b = _api()
+    when = datetime.fromtimestamp(int(time.time()) + 2 * 86400)
+    resp = await at_all_api.at_all_handler(_Req(token=token, body={
+        'group_openid': GID, 'content': '后天开赛', 'send_at': when.strftime('%Y-%m-%d %H:%M:%S')}))
+    data = _body(resp)
+    assert resp.status == 200 and data['scheduled'] is True and data['task_id']
+    assert data['send_at'] == when.strftime('%Y-%m-%d %H:%M:%S')
+    resp = await at_all_api.at_all_handler(_Req(token=token, body={
+        'group_openid': 'G_OTHER', 'content': '三天后', 'send_at': int(time.time()) + 3 * 86400}))
+    assert resp.status == 200 and _body(resp)['scheduled'] is True
+    assert sender.sent == [] and len(scheduler._read()['at_all']) == 2
+
+
+@pytest.mark.parametrize('send_at', ['明晚八点', True, -1, 'past', 'far'])
+async def test_api_rejects_bad_send_at(token, sender, send_at):
+    at_all_api, _b = _api()
+    value = {'past': int(time.time()) - 60, 'far': int(time.time()) + (scheduler.AT_ALL_MAX_AHEAD_DAYS + 1) * 86400}.get(send_at, send_at)
+    resp = await at_all_api.at_all_handler(_Req(token=token, body={'group_openid': GID, 'content': 'x', 'send_at': value}))
+    assert resp.status == 400 and _body(resp)['code'] == 'bad_send_at'
+    assert scheduler._read()['at_all'] == []
