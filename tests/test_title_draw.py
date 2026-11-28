@@ -226,6 +226,29 @@ def test_pick_unit_picks_pool_then_colour_and_spreads_exhausted_colours():
     assert titles._pick_unit([_unit('L绿', '绿')], set(), dict(cfg, repeat=True), _Rng(0.0)) is None
 
 
+def test_draw_remaining_counts_down_and_is_none_while_draws_are_off(monkeypatch):
+    _setup_library()
+    assert titles.draw_remaining(U1) is None                        # 默认没有抽取群
+    _config(daily_limit=2, chance=50)
+    assert titles.draw_remaining(U1) == 2
+    titles.draw(U1, _Rng(0.9))
+    assert titles.draw_remaining(U1) == 1 and titles.draw_remaining(U2) == 2
+    monkeypatch.setattr(titles, '_today', lambda: '2026-11-28')
+    assert titles.draw_remaining(U1) == 2
+    _config(chance=0)
+    assert titles.draw_remaining(U1) is None
+
+
+def test_draw_rules_list_chances_colours_and_groups():
+    assert titles.draw_rules(G1) == '当前未开启头衔抽取'                  # 默认没有抽取群
+    _config(groups=[G1, G2], colors=[{'color': '蓝', 'percent': 90}, {'color': '紫', 'percent': 10}])
+    assert titles.draw_rules(G1).split('\n') == ['每日上限：3（仅计分胜利）', '抽取概率：2.5%', '活动池概率：60%',
+                                                 '颜色概率：$\\textcolor{#2980B9}{\\text{蓝}}$ 90%、$\\textcolor{#8E44AD}{\\text{紫}}$ 10%', '抽取群：2 个（包括本群）']
+    assert titles.draw_rules(U1).endswith('抽取群：2 个（本群不能抽取）') and titles.draw_rules('').endswith('抽取群：2 个（私信不能抽取）')
+    _config(groups=[G1, G2], chance=0)
+    assert titles.draw_rules(G1) == '当前未开启头衔抽取'
+
+
 def test_draw_counts_wins_per_day_and_resets_the_next_day(monkeypatch):
     _setup_library()
     _config(daily_limit=2)

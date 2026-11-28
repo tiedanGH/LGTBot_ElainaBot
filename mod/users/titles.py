@@ -803,10 +803,31 @@ def set_draw_config(cfg) -> str | None:
     return None
 
 
+def _draw_on(cfg: dict) -> bool:
+    """抽取开着:有抽取群,次数上限与抽中概率都不为 0。"""
+    return bool(cfg['groups']) and cfg['daily_limit'] > 0 and cfg['chance'] > 0
+
+
 def draw_enabled(gid: str) -> bool:
-    """这个群的计分胜利要不要抽取:在抽取群里,且次数上限与抽中概率都不为 0(为 0 时不抽也不提示)。"""
+    """这个群的计分胜利要不要抽取:抽取开着且在抽取群里(次数上限或抽中概率为 0 时不抽也不提示)。"""
     cfg = draw_config()
-    return bool(gid) and gid in cfg['groups'] and cfg['daily_limit'] > 0 and cfg['chance'] > 0
+    return bool(gid) and _draw_on(cfg) and gid in cfg['groups']
+
+
+def _draw_used_unlocked(openid: str, today: str) -> tuple[dict, int]:
+    """今天每人已抽的次数(记录不是今天的就是空的)与这位玩家已抽的次数。"""
+    counts = _draw_counts.load()
+    day = dict(counts.get('counts') or {}) if counts.get('date') == today else {}
+    return day, day.get(openid) if isinstance(day.get(openid), int) else 0
+
+
+def draw_remaining(openid: str) -> int | None:
+    """玩家今日还可抽取几次;没有抽取群、次数上限或抽中概率为 0 时返回 None。"""
+    with _lock:
+        cfg = _draw_config_unlocked()
+        if not _draw_on(cfg):
+            return None
+        return max(cfg['daily_limit'] - _draw_used_unlocked(openid, _today())[1], 0)
 
 
 def _draw_units(lib: list[dict], sets_: list[dict]) -> list[dict]:
@@ -848,9 +869,7 @@ def draw(openid: str, rng=None) -> dict | None:
     today = _today()
     with _lock:
         cfg = _draw_config_unlocked()
-        counts = _draw_counts.load()
-        day = dict(counts.get('counts') or {}) if counts.get('date') == today else {}
-        used = day.get(openid) if isinstance(day.get(openid), int) else 0
+        day, used = _draw_used_unlocked(openid, today)
         if used >= cfg['daily_limit']:
             return None
         day[openid] = used + 1
@@ -911,6 +930,19 @@ def draw_notice(res: dict) -> str:
     if g['kind'] == 'set':
         return f'🎉 恭喜您抽中套装「{g["name"]}」，获得头衔：{names}' + (f'（重复，现有 {g["count"]} 套）' if dup else '')
     return f'🎉 恭喜您抽中系列「{g["name"]}」的头衔：{names}（' + (f'重复，现有 {res["titles"][0]["count"]} 个，' if dup else '') + f'已收集 {g["owned"]} / {g["total"]}）'
+
+
+def draw_rules(gid: str) -> str:
+    """「头衔 抽取」的正文:每日上限、抽取概率、活动池概率、各颜色概率(颜色名 KaTeX 上色)与抽取群数,群数后说明本群能不能抽取(``gid`` 为空是私信,不能抽取);抽取没开时只写一句。"""
+    with _lock:
+        cfg = _draw_config_unlocked()
+        hexes = {c['name']: c['hex'] for c in _presets_unlocked('color')}
+    if not _draw_on(cfg):
+        return '当前未开启头衔抽取'
+    # 公式后留空格:紧跟数字时公式也能闭合
+    shades = '、'.join(f'$\\textcolor{{{hexes.get(c["color"], UNKNOWN_COLOR["hex"])}}}{{\\text{{{c["color"]}}}}}$ {c["percent"]:g}%' for c in cfg['colors'])
+    group = f'抽取群：{len(cfg["groups"])} 个' + (('（包括本群）' if gid in cfg['groups'] else '（本群不能抽取）') if gid else '（私信不能抽取）')
+    return '\n'.join([f'每日上限：{cfg["daily_limit"]}（仅计分胜利）', f'抽取概率：{cfg["chance"]:g}%', f'活动池概率：{cfg["event_chance"]:g}%', f'颜色概率：{shades}', group])
 
 
 def player_label(openid: str) -> str:

@@ -1476,7 +1476,7 @@ function titlesRenderSet() {
         '<input type="text" class="titles-set-input" maxlength="' + escapeHtml(titlesData.name_max) + '" placeholder="' + label + '名称" autocomplete="off" spellcheck="false" value="' + escapeHtml(e.name) + '">' +
         kind('set', '套装') + kind('series', '系列') +
       '</div>' +
-      '<p class="titles-hint">套装整套获得、整套增删，系列的头衔各自获得；抽取时整套算一个头衔，系列抽中后随机获得其中一个。已选 <b>' + e.titles.length + '</b> 个，至少两个。</p>' +
+      '<p class="titles-hint">套装整套获得和增删，系列头衔各自获得。已选 <b>' + e.titles.length + '</b> 个，至少两个。</p>' +
       (lib.length ? picks : '<div class="titles-hint">头衔库是空的，先在头衔库里新增头衔</div>') +
     '</div>' +
     '<div class="titles-modal-foot titles-edit-actions">' +

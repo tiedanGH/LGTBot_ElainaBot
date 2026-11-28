@@ -1446,7 +1446,7 @@ async def lgtbot_sponsor(event, match):
 # 头衔由面板「头衔系统」发放,玩家只能查看与装备;新建 / 加入房间时的播报见 callbacks。
 
 _TITLE_RE = re.compile(_P_TITLE)
-_TITLE_SUB_RE = re.compile(r'^(我的|列表|装备)\s*(.*)$')
+_TITLE_SUB_RE = re.compile(r'^(我的|列表|抽取|装备)\s*(.*)$')
 _NO_TITLES = '您还没有头衔'
 _MY_TITLES_WIDE = 15          # 持有这么多头衔起「头衔 我的」也排五列,防止图片拖得太长
 # 子指令做成点击回填的指令链接;「头衔 装备」末尾留空格,让玩家接着补序号或名称
@@ -1457,8 +1457,10 @@ _TITLE_HELP_MD = (
     '\n'
     f'{buttons.cmd_input("/头衔 我的", "我的头衔")}：查看持有的头衔\n'
     f'{buttons.cmd_input("/头衔 列表", "头衔列表")}：查看全部头衔\n'
+    f'{buttons.cmd_input("/头衔 抽取", "头衔抽取")}：查看头衔抽取规则\n'
     f'{buttons.cmd_input("/头衔 装备 ", "装备头衔")}：发送「头衔 装备 序号/名称」装备头衔，「头衔 装备 无」取消装备\n'
 )
+_TITLE_DRAW_HEAD = '## 🎲 头衔抽取\n\n---\n\n'
 _titles_dep_warned = False
 
 
@@ -1529,7 +1531,7 @@ def _whose(uid: str) -> str:
          block=True,
          event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
 async def lgtbot_title(event, match):
-    """「头衔」主指令:后面接什么都在这里处理,「我的」「列表」「装备 …」以外一律回头衔帮助,不转给引擎;全量群里没叫机器人时只认这三个子指令,其余当闲聊不回。"""
+    """「头衔」主指令:后面接什么都在这里处理,「我的」「列表」「抽取」「装备 …」以外一律回头衔帮助,不转给引擎;全量群里没叫机器人时只认这四个子指令,其余当闲聊不回。"""
     if helpers.is_foreign_event(event):
         return
     if event.is_interaction and not _answer_button(event):
@@ -1543,15 +1545,18 @@ async def lgtbot_title(event, match):
         await _title_mine(event)
     elif cmd == '列表' and not arg:
         await _title_list(event)
+    elif cmd == '抽取' and not arg:
+        await event.reply(_TITLE_DRAW_HEAD + titles.draw_rules(event.group_id if event.is_group else ''))
     elif not _is_chatter(event):
         await event.reply(_TITLE_HELP_MD)
 
 
 async def _title_mine(event) -> None:
-    """持有的头衔图片:「限定」是不在头衔库里的头衔,「已收集」是库内头衔,格子下方写分类,持有的多时排五列;序号与「头衔 装备 序号」一致。没有头衔时图里只写提示。"""
+    """持有的头衔图片:「限定」是不在头衔库里的头衔,「已收集」是库内头衔,格子下方写分类,持有的多时排五列;序号与「头衔 装备 序号」一致。标题下写头衔总数,抽取开着时加上今日还可抽取几次;没有头衔时图里只写提示。"""
     uid = event.user_id or ''
     b = titles.board(uid)
-    sub = f'{_whose(uid)}共 {len(b["mine"])} 个头衔' + (f' · 装备中：{b["equipped"]}' if b['equipped'] else '')
+    left = titles.draw_remaining(uid)
+    sub = f'{_whose(uid)}共 {len(b["mine"])} 个头衔' + (f' · 今日还可抽取 {left} 次' if left is not None else '')
     if not b['mine']:
         await _reply_titles_image(event, '我的头衔', sub, [], '发送「头衔 列表」查看全部头衔', 3, empty=_NO_TITLES)
         return

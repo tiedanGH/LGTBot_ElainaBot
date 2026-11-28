@@ -36,7 +36,8 @@ HOST = 'A1B2C3D4E5F60718293A4B5C6D7E8F90'
 def _titles_files(tmp_path, monkeypatch):
     """每个用例一份独立的数据目录。"""
     for attr, name, kind in (('_players', 'titles.json', dict), ('_colors', 'colors.json', list), ('_categories', 'categories.json', list),
-                             ('_library', 'library.json', list), ('_sets', 'sets.json', list), ('_draw', 'draw.json', dict)):
+                             ('_library', 'library.json', list), ('_sets', 'sets.json', list), ('_draw', 'draw.json', dict),
+                             ('_draw_counts', 'draw_counts.json', dict)):
         monkeypatch.setattr(titles, attr, titles._JsonFile(str(tmp_path / name), kind))
     callbacks._title_mark.kind = ''
     state.engine_request.uid = ''
@@ -433,11 +434,14 @@ async def test_my_titles_groups_custom_as_limited_and_collected_with_categories(
     ev.reply.assert_not_awaited()
     ev.reply_image.assert_awaited_once_with(b'PNG')                 # 没配图床:直接回图片
     call = renders[0]
-    assert call['title'] == '我的头衔' and call['cols'] == 3 and call['sub'] == '铁蛋玩家　共 3 个头衔 · 装备中：L橙'
+    assert call['title'] == '我的头衔' and call['cols'] == 3 and call['sub'] == '铁蛋玩家　共 3 个头衔'      # 抽取没开:不写剩余次数
     assert [s[0] for s in call['sections']] == ['限定', '已收集'] and call['empty'] == ''
     assert _cells(call['sections'][0]) == [('限定款', '#E84393', True, False, 1, '长期')]
     assert _cells(call['sections'][1]) == [('L橙', '#FF8C00', True, True, 2, '长期'), ('L活动', '#2980B9', True, False, 3, '活动')]
     assert titles.equip(U1, '3')[0]['name'] == 'L活动'            # 图上的序号就是装备序号
+    assert titles.set_draw_config(dict(titles.draw_config(), groups=[HOST])) is None
+    await _send('头衔 我的')
+    assert renders[-1]['sub'] == '铁蛋玩家　共 3 个头衔 · 今日还可抽取 3 次'
 
 
 async def test_my_titles_without_titles_is_still_an_image_with_the_hint(renders):
@@ -528,15 +532,17 @@ def test_title_image_renders_grids_with_and_without_labels():
     size = lambda png: Image.open(BytesIO(png)).size
     cell = {'name': '一个很长很长的头衔名字', 'hex': '#FF8C00', 'owned': True, 'equipped': True, 'index': 0, 'label': ''}
     faded = dict(cell, name='未持有', owned=False, equipped=False)
-    w, h = size(ti.render('头衔列表', '已收集 1 / 6', [('限定', [cell]), ('长期', [cell] + [faded] * 4 + [dict(cell, tag='套装 2个', count=2)]), ('空', [])], '底部提示', 5))
+    w, h = size(ti.render('头衔列表', '已收集 1 / 6', [('限定', [cell]), ('长期', [cell] + [faded] * 4 + [dict(cell, tag='套装 2个')]), ('空', [])], '底部提示', 5))
     section = ti.GAP + 58                                           # 小节间距 + 小标题
     assert w == ti.width(5) == 1400 and h == 40 + 124 + (section + ti.CELL_H) + (section + 2 * ti.CELL_H + ti.GAP) + 20 + 56 + 40
+    # 头衔列表里有数量:格子稍微加高,数量放在名字下方
+    assert size(ti.render('头衔列表', '', [('长期', [cell, dict(cell, tag='套装 2个', count=2)])], '底部提示', 5))[1] == 40 + 124 + section + ti.CELL_H_COUNT + 20 + 56 + 40
     labeled = [('限定', [dict(cell, index=1, label='长期')])]
     w, h = size(ti.render('我的头衔', '', labeled, '底部提示', 3))
     assert w == ti.width(3) == 1080 and h == 40 + 124 + section + ti.CELL_H_LABEL + 20 + 56 + 40
-    # 带分类的格子里有套装 / 系列标签:格子加高,标签单独占名字上方一行
-    tagged = [('已收集', [dict(cell, index=1, label='长期', tag='星月', count=3), dict(cell, index=2, label='长期')])]
-    assert size(ti.render('我的头衔', '', tagged, '底部提示', 3)) == (w, 40 + 124 + section + ti.CELL_H_TAG + 20 + 56 + 40)
+    # 带分类的格子里有套装 / 系列标签与数量:标签与「装备中」同一行,格子不加高
+    tagged = [('已收集', [dict(cell, index=1, label='长期', tag='星月', count=3), dict(cell, index=2, label='长期', tag='一个很长很长的套装名字', equipped=False)])]
+    assert size(ti.render('我的头衔', '', tagged, '底部提示', 3)) == (w, h) and size(ti.render('我的头衔', '', tagged, '底部提示', 5))[1] == h
     # 一个格子都没有:正文画提示框;有格子时提示不占地方
     assert size(ti.render('我的头衔', '', [('限定', []), ('已收集', [])], '底部提示', 3, empty='您还没有头衔')) == (1080, 40 + 124 + ti.GAP + ti.EMPTY_H + 20 + 56 + 40)
     assert size(ti.render('我的头衔', '', labeled, '底部提示', 3, empty='您还没有头衔')) == (w, h)
@@ -544,12 +550,18 @@ def test_title_image_renders_grids_with_and_without_labels():
 
 async def test_title_main_command_routes_subcommands_and_answers_the_rest_with_help(renders):
     help_md = await _call('头衔')
-    for cmd in ('/头衔 我的', '/头衔 列表', '/头衔 装备 '):
+    for cmd in ('/头衔 我的', '/头衔 列表', '/头衔 抽取', '/头衔 装备 '):
         assert f'text="{cmd}"' in help_md, cmd
     assert '头衔 装备 无' in help_md
-    # 子指令不存在、或「我的」「列表」后面还跟着东西:都回帮助,不转给引擎
-    for content in ('/头衔', '头衔 1', '头衔真好看', '头衔 我的们', '头衔 列表 2', '头衔 切换 1'):
+    # 子指令不存在、或「我的」「列表」「抽取」后面还跟着东西:都回帮助,不转给引擎
+    for content in ('/头衔', '头衔 1', '头衔真好看', '头衔 我的们', '头衔 列表 2', '头衔 抽取 2', '头衔 切换 1'):
         assert await _call(content) == help_md, content
+    # 抽取规则:没开时只写一句;群里另说本群能不能抽取,私信写明不能抽取
+    assert await _call('头衔抽取') == dispatcher._TITLE_DRAW_HEAD + '当前未开启头衔抽取'
+    assert titles.set_draw_config(dict(titles.draw_config(), groups=[HOST])) is None
+    md = await _call('/头衔 抽取')
+    assert md.startswith(dispatcher._TITLE_DRAW_HEAD + '每日上限：3') and md.endswith('抽取群：1 个（本群不能抽取）')
+    assert (await _call('头衔 抽取', group=False)).endswith('抽取群：1 个（私信不能抽取）')
     assert renders == []
     titles.set_library([_lib('L')])
     await _send('头衔我的')
@@ -559,7 +571,7 @@ async def test_title_main_command_routes_subcommands_and_answers_the_rest_with_h
 
 
 async def test_full_group_chatter_gets_help_only_when_the_bot_is_called(renders, monkeypatch):
-    """全量群里没叫机器人:单发「头衔」或接不认识的内容当闲聊不回(消息照常登记进引用池),三个子指令照常响应;@ 了机器人(含开头的文字 @)才回帮助。"""
+    """全量群里没叫机器人:单发「头衔」或接不认识的内容当闲聊不回(消息照常登记进引用池),四个子指令照常响应;@ 了机器人(含开头的文字 @)才回帮助。"""
     from types import SimpleNamespace
     from plugins.LGTBot_ElainaBot.mod.messaging import quota
     monkeypatch.setattr(dispatcher, 'TEXT_AT_AS_MENTION', True)
@@ -572,6 +584,7 @@ async def test_full_group_chatter_gets_help_only_when_the_bot_is_called(renders,
     await _send('头衔列表', full=True)
     assert [r['title'] for r in renders] == ['我的头衔', '头衔列表']
     assert (await _call('头衔 装备 无', full=True)).endswith('您还没有头衔')
+    assert (await _call('头衔 抽取', full=True)).startswith(dispatcher._TITLE_DRAW_HEAD)
     help_md = await _call('头衔')
     assert await _call('头衔 1', full=True, at=True) == help_md
     ev = _ev('@LGTBot 头衔 1', full=True)
