@@ -205,7 +205,6 @@ plugins/LGTBot_ElainaBot/
     ├── urgent_notice.json   紧急公告：启用状态 + 已通知群记录（面板按钮维护）
     ├── games_disabled.json  游戏开关：停用的游戏（面板「配置管理」维护）
     ├── match_runner_cwd.sh  自动生成：游戏子进程启动 wrapper（保证赛况图能渲染）
-    ├── user_cache.db        *旧版昵称缓存遗留文件（已完全停用，可删除）*
     ├── build/               引擎编译状态 + 日志（面板「引擎编译」）
     │   ├── state.json       当前 / 上次编译的 PID + 命令 + 时间
     │   ├── build.log        子进程 stdout/stderr（含 ANSI 颜色码）

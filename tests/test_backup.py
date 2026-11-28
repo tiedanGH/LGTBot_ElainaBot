@@ -112,8 +112,6 @@ def test_create_backup_produces_zip_with_expected_content():
     _make_plain_file(titles._sets.path, '[]')
     _make_plain_file(titles._draw.path, '{}')
     _make_plain_file(titles._draw_counts.path, '{}')
-    # 已停用的私有昵称缓存:文件还留在 data/ 里也不该入包
-    _make_dummy_sqlite(os.path.join(boot.DATA_DIR, 'user_cache.db'))
 
     result = backup.create_backup()
 
@@ -134,8 +132,6 @@ def test_create_backup_produces_zip_with_expected_content():
     assert 'data/titles/library.json' in names and 'data/titles/limited.json' in names
     assert 'data/titles/sets.json' in names and 'data/titles/draw.json' in names
     assert 'data/titles/draw_counts.json' not in names   # 当天的抽取次数不入包
-    # user_cache.db 即使源文件存在也不应入包(被 _collect_sources 排除)
-    assert 'data/user_cache.db' not in names
 
 
 def test_create_backup_omits_images_and_build_dirs():

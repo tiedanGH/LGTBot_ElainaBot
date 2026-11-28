@@ -6,7 +6,7 @@
   · ``colors.json``:``[{"name": 颜色名, "hex": "#RRGGBB"}, ...]``
   · ``categories.json``:``[{"name": 分类名}, ...]``;顺序即排序,文件不存在时用默认预设
   · ``library.json``:``[{"name": 头衔名, "color": 颜色名, "category": 分类名}, ...]``,头衔库
-  · ``limited.json``:形状同头衔库,限定库;用玩家手里不在头衔库里的头衔新建文件
+  · ``limited.json``:形状同头衔库,限定库
   · ``titles.json``:``{"<openid>": {"titles": [{"name", "color", "category", "count"?}, ...], "equipped": 头衔名 | null}}``,``count`` 是重复的数量,为 1 时不写
   · ``sets.json``:``[{"name": 名称, "kind": "set" | "series", "titles": [头衔名, ...]}, ...]``,套装 / 系列,成员都是库内头衔且同色同分类
   · ``draw.json``:头衔抽取配置(每日次数、是否可重复、抽中概率、活动池概率、各颜色概率、抽取群);``draw_counts.json`` 记当天每人已抽次数
@@ -350,17 +350,11 @@ def library() -> list[dict]:
 
 
 def _limited_unlocked(lib_names: set | None = None) -> list[dict]:
-    """限定库,与头衔库重名的丢掉;文件还没有时用玩家手里不在头衔库里的头衔建一份并存下,已有的限定头衔都进库。"""
-    lib_names = {t['name'] for t in _library_unlocked()} if lib_names is None else lib_names
+    """限定库,与头衔库重名的丢掉;文件还没有时建一份空的。"""
     if not os.path.exists(_limited.path):
-        out, seen = [], set()
-        for raw in _players.load().values():
-            for t in (_clean_record(raw) or {}).get('titles', []):
-                if t['name'] not in lib_names and t['name'] not in seen:
-                    seen.add(t['name'])
-                    out.append({'name': t['name'], 'color': t['color'], 'category': t['category']})
-        _limited.save(out)
-        return out
+        _limited.save([])
+        return []
+    lib_names = {t['name'] for t in _library_unlocked()} if lib_names is None else lib_names
     return [{'name': t['name'], 'color': t['color'], 'category': t['category']} for t in _clean_titles(_limited.load()) if t['name'] not in lib_names]
 
 

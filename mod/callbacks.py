@@ -1590,13 +1590,13 @@ def _read_rendered_image(image_path: str) -> bytes | None:
 def cb_send_image_message(target_id: str, is_uid: bool, image_paths, content: str = ''):
     """C++ → Python：发送图文消息（fire-and-forget,理由同 ``cb_send_text_message``）
 
-    ``image_paths`` 是本次 flush 的**全部**图片路径(list;传 str 时按单图处理,兼容未重新编译的桥接层)。
+    ``image_paths`` 是本次 flush 的**全部**图片路径(list)。
     ``content`` 是带 ``\\x01IMG<i>\\x01`` 占位符的排版串,占位符标出每张图在原文里的位置。
 
     图片读完后投到 asyncio loop 串行发送,本函数立即返回让 C++ read thread 释放 Match.mutex_。
     读不出来的图片直接从排版里剔除(其余照发);一张都没读到但有文字时退化成纯文本消息,不让文案跟着图片一起丢。
     """
-    paths = [image_paths] if isinstance(image_paths, str) else [str(p) for p in image_paths]
+    paths = [str(p) for p in image_paths]
     images = {}      # 原始索引 → (data, filename);读失败的索引缺席
     for i, path in enumerate(paths):
         data = _read_rendered_image(path)

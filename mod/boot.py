@@ -230,8 +230,6 @@ def _get_persistent() -> dict:
     for k, v in _PERSIST_DEFAULTS.items():
         if k not in p:
             p[k] = type(v)() if isinstance(v, (dict, set, list)) else v
-    # 老版本的内存 user_cache：迁移后已无人读，pop 掉避免长期占内存
-    p.pop('user_cache', None)
     return p
 
 

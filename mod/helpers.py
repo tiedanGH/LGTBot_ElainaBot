@@ -185,16 +185,13 @@ _SQL_GROUP_PERMS = (
     '       SUM(allow_proactive_msg = 1) AS push_n '
     'FROM groups_users WHERE COALESCE(in_group, 1) = 1'
 )
-# 老框架兜底(插件可能先于框架升级):旧表只有全量群,主动推送列不一定存在
-_SQL_GROUP_PERMS_LEGACY = 'SELECT COUNT(*) AS full_n FROM full_access_groups'
 
 
 def _count_group_perms(appid: str) -> dict:
     """统计指定 bot 的两类群权限数量,``{'full': int|None, 'push': int|None}``。
 
     数据是框架按实际收到的事件落库的 per-bot 持久事实,不依赖运行时集合,
-    故每个 bot(含未绑定的)都能各自统计。bot 未加载 / 查询失败 → 两项均
-    None(前端显 —)。老框架回退旧表时主动推送数无从得知,单独留 None。
+    故每个 bot(含未绑定的)都能各自统计。bot 未加载 / 查询失败 → 两项均 None(前端显 —)。
     """
     none = {'full': None, 'push': None}
     try:
@@ -204,21 +201,11 @@ def _count_group_perms(appid: str) -> dict:
         bot = _bot_manager_ref._bots.get(appid)
         if bot is None:
             return none
-        try:
-            rows = bot.log_service.query_data(_SQL_GROUP_PERMS)
-        except Exception:
-            rows = bot.log_service.query_data(_SQL_GROUP_PERMS_LEGACY)
+        rows = bot.log_service.query_data(_SQL_GROUP_PERMS)
         if not rows:
             return {'full': 0, 'push': 0}
-        r = rows[0]
-        missing = object()
-
-        def _n(key):
-            """列缺失 → None(旧表没有主动推送这一列,是**未知**);
-            列在但值为 NULL → 0(SUM 在空表上返回 NULL,是真的一个都没有)。"""
-            v = r.get(key, missing)
-            return None if v is missing else int(v or 0)
-        return {'full': _n('full_n') or 0, 'push': _n('push_n')}
+        # SUM 在空表上返回 NULL,是真的一个都没有
+        return {'full': int(rows[0].get('full_n') or 0), 'push': int(rows[0].get('push_n') or 0)}
     except Exception as e:
         log.warning(f'查询 bot {appid} 群权限数失败: {e}')
         return none
@@ -427,7 +414,7 @@ def refresh_group_push_permission(gid: str) -> None:
         if bot is None or loop is None or loop.is_closed():
             return
         sender = getattr(bot, 'sender', None)
-        if sender is None or not hasattr(sender, 'get_group_bot_state'):
+        if sender is None:
             return
         asyncio.run_coroutine_threadsafe(_do_probe(sender, gid), loop)
     except Exception as e:

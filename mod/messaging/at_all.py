@@ -51,7 +51,7 @@ async def send(gid: str, content: str) -> dict:
             raise AtAllError(429, 'push_limit', f'该群今日的主动消息已达上限（{limit} 条）')
 
         sender = helpers.get_sender('')
-        if sender is None or not hasattr(sender, 'get_group_bot_state'):
+        if sender is None:
             raise AtAllError(503, 'bot_unavailable', '没有可用的机器人')
         try:
             data, _err = await sender.get_group_bot_state(gid, return_error=True)

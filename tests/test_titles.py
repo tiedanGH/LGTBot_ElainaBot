@@ -352,13 +352,10 @@ def test_library_rename_onto_a_held_name_keeps_one_title():
     assert titles.get(U1) == {'titles': [_t('C', '红')], 'equipped': 'C'}
 
 
-def test_limited_library_is_built_once_from_custom_titles_players_hold():
-    titles._library.save([_t('库内')])
-    titles._players.save({U1: {'titles': [_t('库内'), _t('限定甲', '粉')], 'equipped': None}, U2: {'titles': [_t('限定甲', '红'), _t('限定乙', '紫')], 'equipped': None}})
-    assert titles.limited() == [_t('限定甲', '粉'), _t('限定乙', '紫')]        # 同名的取第一个人的颜色分类
-    assert titles._limited.load() == [_t('限定甲', '粉'), _t('限定乙', '紫')]
-    titles._players.save({U1: {'titles': [_t('新来的', '蓝')], 'equipped': None}})
-    assert titles.limited() == [_t('限定甲', '粉'), _t('限定乙', '紫')]        # 建过一次就不再从玩家那里补
+def test_missing_limited_library_starts_as_an_empty_file():
+    titles._players.save({U1: {'titles': [_t('库外', '粉')], 'equipped': None}})
+    assert titles.limited() == []                                            # 不从玩家手里的头衔补
+    assert os.path.exists(titles._limited.path) and titles._limited.load() == []
 
 
 def test_add_titles_adds_a_whole_batch_or_nothing():

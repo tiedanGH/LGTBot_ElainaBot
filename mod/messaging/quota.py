@@ -73,28 +73,9 @@ _active_ref: dict[str, list[dict]] = _p['active_ref']
 _ref_lock = threading.Lock()
 
 
-class _Pool(list):
-    """引用池。按字符串键读写时代理到**最新**那条引用。"""
-
-    def __getitem__(self, k):
-        return self[-1][k] if isinstance(k, str) else super().__getitem__(k)
-
-    def __setitem__(self, k, v):
-        if isinstance(k, str):
-            self[-1][k] = v
-        else:
-            super().__setitem__(k, v)
-
-    def get(self, k, default=None):
-        return self[-1].get(k, default) if self else default
-
-
-def _live_pool(key: str, now: float) -> _Pool:
+def _live_pool(key: str, now: float) -> list[dict]:
     """取 key 的引用池并剔除过期项,池空时连 key 一起删。调用方须持有 ``_ref_lock``。"""
-    pool = _active_ref.get(key)
-    if isinstance(pool, dict):          # 热重载前的旧结构:每个目标只存一条引用
-        pool = [pool]
-    live = _Pool(r for r in pool or () if now <= r['expires_at'])
+    live = [r for r in _active_ref.get(key) or () if now <= r['expires_at']]
     if live:
         _active_ref[key] = live
     else:

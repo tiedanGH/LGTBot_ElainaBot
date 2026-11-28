@@ -27,12 +27,7 @@ from plugins.LGTBot_ElainaBot.mod import helpers, state
 # ─────────────────────────────────────────────────────────────────────────
 
 class _FakeLogService:
-    """按 SQL 里出现的表名分派结果,模拟框架新旧两套 schema。
-
-    ``rows`` 直接给 list = 任何查询都返回它;给 dict 则按
-    ``'groups_users'`` / ``'full_access_groups'`` 两个 key 分派,缺哪个 key 就
-    在查到那张表时抛 OperationalError —— 正是「表已被迁移删掉」的现场。
-    """
+    """``rows`` 直接给 list = 任何查询都返回它;给 dict 时只认 ``'groups_users'`` 这张表,查别的表或没给这个 key 就抛 OperationalError。"""
 
     def __init__(self, rows=None, raises=False):
         self._rows = [] if rows is None else rows
@@ -47,10 +42,9 @@ class _FakeLogService:
             raise RuntimeError('db boom')
         if not isinstance(self._rows, dict):
             return self._rows
-        table = ('groups_users' if 'groups_users' in sql else 'full_access_groups')
-        if table not in self._rows:
-            raise sqlite3.OperationalError(f'no such table: {table}')
-        return self._rows[table]
+        if 'groups_users' not in sql or 'groups_users' not in self._rows:
+            raise sqlite3.OperationalError('no such table')
+        return self._rows['groups_users']
 
 
 class _FakeBot:
@@ -320,17 +314,6 @@ def test_group_perm_count_excludes_left_groups(monkeypatch):
     sql = bot.log_service.queries[0]
     assert 'in_group' in sql
     assert 'is_full_access' in sql and 'allow_proactive_msg' in sql
-    assert 'full_access_groups' not in sql        # 旧表已被框架迁移删除
-
-
-def test_group_perm_count_falls_back_to_legacy_table(monkeypatch):
-    """插件可能先于框架升级:新表不存在时回退旧 full_access_groups,
-    仍报出全量群数;旧表没有主动推送信息 → 该项 None(前端显 —)。"""
-    _set_bot_configs(monkeypatch, [{'appid': 'A', 'robot_qq': ''}])
-    _set_bots(monkeypatch, {'A': _FakeBot('A', rows={
-        'full_access_groups': [{'full_n': 5}]})})
-    out = helpers.list_framework_bots()[0]
-    assert out['full_volume'] == 5 and out['proactive'] is None
 
 
 def test_list_framework_bots_survives_query_failure(monkeypatch):

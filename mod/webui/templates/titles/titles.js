@@ -557,7 +557,7 @@ function titlesRenderLibrary() {
     (limited.length ? '<div class="titles-lib-chips titles-limited-chips">' + limited.join('') + '</div>' : '');
 }
 
-/* 头衔弹窗:name 为空是新增(limited 决定默认放进哪个库,可以一次填多行);两个库里都没有的玩家头衔(旧数据)按它的颜色分类预填,保存后进限定库 */
+/* 头衔弹窗:name 为空是新增(limited 决定默认放进哪个库,可以一次填多行) */
 function titlesOpenTitle(name, limited) {
   const c = name ? titlesCatalog(name) : null;
   if (c) {
@@ -565,9 +565,8 @@ function titlesOpenTitle(name, limited) {
   } else {
     /* 新增的默认用正在筛选的颜色、分类 */
     const pick = (kind, list) => (list.find(p => titlesFilter[kind].has(p.name)) || list[0] || {}).name || '';
-    const held = name ? (titlesData.players || []).flatMap(p => p.titles).find(t => t.name === name) : null;
-    const row = {name: name || '', color: held ? held.color : pick('color', titlesData.colors) || TITLES_UNKNOWN_COLOR.name, category: held ? held.category : pick('category', titlesData.categories)};
-    titlesTitleEdit = {orig: '', origLimited: false, rows: [row], limited: !!limited || !!held, dirty: false, msg: null};
+    const row = {name: name || '', color: pick('color', titlesData.colors) || TITLES_UNKNOWN_COLOR.name, category: pick('category', titlesData.categories)};
+    titlesTitleEdit = {orig: '', origLimited: false, rows: [row], limited: !!limited, dirty: false, msg: null};
   }
   titlesRenderTitle();
   const input = document.querySelector('#titles-title .titles-title-name');

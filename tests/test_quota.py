@@ -291,39 +291,3 @@ def test_pool_is_capped_dropping_the_oldest():
     assert len(pool) == quota.REF_POOL_MAX
     assert pool[0]['ref_value'] == 'M3' and pool[-1]['ref_value'] == f'M{quota.REF_POOL_MAX + 2}'
 
-
-def _old_try_consume_ref(key):
-    """改版前 quota.try_consume_ref 的原样逻辑 —— 热重载复用引擎时旧 callbacks 仍在跑它。"""
-    ref = quota._active_ref.get(key)
-    if not ref:
-        return None
-    if time.time() > ref['expires_at']:
-        quota._active_ref.pop(key, None)
-        return None
-    if ref['count'] >= quota.ref_quota(key):
-        return None
-    ref['count'] += 1
-    return (ref['ref_type'], ref['ref_value'], ref['count'], ref.get('appid', ''))
-
-
-def test_pool_still_reads_as_a_single_ref_for_old_callbacks():
-    """★ 新 dispatcher 写进来的引用池,旧 callbacks 按「单条引用 dict」读写也不能炸:
-    读到的是最新那条,计数记在同一个 dict 上,新代码随后看到的次数一致。"""
-    quota.refresh_ref('g:mixed', 'msg_id', 'A', 'APP')
-    quota.refresh_ref('g:mixed', 'msg_id', 'B', 'APP')
-    assert _old_try_consume_ref('g:mixed') == ('msg_id', 'B', 1, 'APP')
-    assert {r['ref_value']: r['count'] for r in quota._active_ref['g:mixed']} == {'A': 0, 'B': 1}
-    for _ in range(4):
-        _old_try_consume_ref('g:mixed')
-    assert _old_try_consume_ref('g:mixed') is None         # B 用完,旧逻辑看不到 A
-    assert quota.try_consume_ref('g:mixed')[1] == 'A'      # 新逻辑照样把 A 用上
-
-
-def test_legacy_single_ref_survives_hot_reload():
-    """热重载后持久 dict 里还可能是旧结构(每个目标一个 dict),要能照常消费并转成池子。"""
-    quota._active_ref['g:legacy'] = {'ref_type': 'msg_id', 'ref_value': 'L', 'count': 4,
-                                     'expires_at': time.time() + 60, 'appid': 'APP'}
-    assert quota.has_valid_ref('g:legacy') is True
-    assert quota.try_consume_ref('g:legacy') == ('msg_id', 'L', 5, 'APP')
-    assert quota.try_consume_ref('g:legacy') is None
-    assert isinstance(quota._active_ref['g:legacy'], list)
