@@ -1462,13 +1462,32 @@ _TITLE_HELP_MD = (
 _titles_dep_warned = False
 
 
-def _title_cells(ts: list, b: dict, owned: set, first: int = 0, label: bool = False) -> list:
-    """头衔 → 图片格子;``first`` 非 0 时从它开始标序号(与「头衔 装备 序号」一致),``label`` 在名字下方写分类。"""
+def _title_cells(ts: list, b: dict, owned: dict, first: int = 0, label: bool = False) -> list:
+    """头衔 → 图片格子;``owned`` 是持有的头衔名 → 数量,``first`` 非 0 时从它开始标序号(与「头衔 装备 序号」一致),``label`` 在名字下方写分类,套装 / 系列的成员标上它的名称。"""
     cats = set(b['categories'])
+    set_of = {t: s['name'] for s in b['sets'] for t in s['titles']}
     return [{'name': t['name'], 'hex': b['colors'].get(t['color'], titles.UNKNOWN_COLOR['hex']), 'owned': t['name'] in owned,
              'equipped': t['name'] == b['equipped'], 'index': first + i if first else 0,
-             'label': (t['category'] if t['category'] in cats else titles.UNKNOWN_CATEGORY) if label else ''}
+             'label': (t['category'] if t['category'] in cats else titles.UNKNOWN_CATEGORY) if label else '', 'tag': set_of.get(t['name'], ''), 'count': owned.get(t['name'], 0)}
             for i, t in enumerate(ts)]
+
+
+def _list_cells(ts: list, b: dict, owned: dict) -> list:
+    """头衔列表的格子:套装 / 系列合成一格放在第一个成员的位置;持有任一成员即点亮,装备着成员就标装备中,整套都有的套装写套数。"""
+    sets_ = {t: s for s in b['sets'] for t in s['titles']}
+    cells, done = [], set()
+    for t in ts:
+        s = sets_.get(t['name'])
+        if s is None:
+            cells += _title_cells([t], b, owned)
+        elif s['name'] not in done:
+            done.add(s['name'])
+            have = sum(m in owned for m in s['titles'])
+            full = s['kind'] == 'set' and have == len(s['titles'])
+            cells.append({'name': s['name'], 'hex': b['colors'].get(s['color'], titles.UNKNOWN_COLOR['hex']), 'owned': have > 0,
+                          'equipped': b['equipped'] in s['titles'], 'index': 0, 'label': '', 'count': min(owned[m] for m in s['titles']) if full else 0,
+                          'tag': f'套装 {len(s["titles"])}个' if s['kind'] == 'set' else f'系列 {have} / {len(s["titles"])}'})
+    return cells
 
 
 async def _reply_titles_image(event, title: str, sub: str, sections: list, footer: str, cols: int, empty: str = '') -> None:
@@ -1536,7 +1555,7 @@ async def _title_mine(event) -> None:
     if not b['mine']:
         await _reply_titles_image(event, '我的头衔', sub, [], '发送「头衔 列表」查看全部头衔', 3, empty=_NO_TITLES)
         return
-    owned = {t['name'] for t in b['mine']}
+    owned = {t['name']: t.get('count', 1) for t in b['mine']}
     collected = b['mine'][len(b['custom']):]
     sections = [('限定', _title_cells(b['custom'], b, owned, 1, label=True)),
                 ('已收集', _title_cells(collected, b, owned, len(b['custom']) + 1, label=True))]
@@ -1545,17 +1564,17 @@ async def _title_mine(event) -> None:
 
 
 async def _title_list(event) -> None:
-    """头衔库全表图片:自己的限定头衔在最前,其余按分类分组、组内按颜色;没持有的调淡,装备中的高亮。"""
+    """头衔库全表图片:自己的限定头衔在最前,其余按分类分组、组内按颜色,套装 / 系列合成一格;没持有的调淡,装备中的高亮。"""
     uid = event.user_id or ''
     b = titles.board(uid)
     if not b['library'] and not b['custom']:
         await event.reply(_with_at(_at(event), '头衔库里还没有头衔'))
         return
-    owned = {t['name'] for t in b['mine']}
+    owned = {t['name']: t.get('count', 1) for t in b['mine']}
     have = sum(t['name'] in owned for t in b['library'])
     sections = [('限定', _title_cells(b['custom'], b, owned))]
-    sections += [(cat, _title_cells([t for t in b['library'] if t['category'] == cat], b, owned)) for cat in b['categories']]
-    sections.append((titles.UNKNOWN_CATEGORY, _title_cells([t for t in b['library'] if t['category'] not in b['categories']], b, owned)))
+    sections += [(cat, _list_cells([t for t in b['library'] if t['category'] == cat], b, owned)) for cat in b['categories']]
+    sections.append((titles.UNKNOWN_CATEGORY, _list_cells([t for t in b['library'] if t['category'] not in b['categories']], b, owned)))
     sub = f'{_whose(uid)}已收集 {have} / {len(b["library"])}' + (f' · 限定 {len(b["custom"])}' if b['custom'] else '')
     await _reply_titles_image(event, '头衔列表', sub, sections, '发送「头衔 我的」查看序号，「头衔 装备 序号/名称」更换头衔', 5)
 

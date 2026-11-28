@@ -1,0 +1,369 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""头衔抽取与套装 / 系列测试 —— users.titles 的套装 / 系列与抽取配置读写校验、抽取规则、抽取提示,以及结算后在抽取群里给第一名抽取的流程。
+
+被测行为:
+  · 套装 / 系列:成员至少两个、都在头衔库、同色同分类,一个头衔只属于一个,名称不与头衔重名;头衔库改名同步成员,删成员、改坏颜色分类不放行;
+    改套装成员同步给持有整套的玩家(新成员按套数发放,移出的收回),只有部分成员的、系列、改名不动玩家;批量授予整套,已有整套的跳过
+  · 头衔数量:1–上限的整数,为 1 时不写进数据,读到不合法的当 1;头衔库改名保留数量
+  · 抽取配置:缺省值(默认可重复);次数为整数、模式为布尔、概率为 0–100 的百分比、颜色存在且不重复、颜色概率合计 100%、群为合法 OpenID;颜色改名同步,保存过的配置里在用的颜色不能删
+  · 抽取:每日次数按胜利计(用完返回 None,次日重算);先按抽中概率,再选池(两池都能抽才按活动池概率)、再按颜色概率选稀有度,抽空的颜色按比例分;
+    配置外的颜色抽不到;可重复模式下已获得的照样抽到并加数量(套装先补齐、整套都有才各加一,系列从全部成员里给一个),数量到上限为止;
+    不重复模式下已获得的不再抽到,套装给全部未获得的成员,系列给一个,都已获得时标集齐;原本没有头衔的顺带装备
+  · 结算后:抽取群里的计分对局(game_over)才打标记,结算广播发完才抽,并列第一各发一条 @ 提示,用完次数的不发;私信、不记录的结算、非抽取群都不抽
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+
+import pytest
+
+from plugins.LGTBot_ElainaBot.mod import callbacks, state
+from plugins.LGTBot_ElainaBot.mod.users import titles
+
+U1 = '0123456789ABCDEF0123456789ABCDEF'
+U2 = 'FEDCBA9876543210FEDCBA9876543210'
+U3 = '00112233445566778899AABBCCDDEEFF'
+G1 = 'A1B2C3D4E5F60718293A4B5C6D7E8F90'
+G2 = 'B1B2C3D4E5F60718293A4B5C6D7E8F91'
+
+
+@pytest.fixture(autouse=True)
+def _titles_files(tmp_path, monkeypatch):
+    """每个用例一份独立的数据目录。"""
+    for attr, name, kind in (('_players', 'titles.json', dict), ('_colors', 'colors.json', list), ('_categories', 'categories.json', list),
+                             ('_library', 'library.json', list), ('_sets', 'sets.json', list), ('_draw', 'draw.json', dict),
+                             ('_draw_counts', 'draw_counts.json', dict)):
+        monkeypatch.setattr(titles, attr, titles._JsonFile(str(tmp_path / name), kind))
+    monkeypatch.setattr(titles, '_today', lambda: '2026-11-27')
+
+
+class _Rng:
+    """random() 按顺序吐出给定的值;choice 取 ``picks`` 给的下标,没给就取第一个。"""
+
+    def __init__(self, *vals, picks=()):
+        self.vals, self.picks = list(vals), list(picks)
+
+    def random(self):
+        return self.vals.pop(0)
+
+    def choice(self, seq):
+        return seq[self.picks.pop(0) if self.picks else 0]
+
+
+def _t(name, color='蓝', category='长期'):
+    return {'name': name, 'color': color, 'category': category}
+
+
+def _lib(name, color='蓝', category='长期', orig=''):
+    return {'orig': orig, 'name': name, 'color': color, 'category': category}
+
+
+def _set(name, members, kind='set', orig=''):
+    return {'orig': orig, 'name': name, 'kind': kind, 'titles': members}
+
+
+def _setup_library(*extra):
+    titles.set_categories([{'name': '长期', 'orig': '长期'}, {'name': '活动'}])
+    assert titles.set_library([_lib('A'), _lib('B'), _lib('C'), _lib('D', '紫'), _lib('E', category='活动'), _lib('F', category='活动'), *extra]) is None
+
+
+def _config(**over):
+    cfg = dict(titles.draw_config(), groups=[G1])
+    cfg.update(over)
+    assert titles.set_draw_config(cfg) is None
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 套装与系列
+# ─────────────────────────────────────────────────────────────────────────
+
+
+def test_sets_validate_members_and_take_the_members_style():
+    _setup_library()
+    bad = ['x', [_set('', ['A', 'B'])], [_set('套', ['A'])], [_set('套', ['A', 'A'])], [_set('套', ['A', 'Z'])],
+           [_set('套', ['A', 'D'])], [_set('套', ['A', 'E'])], [_set('A', ['B', 'C'])], [_set('套', ['A', 'B'], 'pack')],
+           [_set('套', ['A', 'B']), _set('套', ['C', 'B'])], [_set('套', ['A', 'B']), _set('列', ['B', 'C'], 'series')],
+           [_set('套', ['A', 'B'], orig='不存在')], [_set('套', 'AB')]]
+    for rows in bad:
+        assert titles.set_sets(rows), rows
+    assert not os.path.exists(titles._sets.path)
+    assert titles.set_sets([_set(' 星月 ', ['A', 'B']), _set('浪花', ['E', 'F'], 'series')]) is None
+    assert titles.sets() == [{'name': '星月', 'kind': 'set', 'titles': ['A', 'B'], 'color': '蓝', 'category': '长期'},
+                             {'name': '浪花', 'kind': 'series', 'titles': ['E', 'F'], 'color': '蓝', 'category': '活动'}]
+
+
+def test_library_renames_reach_sets_and_set_members_stay_consistent():
+    _setup_library()
+    assert titles.set_sets([_set('星月', ['A', 'B'])]) is None
+    rows = [dict(t, orig=t['name']) for t in titles.library()]
+    for r in rows:
+        if r['name'] == 'A':
+            r['name'] = 'A2'
+    assert titles.set_library(rows) is None
+    assert titles.sets()[0]['titles'] == ['A2', 'B']
+    rows = [dict(t, orig=t['name']) for t in titles.library()]
+    err = titles.set_library([r for r in rows if r['name'] != 'B'])
+    assert err and '星月' in err                                      # 删套装成员先移出套装
+    err = titles.set_library([dict(r, color='紫') if r['name'] == 'A2' else r for r in rows])
+    assert err and '颜色和分类须一致' in err
+    assert titles.set_library(rows + [_lib('星月')])                  # 不能与套装重名
+    assert [t['name'] for t in titles.library()] == ['D', 'A2', 'B', 'C', 'E', 'F']    # 紫排在蓝前
+
+
+def test_editing_set_members_syncs_players_holding_the_whole_set():
+    _setup_library()
+    assert titles.set_sets([_set('星月', ['A', 'B']), _set('浪花', ['E', 'F'], 'series')]) is None
+    titles.set_record(U1, [dict(_t('A'), count=3), dict(_t('B'), count=2)], 'A')       # 整套,套数 2
+    titles.set_record(U2, [_t('B')], 'B')                                              # 只有部分成员
+    assert titles.set_sets([_set('星月', ['B', 'C'], orig='星月'), _set('浪花', ['E', 'F'], 'series', orig='浪花')]) is None
+    assert titles.get(U1) == {'titles': [dict(_t('B'), count=2), dict(_t('C'), count=2)], 'equipped': None}   # 移出的 A 收回,装备着就卸下
+    assert titles.get(U2) == {'titles': [_t('B')], 'equipped': 'B'}
+    before = titles.all_records()
+    assert titles.set_sets([_set('星辰', ['B', 'C'], orig='星月'), _set('浪花', ['E', 'F'], 'series', orig='浪花')]) is None    # 只改名
+    assert titles.set_sets([_set('星辰', ['B', 'C', 'A'], 'series', orig='星辰'), _set('浪花', ['E', 'F'], 'series', orig='浪花')]) is None   # 改成系列不发放
+    assert titles.all_records() == before
+
+
+def test_grant_gives_whole_sets_and_skips_players_holding_them():
+    _setup_library()
+    assert titles.set_sets([_set('星月', ['A', 'B']), _set('浪花', ['E', 'F'], 'series')]) is None
+    titles.set_record(U1, [_t('A')], 'A')                          # 只有 A:补上 B
+    titles.set_record(U2, [_t('A'), _t('B')], 'B')                 # 整套都有:跳过
+    res, err = titles.grant([U1, U2, U3], {'set': '星月'})
+    assert err is None and res['kind'] == 'set' and not res['custom'] and res['title'] == {'name': '星月', 'color': '蓝', 'category': '长期'}
+    assert res['granted'] == [U1, U3] and res['held'] == [U2] and res['equipped'] == [U3]
+    assert titles.get(U1) == {'titles': [_t('A'), _t('B')], 'equipped': 'A'} and titles.get(U3) == {'titles': [_t('A'), _t('B')], 'equipped': 'A'}
+    assert titles.grant([U1], {'set': '浪花'}) == (None, '套装不存在，请刷新后再选')       # 系列的成员各自授予
+    assert titles.grant([U1], {'set': '没有'}) == (None, '套装不存在，请刷新后再选')
+
+
+def test_title_counts_are_validated_and_left_out_of_the_data_when_one():
+    _setup_library()
+    for n in (0, titles.COUNT_MAX + 1, 1.5, True, '2'):
+        assert titles.set_record(U1, [dict(_t('A'), count=n)], 'A'), n
+    assert titles.set_record(U1, [dict(_t('A'), count=1), dict(_t('B'), count=titles.COUNT_MAX)], 'A') is None
+    assert titles._players.load()[U1]['titles'] == [_t('A'), dict(_t('B'), count=titles.COUNT_MAX)]
+    rows = [dict(t, orig=t['name']) for t in titles.library()]
+    assert titles.set_library([dict(r, name='B2') if r['name'] == 'B' else r for r in rows]) is None
+    assert titles.get(U1)['titles'] == [_t('A'), dict(_t('B2'), count=titles.COUNT_MAX)]         # 改名保留数量
+    titles._players.save({U1: {'titles': [dict(_t('A'), count=0), dict(_t('C'), count='x')], 'equipped': 'A'}})
+    assert titles.get(U1)['titles'] == [_t('A'), _t('C')]                                      # 不合法的数量当 1
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 抽取配置
+# ─────────────────────────────────────────────────────────────────────────
+
+
+def test_draw_config_defaults_and_validation():
+    assert titles.draw_config() == {'daily_limit': 3, 'repeat': True, 'chance': 2.5, 'event_chance': 60.0, 'groups': [],
+                                    'colors': [{'color': '蓝', 'percent': 60.0}, {'color': '紫', 'percent': 30.0},
+                                               {'color': '粉', 'percent': 7.0}, {'color': '红', 'percent': 3.0}]}
+    good = dict(titles.draw_config(), groups=[G1])
+    bad = [dict(good, daily_limit=v) for v in (3.5, -1, titles.DRAW_LIMIT_MAX + 1, True, '3')]
+    bad += [dict(good, repeat=v) for v in (None, 1, 'true')]
+    bad += [dict(good, chance=v) for v in (101, -0.1, '2', None)] + [dict(good, event_chance=v) for v in (100.5, False)]
+    bad += [dict(good, colors=v) for v in ([], 'x', [{'color': '金', 'percent': 100}], [{'color': '蓝', 'percent': 50}] * 2,
+                                           [{'color': '蓝', 'percent': 0}, {'color': '紫', 'percent': 100}], [{'color': '蓝', 'percent': 99}])]
+    bad += [dict(good, groups=v) for v in ('x', [123], ['bad'], [G1, G1[:-1]])]
+    for cfg in bad:
+        assert titles.set_draw_config(cfg), cfg
+    assert not os.path.exists(titles._draw.path)
+    err = titles.set_draw_config(dict(good, groups=[G1, 'bad']))
+    assert '第 2 行' in err
+    colors = [{'color': '蓝', 'percent': 33.33}, {'color': '紫', 'percent': 33.33}, {'color': '红', 'percent': 33.34}]
+    assert titles.set_draw_config(dict(good, daily_limit=0, repeat=False, chance=0.5, colors=colors, groups=[f' {G1} ', G1, ''])) is None
+    assert titles.draw_config() == dict(good, daily_limit=0, repeat=False, chance=0.5, colors=colors, groups=[G1])
+
+
+def test_draw_colors_follow_renames_and_saved_ones_cannot_be_deleted():
+    rows = [dict(c, orig=c['name']) for c in titles.colors()]
+    assert titles.set_colors([r for r in rows if r['name'] != '红']) is None         # 没保存过抽取配置:默认里的颜色照删
+    assert [c['color'] for c in titles.draw_config()['colors']] == ['蓝', '紫', '粉']
+    _config(colors=[{'color': '蓝', 'percent': 90}, {'color': '紫', 'percent': 10}])
+    rows = [dict(c, orig=c['name']) for c in titles.colors()]
+    err = titles.set_colors([r for r in rows if r['name'] != '紫'])
+    assert err and '抽取配置' in err
+    assert titles.set_colors([dict(r, name='天蓝') if r['name'] == '蓝' else r for r in rows]) is None
+    assert titles.draw_config()['colors'] == [{'color': '天蓝', 'percent': 90.0}, {'color': '紫', 'percent': 10.0}]
+
+
+def test_draw_is_enabled_only_for_configured_groups_with_chances():
+    assert not titles.draw_enabled(G1)                              # 默认没有抽取群
+    _config()
+    assert titles.draw_enabled(G1) and not titles.draw_enabled(U1) and not titles.draw_enabled('')
+    _config(chance=0)
+    assert not titles.draw_enabled(G1)
+    _config(chance=1, daily_limit=0)
+    assert not titles.draw_enabled(G1)
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 抽取规则
+# ─────────────────────────────────────────────────────────────────────────
+
+
+def _unit(name, color='蓝', category='长期', members=None, kind='title'):
+    return {'kind': kind, 'name': name, 'titles': members or [name], 'color': color, 'category': category}
+
+
+def test_pick_unit_picks_pool_then_colour_and_spreads_exhausted_colours():
+    cfg = dict(titles.draw_config(), repeat=False)
+    units = [_unit('L蓝'), _unit('L紫', '紫'), _unit('L粉', '粉'), _unit('L红', '红'), _unit('L绿', '绿'), _unit('E蓝', category='活动')]
+    assert titles._pick_unit(units, set(), cfg, _Rng(0.59, 0.0))['name'] == 'E蓝'       # 60% 活动池
+    assert titles._pick_unit(units, set(), cfg, _Rng(0.60, 0.0))['name'] == 'L蓝'
+    for roll, want in ((0.59, 'L蓝'), (0.60, 'L紫'), (0.89, 'L紫'), (0.90, 'L粉'), (0.97, 'L红')):
+        assert titles._pick_unit(units, set(), cfg, _Rng(0.99, roll))['name'] == want, roll
+    # 蓝都已获得:紫 / 粉 / 红按 30 : 7 : 3 分;活动池也空了就直接从长期池抽,不再掷池
+    owned = {'L蓝', 'E蓝'}
+    assert [titles._pick_unit(units, owned, cfg, _Rng(r))['name'] for r in (0.74, 0.75, 0.92, 0.93)] == ['L紫', 'L粉', 'L粉', 'L红']
+    assert titles._pick_unit(units, {'L蓝', 'L紫', 'L粉', 'L红', 'E蓝'}, cfg, _Rng(0.0)) is None   # 绿不在配置里,抽不到
+    # 可重复模式:已获得的照样能抽到,照常掷池、掷颜色
+    assert titles._pick_unit(units, {'L蓝', 'L紫', 'L粉', 'L红', 'E蓝'}, dict(cfg, repeat=True), _Rng(0.99, 0.0))['name'] == 'L蓝'
+    assert titles._pick_unit([_unit('L绿', '绿')], set(), dict(cfg, repeat=True), _Rng(0.0)) is None
+
+
+def test_draw_counts_wins_per_day_and_resets_the_next_day(monkeypatch):
+    _setup_library()
+    _config(daily_limit=2)
+    assert titles.draw(U1, _Rng(0.5)) == {'remaining': 1, 'hit': False, 'titles': [], 'dup': False, 'group': None, 'complete': False}
+    assert titles.draw(U1, _Rng(0.5))['remaining'] == 0
+    assert titles.draw(U1, _Rng(0.0)) is None                       # 用完了:不抽、不提示
+    assert titles.draw(U2, _Rng(0.5))['remaining'] == 1             # 按人计
+    monkeypatch.setattr(titles, '_today', lambda: '2026-11-28')
+    assert titles.draw(U1, _Rng(0.5))['remaining'] == 1
+
+
+def test_draw_awards_titles_without_duplicates_and_equips_the_first_one():
+    _setup_library()
+    _config(daily_limit=10, chance=50, repeat=False)
+    assert not titles.draw(U1, _Rng(0.5))['hit']                    # 50 ≥ 50:没抽中
+    res = titles.draw(U1, _Rng(0.0, 0.99, 0.0))                     # 抽中 → 长期池 → 蓝 → 第一个 A
+    assert res['hit'] and res['titles'] == [dict(_t('A'), count=1)] and res['group'] is None and not res['dup']
+    assert titles.get(U1) == {'titles': [_t('A')], 'equipped': 'A'}
+    res = titles.draw(U1, _Rng(0.0, 0.99, 0.0))
+    assert res['titles'] == [dict(_t('B'), count=1)]                # A 已获得,不再抽到
+    assert titles.get(U1)['equipped'] == 'A'
+
+
+def test_draw_gives_whole_sets_one_series_member_and_reports_completion():
+    _setup_library()
+    assert titles.set_sets([_set('星月', ['A', 'B', 'C']), _set('浪花', ['E', 'F'], 'series')]) is None
+    _config(daily_limit=10, chance=100, repeat=False, colors=[{'color': '蓝', 'percent': 100}])
+    titles.set_record(U1, [_t('B')], None)
+    res = titles.draw(U1, _Rng(0.0, 0.99, 0.0))                     # 长期池里蓝色只剩星月套装(成员不再单独抽)
+    assert res['titles'] == [dict(_t('A'), count=1), dict(_t('C'), count=1)] and res['group'] == {'name': '星月', 'kind': 'set', 'owned': 3, 'total': 3, 'count': 1}
+    assert titles.get(U1)['equipped'] is None                       # 原本就有头衔,不替他装备
+    res = titles.draw(U1, _Rng(0.0, 0.0, picks=[0, 1]))            # 只剩活动池 → 浪花系列 → 随机给 F
+    assert res['titles'] == [dict(_t('F', category='活动'), count=1)] and res['group'] == {'name': '浪花', 'kind': 'series', 'owned': 1, 'total': 2, 'count': 0}
+    titles.draw(U1, _Rng(0.0, 0.0))
+    res = titles.draw(U1, _Rng(0.0))
+    assert res['hit'] and res['complete'] and res['titles'] == []   # 蓝色的都已获得(紫色不在配置里)
+
+
+def test_repeat_mode_draws_owned_titles_again_and_counts_them():
+    _setup_library()
+    assert titles.set_sets([_set('星月', ['A', 'B']), _set('浪花', ['E', 'F'], 'series')]) is None
+    _config(daily_limit=20, chance=100, colors=[{'color': '蓝', 'percent': 100}])
+    titles.set_record(U1, [_t('C')], 'C')
+    res = titles.draw(U1, _Rng(0.0, 0.99, 0.0))                     # 长期池蓝色:C 与星月套装 → 已有的 C 照样抽到
+    assert res['titles'] == [dict(_t('C'), count=2)] and res['dup'] and res['group'] is None
+    assert titles.draw_notice(res).endswith('（重复，现有 2 个）')
+    res = titles.draw(U1, _Rng(0.0, 0.99, 0.0, picks=[1]))          # 星月套装:先补齐缺的成员,不算重复
+    assert res['titles'] == [dict(_t('A'), count=1), dict(_t('B'), count=1)] and not res['dup']
+    assert res['group'] == {'name': '星月', 'kind': 'set', 'owned': 2, 'total': 2, 'count': 1}
+    res = titles.draw(U1, _Rng(0.0, 0.99, 0.0, picks=[1]))          # 整套都有:每个成员各加一
+    assert res['dup'] and res['group']['count'] == 2 and titles.draw_notice(res).endswith('（重复，现有 2 套）')
+    assert titles.get(U1) == {'titles': [dict(_t('C'), count=2), dict(_t('A'), count=2), dict(_t('B'), count=2)], 'equipped': 'C'}
+    res = titles.draw(U1, _Rng(0.0, 0.0, 0.0, picks=[0, 1]))        # 活动池 → 浪花系列 → 从全部成员里给 F
+    assert res['titles'] == [dict(_t('F', category='活动'), count=1)] and not res['dup']
+    res = titles.draw(U1, _Rng(0.0, 0.0, 0.0, picks=[0, 1]))
+    assert res['dup'] and res['group'] == {'name': '浪花', 'kind': 'series', 'owned': 1, 'total': 2, 'count': 0}
+    assert titles.draw_notice(res).endswith('（重复，现有 2 个，已收集 1 / 2）')
+    titles.set_record(U1, [dict(_t('C'), count=titles.COUNT_MAX)], 'C')
+    assert titles.draw(U1, _Rng(0.0, 0.99, 0.0))['titles'] == [dict(_t('C'), count=titles.COUNT_MAX)]     # 到上限不再加
+
+
+def test_draw_notices_say_what_happened():
+    hit = {'remaining': 2, 'hit': True, 'titles': [dict(_t('A'), count=1)], 'dup': False, 'group': None, 'complete': False}
+    assert titles.draw_notice(dict(hit, hit=False)) == '本次胜利未抽中头衔，今日还可抽取 2 次'
+    assert titles.draw_notice(dict(hit, hit=False, remaining=0)) == '本次胜利未抽中头衔，今日抽取次数已用完'
+    assert titles.draw_notice(hit) == '🎉 恭喜您抽中头衔：$\\textcolor{#2980B9}{\\text{A}}$'
+    assert titles.draw_notice(dict(hit, titles=[], complete=True)) == '🎉 恭喜您抽中头衔，您已获得全部头衔'
+    two = dict(hit, titles=[_t('A'), _t('B')], group={'name': '星月', 'kind': 'set', 'owned': 2, 'total': 2})
+    assert titles.draw_notice(two).startswith('🎉 恭喜您抽中套装「星月」，获得头衔：') and '、' in titles.draw_notice(two)
+    one = dict(hit, group={'name': '浪花', 'kind': 'series', 'owned': 1, 'total': 3})
+    assert titles.draw_notice(one).endswith('（已收集 1 / 3）')
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 结算后的抽取
+# ─────────────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """结算广播与抽取提示的发送都换成记录;每个用例一个新 loop,发送锁与已抽对局跟着清掉。"""
+    out = []
+    monkeypatch.setattr(state, 'event_loop', None)
+    monkeypatch.setattr(callbacks, '_send_locks', {})
+    monkeypatch.setattr(callbacks.page_logs, 'log_outgoing', lambda *a, **k: None)
+    monkeypatch.setattr(callbacks.audit, 'record', lambda *a, **k: out.append(('audit',) + a))
+
+    async def fake_send(target_id, is_uid, msg, extra):
+        await asyncio.sleep(0)
+        out.append((target_id, msg))
+
+    monkeypatch.setattr(callbacks, '_send_text_quota_managed', fake_send)
+    callbacks._pending_draw_keys.clear()
+    callbacks._drawn_matches.clear()
+    yield out
+    callbacks._pending_draw_keys.clear()
+    callbacks._drawn_matches.clear()
+
+
+async def _game_over(target_id=G1, is_uid=False, kind='game_over'):
+    """一局结算:打标记 → 发结算广播 → 等调度出去的抽取任务跑完(查库与抽取在线程池里,最多等 1 秒)。"""
+    callbacks.cb_match_event(target_id, is_uid, kind, '五子棋')
+    await callbacks._serialized_text_send(callbacks.helpers.target_key(target_id, is_uid), target_id, is_uid, '游戏结束，公布分数：', None)
+    for _ in range(200):
+        await asyncio.sleep(0.005)
+        if not [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]:
+            break
+
+
+async def test_game_over_in_a_draw_group_draws_for_each_winner_after_the_result(monkeypatch, sent):
+    _setup_library()
+    _config(groups=[G1], daily_limit=1)
+    gid = G1
+    monkeypatch.setattr(callbacks.metrics, 'latest_match_winners', lambda g: (7, [U1, U2]) if g == gid else (None, []))
+    monkeypatch.setattr(titles, '_rng', _Rng(0.5, 0.0, 0.99, 0.0))   # U1 没抽中;U2 抽中 A
+    monkeypatch.setattr(callbacks.titles, 'player_label', lambda uid: uid)
+    await _game_over(gid)
+    assert sent[0] == (gid, '游戏结束，公布分数：')                     # 先结算,后抽取
+    msgs = [e[1] for e in sent[1:] if e[0] == gid]
+    assert msgs == [f'<@{U1}>\n本次胜利未抽中头衔，今日抽取次数已用完', f'<@{U2}>\n🎉 恭喜您抽中头衔：$\\textcolor{{#2980B9}}{{\\text{{A}}}}$']
+    assert ('audit', 'title', '抽取头衔', f'{U2}：「A」') in sent
+    sent.clear()
+    await _game_over(gid)                                           # 同一局不重复抽
+    assert sent == [(gid, '游戏结束，公布分数：')]
+    callbacks._drawn_matches.clear()
+    await _game_over(gid)                                           # 换一局:两人今天都用完了,不抽也不提示
+    assert sent[1:] == [(gid, '游戏结束，公布分数：')]
+
+
+@pytest.mark.parametrize('target_id, is_uid, kind', [
+    (G1, False, 'game_over_unrecorded'),        # 不计分的结算
+    (G2, False, 'game_over'),                   # 不是抽取群
+    (U1, True, 'game_over'),                                         # 私信
+])
+async def test_no_draw_outside_scored_games_in_draw_groups(monkeypatch, sent, target_id, is_uid, kind):
+    _setup_library()
+    _config(groups=[G1])
+    calls = []
+    monkeypatch.setattr(callbacks.metrics, 'latest_match_winners', lambda g: calls.append(g) or (7, [U1]))
+    await _game_over(target_id, is_uid, kind)
+    assert calls == [] and [e[1] for e in sent] == ['游戏结束，公布分数：']

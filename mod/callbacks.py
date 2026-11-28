@@ -9,8 +9,8 @@
   · cb_send_image_message(...)       投递图片发送任务（fire-and-forget,瞬时返回）
 
 发送流程（跑在 asyncio loop,per-target Lock 串行）：
-  · _serialized_text_send            Lock → _send_text_quota_managed → 消费教学标记 → 调度头衔播报
-  · _serialized_mixed_send           Lock → _send_mixed_message → 消费教学标记 → 调度头衔播报
+  · _serialized_text_send            Lock → _send_text_quota_managed → 消费教学 / 抽取标记 → 调度头衔播报
+  · _serialized_mixed_send           Lock → _send_mixed_message → 消费教学 / 抽取标记 → 调度头衔播报
   · _send_text_quota_managed         自动追加刷新按钮,交给 _deliver 发送
   · _send_mixed_message              图文混排:全图上传成功 → 单条 markdown 排版内联;否则退回逐图媒体通道
   · _send_image_quota_managed        上传 + markdown / media 二选一,交给 _deliver 发送
@@ -24,6 +24,7 @@ Match.mutex_(见 cb_send_text_message)。
 
 from __future__ import annotations
 import asyncio
+import collections
 import concurrent.futures
 import os
 import random
@@ -720,6 +721,11 @@ async def _alert_crash_loop_tripped(count: int) -> None:
 # 开局消息发得晚(开局刷屏高峰),常常已超配额把提示吞掉。单机局无 new_game 广播 → 不发教学。
 _pending_tip_keys: set[str] = set()
 
+# 头衔抽取同样先标记(抽取群的计分对局结束,game_over)、等结算广播发完再调度:提示排在结算后面
+_pending_draw_keys: set[str] = set()
+# 已抽过的对局,同一局不重复抽
+_drawn_matches: collections.deque = collections.deque(maxlen=64)
+
 # ─────────────────────────────────────────────────────────────────────────
 # 「带开局私信」游戏白名单 —— 此集合内的游戏在**能主动推送的群**里建房(new_game)时
 # 记入 _pending_dm_warn_keys,建房公告发完后追加一条「主动私信」提示,排队方式同上面的教学提示。
@@ -951,6 +957,43 @@ def _schedule_title_notice(target_id: str, is_uid: bool, uid: str) -> None:
         log.debug(f'调度头衔播报失败: {e}')
 
 
+def _consume_pending_draw(key: str, target_id: str) -> None:
+    """本群刚结束的计分对局打了抽取标记时弹掉并调度抽取;在 per-target Lock 持有期间、结算广播发完之后调用,抽取提示抢同一把锁排在它后面。"""
+    if key in _pending_draw_keys:
+        _pending_draw_keys.discard(key)
+        asyncio.get_running_loop().create_task(_run_title_draws(target_id))
+
+
+def _draw_one(uid: str):
+    """抽一次并给抽中的记审计(重复的写上抽完后的数量),返回 ``titles.draw`` 的结果(在线程池里跑:读写头衔文件、查昵称都是阻塞 I/O)。"""
+    res = titles.draw(uid)
+    if res and res['titles']:
+        got = '、'.join(f'「{t["name"]}」' + (f'×{t["count"]}' if t['count'] > 1 else '') for t in res['titles'])
+        audit.record('title', '抽取头衔', f'{titles.player_label(uid)}：{got}', src=audit.SRC_AUTO)
+    return res
+
+
+async def _run_title_draws(gid: str) -> None:
+    """给这局的第一名(并列都算)各抽一次头衔,每人一条 @ 提示;今日次数用完的不抽也不提示。"""
+    loop = asyncio.get_running_loop()
+    key = helpers.target_key(gid, False)
+    try:
+        mid, winners = await loop.run_in_executor(None, metrics.latest_match_winners, gid)
+        if mid is None or mid in _drawn_matches:
+            return
+        _drawn_matches.append(mid)
+        for uid in winners:
+            res = await loop.run_in_executor(None, _draw_one, uid)
+            if res is None:
+                continue
+            got = '、'.join(t['name'] for t in res['titles'])
+            async with _get_send_lock(key):
+                page_logs.log_outgoing(gid, False, f'[头衔抽取] {uid} ' + (f'抽中 {got}' if got else '已集齐' if res['hit'] else '未抽中'))
+                await _send_text_quota_managed(gid, False, f'<@{uid}>\n{titles.draw_notice(res)}', None)
+    except Exception as e:
+        log.warning(f'头衔抽取失败 ({gid}): {e}')
+
+
 # ──────── 用户信息回调（被 LGTBot 引擎调用，需返回字符串） ─────────────────
 
 def cb_match_event(target_id: str, is_uid: bool, kind: str, game_name: str):
@@ -1064,6 +1107,8 @@ def cb_match_event(target_id: str, is_uid: bool, kind: str, game_name: str):
         game = state.current_game.pop(key, None)
         if kind == 'game_over_unrecorded':
             _pending_unranked[key] = game or ''
+        elif not is_uid and titles.draw_enabled(target_id):
+            _pending_draw_keys.add(key)
         btns = buttons.build_game_over_buttons(
             game, include_record=(kind == 'game_over'),
         )
@@ -1246,6 +1291,7 @@ async def _serialized_text_send(key: str, target_id: str, is_uid: bool,
         await _send_text_quota_managed(target_id, is_uid, msg, extra_buttons)
         _consume_pending_tip(key, target_id, is_uid)
         _consume_pending_dm_warn(key, target_id, is_uid)
+        _consume_pending_draw(key, target_id)
         if title_uid:
             _schedule_title_notice(target_id, is_uid, title_uid)
 
@@ -1578,6 +1624,7 @@ async def _serialized_mixed_send(key: str, target_id: str, is_uid: bool,
         if plain:
             _consume_pending_tip(key, target_id, is_uid)
             _consume_pending_dm_warn(key, target_id, is_uid)
+            _consume_pending_draw(key, target_id)
         if title_uid:
             _schedule_title_notice(target_id, is_uid, title_uid)
 

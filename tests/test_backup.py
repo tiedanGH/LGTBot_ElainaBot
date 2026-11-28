@@ -108,6 +108,9 @@ def test_create_backup_produces_zip_with_expected_content():
     _make_plain_file(titles._colors.path, '[]')
     _make_plain_file(titles._categories.path, '[]')
     _make_plain_file(titles._library.path, '[]')
+    _make_plain_file(titles._sets.path, '[]')
+    _make_plain_file(titles._draw.path, '{}')
+    _make_plain_file(titles._draw_counts.path, '{}')
     # 已停用的私有昵称缓存:文件还留在 data/ 里也不该入包
     _make_dummy_sqlite(os.path.join(boot.DATA_DIR, 'user_cache.db'))
 
@@ -124,10 +127,12 @@ def test_create_backup_produces_zip_with_expected_content():
     assert 'data/config.yaml' in names
     assert 'data/update_notice.txt' in names
     assert 'data/games_disabled.json' in names       # 游戏开关名单
-    assert 'data/titles/titles.json' in names        # 玩家头衔、颜色、分类与头衔库
+    assert 'data/titles/titles.json' in names        # 玩家头衔、颜色、分类、头衔库、套装与系列、抽取配置
     assert 'data/titles/colors.json' in names
     assert 'data/titles/categories.json' in names
     assert 'data/titles/library.json' in names
+    assert 'data/titles/sets.json' in names and 'data/titles/draw.json' in names
+    assert 'data/titles/draw_counts.json' not in names   # 当天的抽取次数不入包
     # user_cache.db 即使源文件存在也不应入包(被 _collect_sources 排除)
     assert 'data/user_cache.db' not in names
 

@@ -1202,3 +1202,40 @@ def query_game_detail(query: str, uid: str = '', gid: str = '',
             except Exception:
                 pass
     return out
+
+
+# ── 头衔抽取:群里刚结束的那局计分对局的第一名 ─────────────────────────────────
+# 引擎写完这局结果才发结算广播,广播发出后这里一定读得到;超过这个秒数的最近一局不认,免得把上一局当成这一局
+LATEST_MATCH_WITHIN = 120
+_LATEST_GROUP_MATCH_SQL = 'SELECT match_id, finish_time FROM match WHERE group_id = ? ORDER BY match_id DESC LIMIT 1'
+_MATCH_WINNERS_SQL = ('SELECT user_id FROM user_with_match WHERE match_id = ? '
+                      'AND rank_score = (SELECT MAX(rank_score) FROM user_with_match WHERE match_id = ?) ORDER BY user_id')
+
+
+def latest_match_winners(gid: str, now: datetime | None = None) -> tuple:
+    """群里刚结束的计分对局 ``(match_id, 第一名的 uid 列表)``,并列第一都算;最近一局不是刚结束的、或查不到时返回 ``(None, [])``。
+
+    只开一次只读连接、两条短查询查完就关:读库期间引擎写不进去(见 _uwm_in 一节)。
+    """
+    if not gid or not os.path.isfile(boot.DB_PATH):
+        return None, []
+    conn = None
+    try:
+        conn = sqlite3.connect(f'file:{boot.DB_PATH}?mode=ro', uri=True, timeout=2.0)
+        row = conn.execute(_LATEST_GROUP_MATCH_SQL, (gid,)).fetchone()
+        if not row:
+            return None, []
+        mid, finish = row
+        try:
+            age = ((now or datetime.now()) - datetime.strptime(str(finish), '%Y-%m-%d %H:%M:%S')).total_seconds()
+        except ValueError:
+            return None, []
+        if abs(age) > LATEST_MATCH_WITHIN:
+            return None, []
+        return int(mid), [str(u) for (u,) in conn.execute(_MATCH_WINNERS_SQL, (mid, mid))]
+    except sqlite3.Error as e:
+        log.warning(f'读取对局结果失败(头衔抽取): {e}')
+        return None, []
+    finally:
+        if conn is not None:
+            conn.close()

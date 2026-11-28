@@ -1145,3 +1145,21 @@ def test_game_detail_player_side_failure_keeps_the_match_side():
     assert gs['trend_weeks'][0] == {'start': gs['trend_weeks'][0]['start'],
                                     'matches': 1, 'players': None}
     assert any('game_players' in e for e in gs['errors'])
+
+
+def test_latest_match_winners_takes_the_group_last_fresh_match_and_ties():
+    """★ 头衔抽取:群里刚结束的那局,rank_score 最大的都算第一(并列都算);太久以前的、别的群的、私信的都不认。"""
+    now = datetime.now()
+    fresh = now.strftime('%Y-%m-%d %H:%M:%S')
+    _make_db([
+        ('五子棋', (now - timedelta(minutes=10)).strftime('%Y-%m-%d %H:%M:%S'), 'G1', [('OLD', 3), ('B', 1)]),
+        ('五子棋', fresh, 'G1', [('A', 4), ('C', 4), ('D', 1)]),          # 三人局 A、C 并列第一
+        ('五子棋', fresh, 'G2', [('E', 3), ('F', 1)]),
+        ('五子棋', fresh, '', [('P', 3), ('Q', 1)]),
+    ])
+    assert metrics.latest_match_winners('G1') == (2, ['A', 'C'])
+    assert metrics.latest_match_winners('G2') == (3, ['E'])
+    assert metrics.latest_match_winners('G9') == (None, [])
+    assert metrics.latest_match_winners('') == (None, [])
+    later = now + timedelta(seconds=metrics.LATEST_MATCH_WITHIN + 5)
+    assert metrics.latest_match_winners('G1', now=later) == (None, [])

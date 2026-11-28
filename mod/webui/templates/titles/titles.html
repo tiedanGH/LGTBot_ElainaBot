@@ -1,9 +1,13 @@
 <div class="titles">
 
-  <!-- ──── 颜色 / 分类:胶囊可同时按两者筛选下方头衔库与玩家,按钮新增 / 编辑;头衔库默认折叠 ──── -->
+  <!-- ──── 颜色 / 分类:胶囊可同时按两者筛选下方头衔库与玩家,按钮新增 / 编辑;头衔库默认折叠,套装 / 系列在里面合成一个胶囊 ──── -->
   <section class="dash-section">
     <div class="dash-section-header">
-      <h2 class="dash-section-title"><svg class="ui-icon title-icon"><use href="#i-title"/></svg><span>头衔系统</span></h2>
+      <div class="titles-head-left">
+        <h2 class="dash-section-title"><svg class="ui-icon title-icon"><use href="#i-title"/></svg><span>头衔系统</span></h2>
+        <button id="titles-draw-open" class="dash-btn dash-btn-small titles-draw-open"><svg class="ui-icon btn-icon"><use href="#i-sparkle"/></svg><span class="btn-label">抽取配置</span></button>
+        <span id="titles-draw-summary" class="titles-draw-summary"></span>
+      </div>
       <div class="dash-section-meta">
         <span class="dash-meta-label">数据目录</span>
         <span id="titles-path" class="dash-meta-value dash-mono">—</span>
@@ -38,6 +42,8 @@
         <div id="titles-lib-actions" class="titles-level-actions">
           <button id="titles-lib-add" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增头衔</span></button>
           <button id="titles-lib-edit" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-edit"/></svg><span class="btn-label">编辑头衔库</span></button>
+          <button id="titles-set-add" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新建套装</span></button>
+          <button id="titles-series-add" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新建系列</span></button>
         </div>
         <!-- 编辑中:顶部也放一组取消 / 保存 -->
         <div id="titles-lib-top-actions" class="titles-level-actions" hidden>
@@ -84,6 +90,9 @@
   <!-- 点玩家昵称时浮在光标上方，显示 OpenID -->
   <div id="titles-pop" class="titles-pop" hidden></div>
 
+  <!-- 悬停套装 / 系列时浮在胶囊上方，列出成员 -->
+  <div id="titles-set-pop" class="titles-set-pop" hidden></div>
+
   <!-- 玩家编辑弹窗:内容由 titles.js 渲染 -->
   <div id="titles-modal-backdrop" class="titles-modal-backdrop" hidden>
     <div id="titles-modal" class="titles-modal" role="dialog" aria-modal="true"></div>
@@ -92,6 +101,16 @@
   <!-- 批量授予弹窗:内容由 titles.js 渲染 -->
   <div id="titles-grant-backdrop" class="titles-modal-backdrop" hidden>
     <div id="titles-grant" class="titles-modal titles-grant" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- 抽取配置弹窗:内容由 titles.js 渲染 -->
+  <div id="titles-draw-backdrop" class="titles-modal-backdrop" hidden>
+    <div id="titles-draw" class="titles-modal titles-draw" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- 套装 / 系列编辑弹窗:内容由 titles.js 渲染 -->
+  <div id="titles-set-backdrop" class="titles-modal-backdrop" hidden>
+    <div id="titles-set" class="titles-modal titles-set" role="dialog" aria-modal="true"></div>
   </div>
 
 </div>

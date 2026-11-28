@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""「头衔系统」面板接口测试 —— 玩家头衔保存 / 删除、按 OpenID 查昵称、按昵称找玩家、刷新、颜色 / 分类 / 头衔库保存、批量授予九条路由与审计。
+"""「头衔系统」面板接口测试 —— 玩家头衔保存 / 删除、按 OpenID 查昵称、按昵称找玩家、刷新、颜色 / 分类 / 头衔库 / 套装与系列 / 抽取配置保存、批量授予十一条路由与审计。
 
 aiohttp 是 webui 的顶层 import,dev 机可能没装 → importorskip 守卫(同 test_webui_pages)。
 """
@@ -28,8 +28,8 @@ def audits():
 def pt(tmp_path, monkeypatch, audits):
     pytest.importorskip('aiohttp')
     from plugins.LGTBot_ElainaBot.mod.webui.pages import titles as page_titles
-    for attr, name, kind in (('_players', 'titles.json', dict), ('_colors', 'colors.json', list),
-                             ('_categories', 'categories.json', list), ('_library', 'library.json', list)):
+    for attr, name, kind in (('_players', 'titles.json', dict), ('_colors', 'colors.json', list), ('_categories', 'categories.json', list),
+                             ('_library', 'library.json', list), ('_sets', 'sets.json', list), ('_draw', 'draw.json', dict)):
         monkeypatch.setattr(titles, attr, titles._JsonFile(str(tmp_path / name), kind))
     monkeypatch.setattr(page_titles.userinfo, 'get_name', lambda uid: {U1: '铁蛋'}.get(uid, ''))
     monkeypatch.setattr(page_titles.userinfo, 'avatar_url', lambda uid: f'https://a/{uid}')
@@ -76,6 +76,11 @@ async def test_save_validates_audits_and_returns_the_whole_payload(pt, audits, t
 
     await pt.save_handler(_Req({'openid': U1, 'titles': [_t('铁蛋', '红'), _t('Ace', '粉')], 'equipped': 'Ace'}))
     assert audits[-1][2] == f'铁蛋 ({U1})：新增 「Ace」；改样式 「铁蛋」；装备 铁蛋 → Ace'
+    resp = await pt.save_handler(_Req({'openid': U1, 'titles': [dict(_t('铁蛋', '红'), count=0)], 'equipped': None}))
+    assert resp.status == 400 and '数量' in _body(resp)['message']
+    body = _body(await pt.save_handler(_Req({'openid': U1, 'titles': [dict(_t('铁蛋', '红'), count=3), _t('Ace', '粉'), dict(_t('Bee', '粉'), count=2)], 'equipped': 'Ace'})))
+    assert body['players'][0]['titles'] == [dict(_t('铁蛋', '红'), count=3), _t('Ace', '粉'), dict(_t('Bee', '粉'), count=2)]
+    assert audits[-1][2] == f'铁蛋 ({U1})：新增 「Bee」 ×2；改数量 「铁蛋」 1 → 3'
     n = len(audits)
     await pt.save_handler(_Req({'openid': U1, 'titles': titles.get(U1)['titles'], 'equipped': 'Ace'}))
     assert len(audits) == n                                      # 没变化不记审计
@@ -103,7 +108,7 @@ async def test_lookup_requires_32_chars_and_list_sorts_named_first(pt):
     assert _body(await pt.lookup_handler(_Req(openid=U2)))['exists'] is True
     body = _body(await pt.list_handler(_Req()))
     assert body['success'] and [p['openid'] for p in body['players']] == [U1, U2]
-    assert body['name_max'] == titles.NAME_MAX_LEN and body['preset_name_max'] == titles.PRESET_NAME_MAX_LEN
+    assert body['name_max'] == titles.NAME_MAX_LEN and body['preset_name_max'] == titles.PRESET_NAME_MAX_LEN and body['count_max'] == titles.COUNT_MAX
     assert body['library'] == []
 
 
@@ -182,6 +187,50 @@ async def test_grant_handler_audits_who_got_it_and_reports_skips(pt, audits):
     n = len(audits)
     body = _body(await pt.grant_handler(_Req({'openids': [U1], 'title': _t('A', '红')})))
     assert body['success'] and body['granted'] == 0 and body['message'] == '所选玩家都已持有这个头衔' and len(audits) == n
+    pt.titles.set_library([dict(_t('星'), orig=''), dict(_t('月'), orig='')])
+    assert pt.titles.set_sets([{'name': '星月', 'kind': 'set', 'titles': ['星', '月']}]) is None
+    body = _body(await pt.grant_handler(_Req({'openids': [U1], 'title': {'set': '星月'}})))
+    assert body['success'] and [t['name'] for t in body['players'][0]['titles']] == ['A', '星', '月']
+    assert audits[-1] == ('title', '批量授予头衔', f'「星月 · 蓝 · 长期」（套装），共 1 人：铁蛋 ({U1})')
+
+
+async def test_sets_handler_saves_and_audits(pt, audits):
+    assert (await pt.sets_handler(_Req(ValueError('x')))).status == 400
+    pt.titles.set_library([dict(_t('A'), orig=''), dict(_t('B'), orig=''), dict(_t('C', '红'), orig='')])
+    resp = await pt.sets_handler(_Req({'sets': [{'name': '星月', 'kind': 'set', 'titles': ['A', 'C']}]}))
+    assert resp.status == 400 and '颜色和分类' in _body(resp)['message'] and audits == []
+    body = _body(await pt.sets_handler(_Req({'sets': [{'name': '星月', 'kind': 'set', 'titles': ['A', 'B']}]})))
+    assert body['success'] and body['sets'] == [{'name': '星月', 'kind': 'set', 'titles': ['A', 'B'], 'color': '蓝', 'category': '长期'}]
+    assert audits[-1] == ('title', '编辑套装与系列', '新增 套装「星月」（A、B）')
+    body = _body(await pt.sets_handler(_Req({'sets': [{'orig': '星月', 'name': '星辰', 'kind': 'series', 'titles': ['A', 'B']}]})))
+    assert audits[-1][2] == '修改 套装「星月」（A、B） → 系列「星辰」（A、B）'
+    n = len(audits)
+    await pt.sets_handler(_Req({'sets': [{'orig': '星辰', 'name': '星辰', 'kind': 'series', 'titles': ['A', 'B']}]}))
+    assert len(audits) == n
+    await pt.sets_handler(_Req({'sets': []}))
+    assert audits[-1][2] == '删除 系列「星辰」（A、B）'
+
+
+async def test_draw_handler_saves_and_audits_as_a_config_change(pt, audits):
+    assert (await pt.draw_handler(_Req(ValueError('x')))).status == 400
+    body = _body(await pt.list_handler(_Req()))
+    assert body['draw'] == titles.draw_config() and body['draw_limit_max'] == titles.DRAW_LIMIT_MAX
+    cfg = dict(body['draw'], colors=[{'color': '蓝', 'percent': 80}, {'color': '紫', 'percent': 30}])
+    resp = await pt.draw_handler(_Req(cfg))
+    assert resp.status == 400 and '100%' in _body(resp)['message'] and audits == []
+    resp = await pt.draw_handler(_Req({k: v for k, v in body['draw'].items() if k != 'repeat'}))
+    assert resp.status == 400 and _body(resp)['message'] == '抽取模式格式错误' and audits == []
+    cfg = dict(body['draw'], daily_limit=5, chance=3, colors=[{'color': '蓝', 'percent': 90}, {'color': '紫', 'percent': 10}], groups=[U1])
+    body = _body(await pt.draw_handler(_Req(cfg)))
+    assert body['success'] and body['draw']['groups'] == [U1] and body['draw']['daily_limit'] == 5
+    assert audits[-1] == ('config', '编辑头衔抽取配置', f'每日上限 3 次 → 5 次；抽取概率 2.5% → 3%；颜色概率 蓝 60% / 紫 30% / 粉 7% / 红 3% → 蓝 90% / 紫 10%；新增抽取群 {U1}')
+    n = len(audits)
+    await pt.draw_handler(_Req(dict(cfg, groups=[U2])))
+    assert len(audits) == n + 1 and audits[-1][2] == f'新增抽取群 {U2}；移除抽取群 {U1}'
+    await pt.draw_handler(_Req(dict(cfg, groups=[U2])))
+    assert len(audits) == n + 1                                  # 没变化不记审计
+    body = _body(await pt.draw_handler(_Req(dict(cfg, groups=[U2], repeat=False))))
+    assert body['draw']['repeat'] is False and audits[-1][2] == '抽取模式 可重复 → 不重复'
 
 
 def test_get_data_is_safe_to_embed(pt, monkeypatch):

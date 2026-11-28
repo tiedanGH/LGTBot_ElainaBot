@@ -35,8 +35,8 @@ HOST = 'A1B2C3D4E5F60718293A4B5C6D7E8F90'
 @pytest.fixture(autouse=True)
 def _titles_files(tmp_path, monkeypatch):
     """每个用例一份独立的数据目录。"""
-    for attr, name, kind in (('_players', 'titles.json', dict), ('_colors', 'colors.json', list),
-                             ('_categories', 'categories.json', list), ('_library', 'library.json', list)):
+    for attr, name, kind in (('_players', 'titles.json', dict), ('_colors', 'colors.json', list), ('_categories', 'categories.json', list),
+                             ('_library', 'library.json', list), ('_sets', 'sets.json', list), ('_draw', 'draw.json', dict)):
         monkeypatch.setattr(titles, attr, titles._JsonFile(str(tmp_path / name), kind))
     callbacks._title_mark.kind = ''
     state.engine_request.uid = ''
@@ -130,7 +130,7 @@ def test_grant_uses_the_library_style_skips_holders_and_equips_first_titles():
     titles.set_record(U1, [_t('铁蛋', '红')], None)                 # 有头衔但没装备:授予后照旧不装备
     titles.set_record(U2, [_t('萌新', '紫')], '萌新')               # 已持有:跳过
     res, err = titles.grant([U1, U2, U3, U3], _t('萌新', '蓝', '活动'))
-    assert err is None and res == {'title': _t('萌新', '紫'), 'custom': False, 'granted': [U1, U3], 'equipped': [U3], 'held': [U2]}
+    assert err is None and res == {'title': _t('萌新', '紫'), 'kind': 'title', 'custom': False, 'granted': [U1, U3], 'equipped': [U3], 'held': [U2]}
     assert titles.get(U1) == {'titles': [_t('铁蛋', '红'), _t('萌新', '紫')], 'equipped': None}
     assert titles.get(U3) == {'titles': [_t('萌新', '紫')], 'equipped': '萌新'}
     res, err = titles.grant([U1], _t(' 限定 ', '粉'))
@@ -459,6 +459,25 @@ async def test_my_titles_switch_to_five_columns_from_fifteen_titles(renders):
     assert [c['cols'] for c in renders] == [3, 5]
 
 
+async def test_sets_show_as_one_cell_in_the_list_and_tag_their_members_in_mine(renders):
+    """头衔列表里套装 / 系列合成一格放在第一个成员的位置,左上角写「套装 N个」或「系列 已收集 / 总数」,持有任一成员就点亮、装备着成员就标装备中,整套都有的套装写套数;我的头衔里成员各自一格,挂上套装 / 系列名,重复的写数量。"""
+    titles.set_categories(_rows('category') + [{'name': '活动'}])
+    titles.set_library([_lib('A'), _lib('B'), _lib('C'), _lib('X', '红'), _lib('E', category='活动'), _lib('F', category='活动'), _lib('G', category='活动')])
+    assert titles.set_sets([{'name': '星月', 'kind': 'set', 'titles': ['A', 'B']}, {'name': '浪花', 'kind': 'series', 'titles': ['E', 'F', 'G']}]) is None
+    titles.set_record(U1, [_t('A'), _t('F', category='活动')], 'F')
+    await _send('头衔 列表')
+    secs = dict(renders[-1]['sections'])
+    assert [(c['name'], c['owned'], c['equipped'], c['tag'], c['count']) for c in secs['长期']] == [('X', False, False, '', 0), ('星月', True, False, '套装 2个', 0), ('C', False, False, '', 0)]
+    assert [(c['name'], c['owned'], c['equipped'], c['tag'], c['count']) for c in secs['活动']] == [('浪花', True, True, '系列 1 / 3', 0)]
+    await _send('头衔 我的')
+    assert [(c['name'], c['index'], c['tag']) for _label, cells in renders[-1]['sections'] for c in cells] == [('A', 1, '星月'), ('F', 2, '浪花')]
+    titles.set_record(U1, [dict(_t('A'), count=3), dict(_t('B'), count=2), dict(_t('F', category='活动'), count=2)], 'F')
+    await _send('头衔 列表')
+    assert [(c['name'], c['count']) for c in dict(renders[-1]['sections'])['长期']] == [('X', 0), ('星月', 2), ('C', 0)]      # 套数取成员里最少的
+    await _send('头衔 我的')
+    assert [(c['name'], c['tag'], c['count']) for _label, cells in renders[-1]['sections'] for c in cells] == [('A', '星月', 3), ('B', '星月', 2), ('F', '浪花', 2)]
+
+
 async def test_title_list_groups_by_category_in_five_columns_without_labels(renders):
     assert (await _call('头衔 列表')).endswith('头衔库里还没有头衔')
     titles.set_categories(_rows('category') + [{'name': '活动'}])
@@ -509,12 +528,15 @@ def test_title_image_renders_grids_with_and_without_labels():
     size = lambda png: Image.open(BytesIO(png)).size
     cell = {'name': '一个很长很长的头衔名字', 'hex': '#FF8C00', 'owned': True, 'equipped': True, 'index': 0, 'label': ''}
     faded = dict(cell, name='未持有', owned=False, equipped=False)
-    w, h = size(ti.render('头衔列表', '已收集 1 / 6', [('限定', [cell]), ('长期', [cell] + [faded] * 5), ('空', [])], '底部提示', 5))
+    w, h = size(ti.render('头衔列表', '已收集 1 / 6', [('限定', [cell]), ('长期', [cell] + [faded] * 4 + [dict(cell, tag='套装 2个', count=2)]), ('空', [])], '底部提示', 5))
     section = ti.GAP + 58                                           # 小节间距 + 小标题
     assert w == ti.width(5) == 1400 and h == 40 + 124 + (section + ti.CELL_H) + (section + 2 * ti.CELL_H + ti.GAP) + 20 + 56 + 40
     labeled = [('限定', [dict(cell, index=1, label='长期')])]
     w, h = size(ti.render('我的头衔', '', labeled, '底部提示', 3))
     assert w == ti.width(3) == 1080 and h == 40 + 124 + section + ti.CELL_H_LABEL + 20 + 56 + 40
+    # 带分类的格子里有套装 / 系列标签:格子加高,标签单独占名字上方一行
+    tagged = [('已收集', [dict(cell, index=1, label='长期', tag='星月', count=3), dict(cell, index=2, label='长期')])]
+    assert size(ti.render('我的头衔', '', tagged, '底部提示', 3)) == (w, 40 + 124 + section + ti.CELL_H_TAG + 20 + 56 + 40)
     # 一个格子都没有:正文画提示框;有格子时提示不占地方
     assert size(ti.render('我的头衔', '', [('限定', []), ('已收集', [])], '底部提示', 3, empty='您还没有头衔')) == (1080, 40 + 124 + ti.GAP + ti.EMPTY_H + 20 + 56 + 40)
     assert size(ti.render('我的头衔', '', labeled, '底部提示', 3, empty='您还没有头衔')) == (w, h)

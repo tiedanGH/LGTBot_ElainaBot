@@ -1,11 +1,11 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""「头衔系统」标签 —— 颜色、分类与头衔库的新增 / 编辑 / 排序,全部玩家持有的头衔与当前装备的查看、编辑、装备与删除,头衔批量授予。
+"""「头衔系统」标签 —— 颜色、分类与头衔库的新增 / 编辑 / 排序,套装与系列,头衔抽取配置,全部玩家持有的头衔与当前装备的查看、编辑、装备与删除,头衔批量授予。
 
 Python 侧职责:
   · ``TAB_HTML`` / ``TAB_CSS`` / ``TAB_JS`` 从 ``templates/titles/`` 加载
   · ``get_data()`` 首屏 payload(颜色 + 分类 + 头衔库 + 全部玩家记录,昵称 / 头像经 userinfo 门面查)
-  · ``list`` / ``lookup`` / ``search`` / ``save`` / ``delete`` / ``colors`` / ``categories`` / ``library`` / ``grant`` 九条真路由(``*_handler``);改动类接口都回完整 payload,前端整页重绘
+  · ``list`` / ``lookup`` / ``search`` / ``save`` / ``delete`` / ``colors`` / ``categories`` / ``library`` / ``grant`` / ``sets`` / ``draw`` 十一条真路由(``*_handler``);改动类接口都回完整 payload,前端整页重绘
 
 数据读写与校验都在 ``users.titles``,这里只做请求解析、审计与组装。
 """
@@ -44,7 +44,11 @@ def _payload() -> dict:
         'colors': titles.colors(),
         'categories': titles.categories(),
         'library': titles.library(),
+        'sets': titles.sets(),
+        'draw': titles.draw_config(),
+        'draw_limit_max': titles.DRAW_LIMIT_MAX,
         'name_max': titles.NAME_MAX_LEN,
+        'count_max': titles.COUNT_MAX,
         'preset_name_max': titles.PRESET_NAME_MAX_LEN,
         'players': players,
         'path': titles.data_dir(),
@@ -63,12 +67,14 @@ def _join(label: str, items: list) -> str:
 
 
 def _diff(before: dict | None, after: dict | None) -> str:
-    """头衔审计详情:新增 / 移除 / 改颜色分类的头衔与装备变化;改名记作移除旧名、新增新名。"""
+    """头衔审计详情:新增 / 移除 / 改颜色分类 / 改数量的头衔与装备变化;改名记作移除旧名、新增新名。"""
     b = {t['name']: t for t in (before or {}).get('titles', [])}
     a = {t['name']: t for t in (after or {}).get('titles', [])}
-    parts = [_join('新增', [f'「{n}」' for n in a if n not in b]),
-             _join('移除', [f'「{n}」' for n in b if n not in a]),
-             _join('改样式', [f'「{n}」' for n in a if n in b and a[n] != b[n]])]
+    n = lambda t: t.get('count', 1)
+    parts = [_join('新增', [f'「{k}」' + (f' ×{n(a[k])}' if n(a[k]) > 1 else '') for k in a if k not in b]),
+             _join('移除', [f'「{k}」' for k in b if k not in a]),
+             _join('改样式', [f'「{k}」' for k in a if k in b and (a[k]['color'], a[k]['category']) != (b[k]['color'], b[k]['category'])]),
+             _join('改数量', [f'「{k}」 {n(b[k])} → {n(a[k])}' for k in a if k in b and n(a[k]) != n(b[k])])]
     eb, ea = (before or {}).get('equipped'), (after or {}).get('equipped')
     if eb != ea:
         parts.append(f'装备 {eb or "无"} → {ea or "无"}')
@@ -103,6 +109,32 @@ def _library_diff(before: list, rows: list) -> str:
     parts = [_join('新增', [_title_label(t) for o, t in pairs if o not in b]),
              _join('删除', [_title_label(t) for n, t in b.items() if n not in origs]),
              _join('修改', [f'{_title_label(b[o])} → {_title_label(t)}' for o, t in pairs if o in b and b[o] != t])]
+    return '；'.join(p for p in parts if p) or '无变化'
+
+
+def _set_label(s: dict) -> str:
+    return f'{titles.SET_KINDS[s["kind"]]}「{s["name"]}」（{"、".join(s["titles"])}）'
+
+
+def _sets_diff(before: list, rows: list) -> str:
+    """套装 / 系列审计详情:新增 / 删除 / 修改;``rows`` 是已通过校验的请求行(``orig`` 为原名,新增的为空)。"""
+    b = {s['name']: {'name': s['name'], 'kind': s['kind'], 'titles': s['titles']} for s in before}
+    pairs = [(r.get('orig') or '', {'name': r['name'].strip(), 'kind': r['kind'], 'titles': list(r['titles'])}) for r in rows]
+    origs = {o for o, _ in pairs}
+    parts = [_join('新增', [_set_label(s) for o, s in pairs if o not in b]),
+             _join('删除', [_set_label(s) for n, s in b.items() if n not in origs]),
+             _join('修改', [f'{_set_label(b[o])} → {_set_label(s)}' for o, s in pairs if o in b and b[o] != s])]
+    return '；'.join(p for p in parts if p) or '无变化'
+
+
+def _draw_diff(before: dict, after: dict) -> str:
+    """抽取配置审计详情:改了的项写「旧 → 新」,抽取群写新增 / 移除了哪些。"""
+    colors = lambda cs: ' / '.join(f'{c["color"]} {c["percent"]:g}%' for c in cs)
+    items = (('daily_limit', '每日上限', lambda v: f'{v} 次'), ('repeat', '抽取模式', lambda v: '可重复' if v else '不重复'), ('chance', '抽取概率', lambda v: f'{v:g}%'),
+             ('event_chance', '活动池概率', lambda v: f'{v:g}%'), ('colors', '颜色概率', colors))
+    parts = [f'{label} {fmt(before[k])} → {fmt(after[k])}' for k, label, fmt in items if before[k] != after[k]]
+    parts += [_join('新增抽取群', [g for g in after['groups'] if g not in before['groups']]),
+              _join('移除抽取群', [g for g in before['groups'] if g not in after['groups']])]
     return '；'.join(p for p in parts if p) or '无变化'
 
 
@@ -144,7 +176,7 @@ async def search_handler(request) -> 'web.Response':
 
 
 async def save_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/titles/save`` body ``{openid, titles: [{name, color, category}], equipped}``。
+    """``POST /api/ext/lgtbot/titles/save`` body ``{openid, titles: [{name, color, category, count?}], equipped}``。
 
     整份覆盖该玩家持有的头衔与当前装备,头衔清空等于删除记录;校验不过时原样回 ``titles.set_record`` 的原因,不写盘;内容没变不记审计。
     """
@@ -216,8 +248,39 @@ async def library_handler(request) -> 'web.Response':
     return web.json_response({'success': True, 'message': '头衔库已保存', **_payload()})
 
 
+async def sets_handler(request) -> 'web.Response':
+    """``POST /api/ext/lgtbot/titles/sets`` body ``{sets: [{orig?, name, kind, titles}]}`` —— 整份覆盖套装 / 系列,不带 orig 的行是新增;内容没变不记审计。"""
+    body = await _json_body(request)
+    if body is None:
+        return _fail('请求体不是 JSON 对象')
+    rows = body.get('sets')
+    before = titles.sets()
+    err = titles.set_sets(rows)
+    if err:
+        return _fail(err)
+    diff = _sets_diff(before, rows)
+    if diff != '无变化':
+        audit.record('title', '编辑套装与系列', diff)
+    return web.json_response({'success': True, 'message': '套装与系列已保存', **_payload()})
+
+
+async def draw_handler(request) -> 'web.Response':
+    """``POST /api/ext/lgtbot/titles/draw`` body ``{daily_limit, repeat, chance, event_chance, colors: [{color, percent}], groups}`` —— 保存头衔抽取配置,改动记入审计的配置变更。"""
+    body = await _json_body(request)
+    if body is None:
+        return _fail('请求体不是 JSON 对象')
+    before = titles.draw_config()
+    err = titles.set_draw_config(body)
+    if err:
+        return _fail(err)
+    diff = _draw_diff(before, titles.draw_config())
+    if diff != '无变化':
+        audit.record('config', '编辑头衔抽取配置', diff)
+    return web.json_response({'success': True, 'message': '抽取配置已保存', **_payload()})
+
+
 async def grant_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/titles/grant`` body ``{openids: [...], title: {name, color, category}}`` —— 把一个头衔批量授予多位玩家;与头衔库同名的按库内头衔发放,已持有的跳过,原本没有头衔的顺带装备。"""
+    """``POST /api/ext/lgtbot/titles/grant`` body ``{openids: [...], title: {name, color, category} | {set: 套装名}}`` —— 把一个头衔或一整套套装批量授予多位玩家;与头衔库同名的按库内头衔发放,已持有的跳过,原本没有头衔的顺带装备。"""
     body = await _json_body(request)
     if body is None:
         return _fail('请求体不是 JSON 对象')
@@ -226,7 +289,8 @@ async def grant_handler(request) -> 'web.Response':
         return _fail(err)
     granted, equipped, held = res['granted'], res['equipped'], res['held']
     if granted:
-        detail = f'{_title_label(res["title"])}{"（限定）" if res["custom"] else ""}，共 {len(granted)} 人：' + '、'.join(titles.player_label(u) for u in granted)
+        kind = '（限定）' if res['custom'] else '（套装）' if res['kind'] == 'set' else ''
+        detail = f'{_title_label(res["title"])}{kind}，共 {len(granted)} 人：' + '、'.join(titles.player_label(u) for u in granted)
         if equipped:
             detail += f'；其中 {len(equipped)} 人没有头衔，已自动装备'
         if held:
