@@ -65,9 +65,9 @@ function crashApplyData(data) {
   crashApplyRestart(data.restart);
   const body = document.getElementById('crash-table-body');
   const dumps = data.dumps || [];
-  /* 标题后的数量括号(必须在 dumps 声明之后 —— const 有 TDZ) */
+  /* 标题旁的数量(必须在 dumps 声明之后 —— const 有 TDZ) */
   const cntBadge = document.getElementById('crash-count-badge');
-  if (cntBadge) cntBadge.textContent = dumps.length ? ' (' + dumps.length + ')' : '';
+  if (cntBadge) cntBadge.textContent = dumps.length;
   if (!dumps.length) {
     body.innerHTML = '<tr class="crash-empty"><td colspan="8">' +
       '暂无崩溃转储 —— 引擎最近未发生过 SIGSEGV / SIGBUS / SIGABRT</td></tr>';
@@ -157,7 +157,7 @@ function coreApplyData(data) {
   /* core 文件合计超阈值 → 本标签亮「清理」(core 动辄上百 MB,是这里的占用大头) */
   setTabCleanBadge('crash-clean-badge', data.core_bytes);
   const badge = document.getElementById('crash-core-badge');
-  if (badge) badge.textContent = cores.length ? ' (' + cores.length + ')' : '';
+  if (badge) badge.textContent = cores.length;
   const body = document.getElementById('crash-core-body');
   if (!body) return;
   if (!cores.length) {

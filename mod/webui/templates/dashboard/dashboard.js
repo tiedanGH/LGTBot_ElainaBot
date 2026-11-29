@@ -128,7 +128,7 @@ function dashRenderMatches(data) {
   dashLastRooms = {matches: data.matches || [], waiting: data.waiting || []};
   const matches = dashLastRooms.matches;
   const waiting = dashLastRooms.waiting;
-  if (countEl) countEl.textContent = matches.length ? ' (' + matches.length + ')' : '';
+  if (countEl) countEl.textContent = matches.length;
   dashApplyWaitingToggle(waiting.length);
 
   const rows = matches.map(m => dashRoomRow(m, false));

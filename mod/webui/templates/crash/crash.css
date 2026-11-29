@@ -69,8 +69,6 @@
 .crash-sig.misc { background: var(--tag-bg); color: var(--tag-text); }
 
 /* ──── 游戏崩溃 core 区(结构与转储列表同款,尾部两列换成崩溃模块 / 游戏) ──── */
-/* 标题后的数量括号 —— 转储列表与游戏 core 两个标题共用 */
-.crash-title-badge { font-size: 13px; font-weight: 600; color: var(--text-muted); }
 .crash-col-mod { white-space: nowrap; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 .crash-col-mod .dash-mono { color: var(--text-muted); }
 .crash-col-game { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

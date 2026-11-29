@@ -242,9 +242,11 @@ def test_draw_remaining_counts_down_and_is_none_while_draws_are_off(monkeypatch)
 def test_draw_rules_list_chances_colours_and_groups():
     assert titles.draw_rules(G1) == '当前未开启头衔抽取'                  # 默认没有抽取群
     _config(groups=[G1, G2], colors=[{'color': '蓝', 'percent': 90}, {'color': '紫', 'percent': 10}])
-    assert titles.draw_rules(G1).split('\n') == ['每日上限：3（仅计分胜利）', '抽取概率：2.5%', '活动池概率：60%',
+    assert titles.draw_rules(G1).split('\n') == ['每日上限：3（仅计分胜利）', '抽取模式：可重复', '抽取概率：2.5%', '活动池概率：60%',
                                                  '颜色概率：$\\textcolor{#2980B9}{\\text{蓝}}$ 90%、$\\textcolor{#8E44AD}{\\text{紫}}$ 10%', '抽取群：2 个（包括本群）']
     assert titles.draw_rules(U1).endswith('抽取群：2 个（本群不能抽取）') and titles.draw_rules('').endswith('抽取群：2 个（私信不能抽取）')
+    _config(groups=[G1, G2], repeat=False)
+    assert titles.draw_rules(G1).split('\n')[1] == '抽取模式：不重复'
     _config(groups=[G1, G2], chance=0)
     assert titles.draw_rules(G1) == '当前未开启头衔抽取'
 

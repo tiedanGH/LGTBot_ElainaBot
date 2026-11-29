@@ -63,7 +63,7 @@ function backupApplyData(data) {
   if (backups.length > 0) {
     const latest = backups[0];
     document.getElementById('backup-latest-time').textContent = backupFmtRelative(latest.mtime_ts);
-    document.getElementById('backup-latest-meta').textContent = backupFmtBytes(latest.size_bytes) + ' · ' + latest.name;
+    document.getElementById('backup-latest-meta').textContent = '占用 ' + backupFmtBytes(latest.size_bytes);
   } else {
     document.getElementById('backup-latest-time').textContent = '（从未备份）';
     document.getElementById('backup-latest-meta').textContent = '点「立即备份」开始';
@@ -72,6 +72,7 @@ function backupApplyData(data) {
   document.getElementById('backup-total-count').textContent = backups.length;
   document.getElementById('backup-total-meta').textContent = '保留上限 ' + (data.retention_count || 7);
   document.getElementById('backup-total-size').textContent = backupFmtBytes(data.total_size_bytes || 0);
+  document.getElementById('backup-total-avg').textContent = backups.length ? '平均占用 ' + backupFmtBytes(Math.round((data.total_size_bytes || 0) / backups.length)) : '—';
   document.getElementById('backup-auto-interval').textContent = data.auto_backup || '—';
 
   /* 备份列表表格 */

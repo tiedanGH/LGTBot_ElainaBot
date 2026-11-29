@@ -48,23 +48,25 @@
 }
 [data-cat="build"]   { --cat: #b3600c; --cat-solid: #a9590a; }
 [data-cat="backup"]  { --cat: #0e7a68; --cat-solid: #0c6d5d; }
-[data-cat="cache"]   { --cat: #1f74b8; --cat-solid: #1b68a6; }
+[data-cat="cache"]   { --cat: #658a0f; --cat-solid: #5b7c0e; }
 [data-cat="title"]   { --cat: #c48c00; --cat-solid: #b88300; }
 [data-cat="update"]  { --cat: #1c8043; --cat-solid: #17713a; }
 [data-cat="config"]  { --cat: #6046c4; --cat-solid: #5940b4; }
 [data-cat="restart"] { --cat: #b83a3a; --cat-solid: #a83434; }
 [data-cat="bind"]    { --cat: #a53f92; --cat-solid: #953984; }
 [data-cat="match"]   { --cat: #8a6c07; --cat-solid: #7d6106; }
+[data-cat="schedule"] { --cat: #1f74b8; --cat-solid: #1b68a6; }
 /* 深色主题只提亮描边色 */
 html[data-theme="dark"] [data-cat="build"]   { --cat: #e59a4e; }
 html[data-theme="dark"] [data-cat="backup"]  { --cat: #43c8ad; }
-html[data-theme="dark"] [data-cat="cache"]   { --cat: #6ab8ec; }
+html[data-theme="dark"] [data-cat="cache"]   { --cat: #b3d369; }
 html[data-theme="dark"] [data-cat="title"]   { --cat: #ffc72c; }
 html[data-theme="dark"] [data-cat="update"]  { --cat: #52c47a; }
 html[data-theme="dark"] [data-cat="config"]  { --cat: #a294f2; }
 html[data-theme="dark"] [data-cat="restart"] { --cat: #ef8383; }
 html[data-theme="dark"] [data-cat="bind"]    { --cat: #e18ad0; }
 html[data-theme="dark"] [data-cat="match"]   { --cat: #d6bb44; }
+html[data-theme="dark"] [data-cat="schedule"] { --cat: #6ab8ec; }
 
 .audit-chip {
   padding: 4px 10px; border-radius: 14px; font-size: 12px; cursor: pointer;

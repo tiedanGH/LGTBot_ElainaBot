@@ -236,6 +236,12 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
   margin: 0 0 12px 0;
   display: inline-flex; align-items: center; gap: 7px;
 }
+/* 区块标题旁的数量胶囊;数据到之前为空,不占位 */
+.title-count {
+  margin-left: 2px; padding: 0 8px; border-radius: 10px; font-size: 12px; font-weight: 600;
+  background: var(--tag-bg); color: var(--tag-text);
+}
+.title-count:empty { display: none; }
 .dash-section-header {
   display: flex; align-items: center; justify-content: space-between;
   margin-bottom: 12px; gap: 12px; flex-wrap: wrap;

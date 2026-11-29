@@ -21,7 +21,7 @@ from . import metrics, stats_image
 log = get_logger(PLUGIN, 'LGTBot')
 
 # 订阅推送正文上方的标题,与正文之间空一行
-PUSH_HEADER = '> 🔔 订阅推送：本群今日数据统计'
+PUSH_HEADER = '> 🔔 定时推送：本群今日数据统计'
 
 
 def _text(g: dict, elapsed: int) -> str:

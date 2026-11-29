@@ -103,7 +103,6 @@
   gap: 12px; flex-wrap: wrap;
 }
 .dash-matches-head .dash-section-title { margin: 0; }
-.dash-matches-count { color: var(--text-muted); font-size: 13px; font-weight: 400; }
 /* 实时刷新指示(无刷新按钮,每几秒自动拉取);呼吸动画提示「活着」 */
 .dash-matches-live {
   color: var(--in); font-size: 12px; font-weight: 400; white-space: nowrap;

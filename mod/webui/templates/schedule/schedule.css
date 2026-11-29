@@ -9,11 +9,6 @@
 .sched-msg:empty { display: none; }
 .sched-hint { margin: 8px 0 0; font-size: 12px; color: var(--text-muted); line-height: 1.6; }
 
-.sched-count {
-  margin-left: 2px; padding: 0 8px; border-radius: 10px; font-size: 12px; font-weight: 600;
-  background: var(--tag-bg); color: var(--tag-text);
-}
-
 .sched-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 /* 状态列比名称列分得多:上次执行的说明较长,不折行时各行同高 */
 .sched-row {
