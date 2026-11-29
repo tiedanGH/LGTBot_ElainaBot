@@ -20,7 +20,7 @@ import zipfile
 
 import pytest
 
-_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 _PACK = os.path.join(_REPO, 'tools', 'pack_prebuilt.sh')
 _CHECK = os.path.join(_REPO, 'tools', 'check_prebuilt.py')
 _REPROC_LIB = os.path.join('build', 'lgtbot', 'bot_core', 'reproc', 'reproc', 'lib')

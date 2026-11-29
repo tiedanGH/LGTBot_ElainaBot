@@ -470,8 +470,7 @@ def test_extract_and_swap_success_discards_stale_pending(tmp_path):
 
 def _trim_tool():
     import importlib.util
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        'tools', 'trim_prebuilt_release.py')
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tools', 'trim_prebuilt_release.py')
     spec = importlib.util.spec_from_file_location('trim_prebuilt_release', path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

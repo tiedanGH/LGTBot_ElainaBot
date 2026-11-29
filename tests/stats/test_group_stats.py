@@ -19,7 +19,7 @@ from plugins.LGTBot_ElainaBot.mod import boot, callbacks, dispatcher, helpers
 from plugins.LGTBot_ElainaBot.mod.messaging import buttons
 from plugins.LGTBot_ElainaBot.mod.ops import scheduler
 from plugins.LGTBot_ElainaBot.mod.stats import group_report, metrics, stats_image
-from plugins.LGTBot_ElainaBot.tests.test_metrics import _make_db
+from plugins.LGTBot_ElainaBot.tests.stats.test_metrics import _make_db
 
 GID = 'G_STATS'
 
