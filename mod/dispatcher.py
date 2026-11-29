@@ -717,7 +717,7 @@ async def lgtbot_more_features(event, match):
         '\n'
         f'{buttons.cmd_input("/排行大图 本群", "🏆 本群排行")} | {buttons.cmd_input("/战绩", "📊 我的战绩")}\n'
         f'{buttons.cmd_input("/随机游戏", "🎲 随机游戏")} | {buttons.cmd_input("/规则", "📖 查询规则")}\n'
-        f'{buttons.cmd_input("头衔", "🏅 头衔系统")} | {buttons.cmd_input("/游戏信息", "🏠 本群房间")}\n'
+        f'{buttons.cmd_input("/头衔", "🏅 头衔系统")} | {buttons.cmd_input("/游戏信息", "🏠 本群房间")}\n'
     )
     await event.reply(md, buttons=buttons.build_more_features_buttons())
 
@@ -1053,7 +1053,7 @@ async def _reply_group_stats(event) -> None:
     """「数据统计群」:本群今日统计,版式与订阅推送相同(group_report);私信里没有群,直接提示。"""
     gid = event.group_id or ''
     if not (event.is_group and gid):
-        await event.reply('❌ 请在群聊中使用「数据统计群」')
+        await event.reply('❌ 请在群聊中使用此指令')
         return
     md = await group_report.markdown(gid)
     await event.reply(_with_at(_at(event), md or '❌ 数据统计暂不可用，请稍后再试'))
@@ -1382,18 +1382,18 @@ def _stats_sub_denied(event, gid: str) -> str:
     if not (event.is_group and gid):
         return '❌ 请在群聊中使用此指令'
     if (getattr(event, 'member_role', '') or '') not in _GROUP_ADMIN_ROLES:
-        return '❌ 仅群主 / 群管理员可以设置本群的统计订阅'
+        return '❌ 仅群主 / 管理员可设置本群的统计订阅'
     return ''
 
 
 @handler(_P_SUBSCRIBE,
          name='订阅统计',
-         desc='群主 / 群管理员订阅本群每日数据统计推送（需开启主动消息权限），可指定时间（默认 23:00）',
+         desc='群主 / 管理员订阅本群每日数据统计推送（需主动权限），可指定时间（默认 23:00）',
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS)
 async def lgtbot_subscribe_stats(event, match):
-    """「订阅统计 [HH:MM]」:订阅本群每日数据统计,已订阅时改推送时间;没开主动推送权限的群不能订阅。回复里的时间是规整过的 HH:MM,不回显原文。"""
+    """「订阅统计 [HH:MM]」:订阅本群每日数据统计,已订阅时改推送时间;没开主动推送权限的群不能订阅。"""
     if helpers.is_foreign_event(event):
         return
     gid = event.group_id or ''
@@ -1407,7 +1407,7 @@ async def lgtbot_subscribe_stats(event, match):
     arg = ((match.group(1) or '') if match else '').strip()
     hhmm = scheduler.parse_hhmm(arg) if arg else scheduler.SUB_DEFAULT_TIME
     if hhmm is None:
-        await event.reply(_with_at(_at(event), '❌ 时间格式应为 HH:MM，例如：订阅统计 22:30'))
+        await event.reply(_with_at(_at(event), '❌ 时间格式应为 HH:MM，例如：订阅统计 23:00'))
         return
     new = scheduler.subscribe(gid, hhmm, event.user_id or '')
     audit.record('schedule', '订阅统计' if new else '修改订阅时间', f'群 {gid}，每天 {hhmm}', src=audit.SRC_CMD)
@@ -1416,7 +1416,7 @@ async def lgtbot_subscribe_stats(event, match):
 
 @handler(_P_UNSUBSCRIBE,
          name='取消订阅',
-         desc='群主 / 群管理员取消本群每日数据统计推送',
+         desc='群主 / 管理员取消本群每日数据统计推送',
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS)
@@ -1430,7 +1430,7 @@ async def lgtbot_unsubscribe_stats(event, match):
         await event.reply(_with_at(_at(event), err))
         return
     if not scheduler.unsubscribe(gid):
-        await event.reply(_with_at(_at(event), '本群尚未订阅数据统计'))
+        await event.reply(_with_at(_at(event), '⚠️ 本群尚未订阅数据统计'))
         return
     audit.record('schedule', '取消订阅统计', f'群 {gid}', src=audit.SRC_CMD)
     await event.reply(_with_at(_at(event), '✅ 已取消订阅本群数据统计'))

@@ -115,7 +115,7 @@ async def test_push_reports_rejection_and_unavailable_stats(monkeypatch):
     monkeypatch.setattr(group_report, 'markdown', AsyncMock(return_value='MD'))
     monkeypatch.setattr(callbacks, 'push_route', lambda gid: (_sender(ok=False), {}))
     ok, detail = await group_report.push(GID)
-    assert ok is False and '40054005' in detail and '主动消息权限' in detail
+    assert ok is False and '40054005' in detail and '主动权限' in detail
     monkeypatch.setattr(group_report, 'markdown', AsyncMock(return_value=None))
     assert await group_report.push(GID) == (False, '数据统计暂不可用')
 
@@ -191,7 +191,7 @@ async def test_group_stats_command_replies_with_the_report(monkeypatch):
     group_report.markdown.assert_awaited_once_with(GID)
     dm = _event(is_group=False)
     await dispatcher.lgtbot_data_stats(dm, _match('群'))
-    assert _reply(dm) == '❌ 请在群聊中使用「数据统计群」'
+    assert _reply(dm) == '❌ 请在群聊中使用此指令'
 
 
 def test_subscription_command_patterns():
@@ -212,7 +212,7 @@ async def test_only_group_owner_and_admins_can_subscribe(monkeypatch, role, uid,
     ev = _event(role=role, uid=uid)
     await dispatcher.lgtbot_subscribe_stats(ev, _match())
     assert (scheduler.subscription(GID) is not None) is allowed
-    assert _reply(ev).split('\n')[1].startswith('✅' if allowed else '❌ 仅群主 / 群管理员')
+    assert _reply(ev).split('\n')[1].startswith('✅' if allowed else '❌ 仅群主 / 管理员')
 
 
 async def test_subscribe_defaults_to_23_and_changes_time(monkeypatch):
@@ -224,7 +224,7 @@ async def test_subscribe_defaults_to_23_and_changes_time(monkeypatch):
     await dispatcher.lgtbot_subscribe_stats(ev, _match('7：05'))
     assert scheduler.subscription(GID)['time'] == '07:05' and '改为每天 07:05' in _reply(ev)
     await dispatcher.lgtbot_subscribe_stats(ev, _match('明晚'))
-    assert _reply(ev).endswith('❌ 时间格式应为 HH:MM，例如：订阅统计 22:30') and '明晚' not in _reply(ev)
+    assert _reply(ev).endswith('❌ 时间格式应为 HH:MM，例如：订阅统计 23:00') and '明晚' not in _reply(ev)
     assert scheduler.subscription(GID)['time'] == '07:05'
 
 

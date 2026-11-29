@@ -44,12 +44,9 @@ def _at(hhmm: str, days: int = 0) -> float:
 
 
 def _write(system: dict, runs: dict | None = None) -> None:
-    """改系统任务设置;动了开关或时间就带上一个很早的变更时刻(只有改过的开关 / 时间才会存下来),不影响触发判定。"""
     data = scheduler._read()
     for jid, item in system.items():
         data['system'][jid].update(item)
-        if 'enabled' in item or 'time' in item:
-            data['system'][jid]['updated_at'] = 1.0
     data['runs'] = runs or {}
     with scheduler._lock():
         scheduler._save_unlocked(data)
@@ -113,22 +110,19 @@ def test_update_system_validates_and_keeps_bad_input_off_disk():
     assert scheduler._read()['system']['cache_cleanup']['caches'] == ['avatar', 'match']
 
 
-def test_defaults_and_settings_only_store_what_was_changed():
-    """★ 两个清理任务默认开启、默认只清图片和赛况;存盘只留改过的值,没改过的开关 / 时间跟随默认值(旧文件里按旧默认存下的也是)。"""
+def test_saved_settings_never_follow_later_default_changes(monkeypatch):
+    """★ 三个任务默认都开启,缓存清理默认只清图片和赛况,两个清理都保留 7 天;存下的设置原样沿用,缺的项才取默认值;写盘时全部设置一并写下,之后默认值再变也不影响。"""
     system = scheduler._read()['system']
     assert [system[j]['enabled'] for j in ('backup', 'cache_cleanup', 'core_cleanup')] == [True, True, True]
-    assert system['cache_cleanup']['caches'] == ['gen', 'match']
+    assert (system['cache_cleanup']['caches'], system['cache_cleanup']['keep_days'], system['core_cleanup']['keep_days']) == (['gen', 'match'], 7, 7)
     with open(scheduler.SCHEDULE_PATH, 'w', encoding='utf-8') as f:
-        json.dump({'system': {'cache_cleanup': {'enabled': False, 'time': '04:00', 'updated_at': 0, 'keep_days': 7}}}, f)
+        json.dump({'system': {'cache_cleanup': {'enabled': False, 'time': '04:00', 'updated_at': 0}}}, f)
     item = scheduler._read()['system']['cache_cleanup']
-    assert (item['enabled'], item['time'], item['keep_days']) == (True, '03:00', 7)
-    assert scheduler.update_system('core_cleanup', keep_days=5) is None
+    assert (item['enabled'], item['time'], item['keep_days']) == (False, '04:00', 7)
     assert scheduler.update_system('backup', enabled=False) is None
-    with open(scheduler.SCHEDULE_PATH, encoding='utf-8') as f:
-        stored = json.load(f)['system']
-    assert stored['core_cleanup'] == {'keep_days': 5}
-    assert stored['backup']['enabled'] is False and stored['backup']['updated_at'] > 0
-    assert 'cache_cleanup' not in stored
+    monkeypatch.setitem(scheduler.SYSTEM_JOBS, 'core_cleanup', {**scheduler.SYSTEM_JOBS['core_cleanup'], 'enabled': False, 'time': '05:00', 'keep_days': 30})
+    item = scheduler._read()['system']['core_cleanup']
+    assert (item['enabled'], item['time'], item['keep_days']) == (True, '03:30', 7)
 
 
 def test_corrupt_schedule_file_is_set_aside():
@@ -230,8 +224,8 @@ async def test_cleanup_jobs_use_the_kept_days_and_audit(monkeypatch):
     _write({'cache_cleanup': {'keep_days': 5, 'caches': ['avatar', 'match']}})
     assert await scheduler._execute('cache_cleanup') == (True, '头像、赛况缓存保留近 5 天，删除 3 项，释放 2.00 MB')
     ok, detail = await scheduler._execute('core_cleanup')
-    assert ok is False and detail == 'core 文件保留近 3 天，删除 0 项，释放 0.00 MB；1 个删除失败'
-    assert seen == [('cache', 5, ['avatar', 'match']), ('core', 3)]
+    assert ok is False and detail == 'core 文件保留近 7 天，删除 0 项，释放 0.00 MB；1 个删除失败'
+    assert seen == [('cache', 5, ['avatar', 'match']), ('core', 7)]
     assert [(a[0], a[1], k['src']) for a, k in records] == [('cache', '定时清理缓存', '自动'), ('cache', '定时清理游戏 core', '自动')]
 
 

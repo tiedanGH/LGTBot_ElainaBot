@@ -296,7 +296,7 @@ async def _send_collateral_notice(target_id: str, is_uid: bool) -> None:
 
 
 def push_route(group_id: str):
-    """没有引用可回复的群消息(通知群 / 订阅推送)的发送通道 ``(sender, kwargs)``:有主动推送资格走主动;没有但还剩被动引用就用被动;都没有仍按主动试一次(权限缓存可能还没刷新)。"""
+    """没有引用可回复的群消息(通知 / 推送)的发送通道 ``(sender, kwargs)``:有主动推送资格走主动;没有但还剩被动引用就用被动;都没有仍按主动试一次(权限缓存可能还没刷新)。"""
     if helpers.can_push_group(group_id) and _active_push_allowed(group_id, False):
         return helpers.get_sender(''), {}
     consumed = quota.try_consume_ref(helpers.target_key(group_id, False))

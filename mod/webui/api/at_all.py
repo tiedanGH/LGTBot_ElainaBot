@@ -83,7 +83,7 @@ async def at_all_handler(request: 'web.Request') -> 'web.Response':
             return web.json_response({'success': True, 'message': '已发送 @全体成员', 'group_openid': gid, **res})
         now = time.time()
         if send_at <= now:
-            return _err(400, 'send_at 已经过去；要立即发送请不传 send_at', code='bad_send_at')
+            return _err(400, 'send_at 已经过去；立即发送请移除 send_at 参数', code='bad_send_at')
         if send_at > now + scheduler.AT_ALL_MAX_AHEAD_DAYS * 86400:
             return _err(400, f'send_at 最多提前 {scheduler.AT_ALL_MAX_AHEAD_DAYS} 天', code='bad_send_at')
         item = await at_all.reserve(gid, content.strip(), send_at)

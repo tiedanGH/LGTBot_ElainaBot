@@ -21,7 +21,7 @@ from . import metrics, stats_image
 log = get_logger(PLUGIN, 'LGTBot')
 
 # 订阅推送正文下方的退订提示
-PUSH_FOOTER = '> 每日订阅推送 · 群主 / 管理员发送「取消订阅」可退订'
+PUSH_FOOTER = '> 🔔 订阅推送：本群今日数据统计'
 
 
 def _text(g: dict, elapsed: int) -> str:
@@ -88,8 +88,8 @@ async def push(gid: str) -> tuple[bool, str]:
         return False, f'发送失败：{e}'
     ok, code = callbacks._send_result(ret)
     if not ok:
-        hint = '' if kwargs else '（本群可能未开启主动消息权限，且没有可回复的消息）'
-        return False, f'QQ 拒绝了这条消息，错误码 {code}{hint}'
+        hint = '' if kwargs else '（可能未开启主动权限）'
+        return False, f'API 拒绝了这条消息，错误码 {code}{hint}'
     if not kwargs:
         metrics.record_active_push(gid, False)
     return True, '已推送（被动回复）' if kwargs else '已推送（主动消息）'

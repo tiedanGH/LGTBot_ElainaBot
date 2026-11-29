@@ -9,7 +9,7 @@ let schedData = null;
 
 const SCHED_DESC = {
   backup: '备份引擎数据库：若启动时错过今天备份时间，自动补备',
-  cache_cleanup: '勾选的缓存只保留近 N 天',
+  cache_cleanup: '勾选的图片缓存只保留近 N 天',
   core_cleanup: '游戏子进程崩溃留下的 core 文件只保留近 N 天',
 };
 
@@ -63,11 +63,13 @@ function schedSystemRow(j) {
     '<div class="sched-main"><div class="sched-name">' + escapeHtml(j.label) + '</div><div class="sched-desc">' + escapeHtml(SCHED_DESC[j.id] || '') + '</div></div>' +
     '<div class="sched-controls">' +
       '<div class="pcfg-mode" role="group" aria-label="开关">' + mode(true, '开启') + mode(false, '关闭') + '</div>' +
-      '<label class="sched-field">每天<input type="time" class="pcfg-input sched-time" value="' + escapeHtml(j.time) + '"></label>' +
-      (keep ? '<label class="sched-field">保留<input type="number" class="pcfg-input sched-days" min="1" max="' + escapeHtml(schedData.keep_days_max) + '" value="' + escapeHtml(j.keep_days) + '">天</label>' : '') +
+      '<div class="sched-fields"><div class="sched-field-line">' +
+        '<label class="sched-field">每天<input type="time" class="pcfg-input sched-time" value="' + escapeHtml(j.time) + '"></label>' +
+        (keep ? '<label class="sched-field">保留<input type="number" class="pcfg-input sched-days" min="1" max="' + escapeHtml(schedData.keep_days_max) + '" value="' + escapeHtml(j.keep_days) + '">天</label>' : '') +
+      '</div>' +
       (j.caches ? '<div class="sched-checks">' + Object.keys(schedData.cache_kinds).map(k =>
         '<label class="sched-check"><input type="checkbox" data-cache="' + escapeHtml(k) + '"' + (j.caches.includes(k) ? ' checked' : '') + '>' + escapeHtml(schedData.cache_kinds[k]) + '</label>').join('') + '</div>' : '') +
-    '</div>' +
+    '</div></div>' +
     schedStatus(j.last, j.running, j.enabled ? schedFmt(j.next) : '已关闭') +
     '<div class="sched-actions">' + schedSave('sys-save') +
       '<button class="dash-btn dash-btn-small" type="button" data-act="sys-run"' + (j.running ? ' disabled' : '') + '><svg class="ui-icon btn-icon"><use href="#i-play"/></svg><span class="btn-label">立即执行</span></button>' +

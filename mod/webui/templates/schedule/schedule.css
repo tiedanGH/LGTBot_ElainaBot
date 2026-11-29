@@ -15,8 +15,9 @@
 }
 
 .sched-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+/* 状态列比名称列分得多:上次执行的说明较长,不折行时各行同高 */
 .sched-row {
-  display: grid; grid-template-columns: minmax(170px, 1fr) 380px minmax(190px, 1fr) auto;
+  display: grid; grid-template-columns: minmax(170px, 3fr) 380px minmax(190px, 4fr) auto;
   grid-template-areas: 'main controls status actions';
   align-items: center; gap: 10px 16px;
   padding: 10px 14px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
@@ -31,19 +32,25 @@
 .sched-gid { font-family: 'Consolas', 'Menlo', monospace; font-size: 12px; color: var(--text-faint); word-break: break-all; }
 .sched-content { margin-top: 4px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.sched-controls { grid-area: controls; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* 开关在左,时间 / 保留天数与缓存勾选在右侧上下两行;输入框压矮,缓存清理与其他任务行同高 */
+.sched-controls { grid-area: controls; display: flex; align-items: center; gap: 8px; }
+.sched-controls .pcfg-mode { flex: none; }
+.sched-fields { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sched-field-line { display: flex; align-items: center; gap: 2px 8px; flex-wrap: wrap; }
 .sched-field { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); white-space: nowrap; }
+.sched-controls .pcfg-input { height: 24px; padding-top: 0; padding-bottom: 0; }
 .sched-time { width: 100px; }
 .sched-days { width: 60px; }
-.sched-checks { display: flex; gap: 14px; flex-basis: 100%; }
-.sched-check { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; cursor: pointer; }
+.sched-checks { display: flex; gap: 14px; flex-wrap: wrap; }
+.sched-check { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; line-height: 16px; cursor: pointer; }
 .sched-check input { margin: 0; accent-color: var(--accent); }
 
 .sched-status { grid-area: status; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); min-width: 0; }
 /* 「上次 / 下次」一行按竖直居中排:图标没有基线,留给行内对齐会把它连同文字顶高 */
 .sched-status > div { display: flex; align-items: center; flex-wrap: wrap; column-gap: 4px; }
 .sched-state { display: inline-flex; align-items: center; gap: 4px; color: var(--text); }
-.sched-state .ui-icon { width: 14px; height: 14px; }
+/* 按行框居中的图标比文字墨迹高约 1px,下移补齐 */
+.sched-state .ui-icon { width: 14px; height: 14px; transform: translateY(1px); }
 .sched-state.ok { color: var(--in); }
 .sched-state.err { color: #dc3545; }
 .sched-state.run { color: var(--warn); }

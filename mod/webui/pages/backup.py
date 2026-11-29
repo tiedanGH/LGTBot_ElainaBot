@@ -73,7 +73,7 @@ def get_data() -> str:
     含字段:
       · backup_dir       —— 完整绝对路径(展示给用户验证 / 排查)
       · retention_count  —— 保留份数上限(常量)
-      · auto_backup      —— 每日自动备份的时间(定时任务设置,关闭时为「已关闭」)
+      · auto_backup      —— 每日自动备份的时间(定时任务设置)
       · query_time       —— 服务端拍照时刻
       · backups[]        —— 备份列表(name / size_bytes / mtime_ts)
       · total_size_bytes —— 所有备份占用合计

@@ -6,7 +6,6 @@
 
   · 调度循环每 30 秒巡检一次,task 挂在持久 dict:热重载时新模块先取消旧循环再起新的,进程里始终只有一个循环。
   · 每日任务在「今天的执行时刻已过、上次执行(及开关 / 时间的变更)早于这个时刻」时触发;进程重启后当天错过的任务就此补跑,过了零点不补前一天的。
-  · 系统任务的设置只存改过的值:开关与时间以变更时刻(``updated_at``)为准,保留天数与缓存种类只存与默认不同的,其余跟随默认值。
   · 每日备份把最新一份备份的时间也算作上次执行,手动备份过就不再补;群订阅从订阅(或改时间)那一刻算起,今天已过的推送时刻不立刻推。
   · 每个任务单独起 task 并兜住异常,一个失败不拖垮其他任务;同一任务上一次还没结束时不重复触发。
   · @全体预约到点发送;错过发送时刻超过 ``AT_ALL_GRACE_S``(机器人当时不在线)不再补发,记为失败,当天的次数随之释放。
@@ -34,7 +33,7 @@ SCHEDULE_PATH = os.path.join(boot.DATA_DIR, 'schedule.json')
 _TICK_S = 30.0
 _START_DELAY_S = 60.0          # 加载后等一分钟再巡检,避开启动忙峰
 KEEP_DAYS_MAX = 365
-AT_ALL_GRACE_S = 600.0         # @全体预约错过发送时刻多久以内仍补发(覆盖机器人短暂重启)
+AT_ALL_GRACE_S = 600.0         # @全体预约错过发送时刻多久以内仍补发(覆盖短暂重启)
 AT_ALL_MAX_AHEAD_DAYS = 7      # @全体最多提前几天预约
 HISTORY_MAX = 20               # 保留的已结束预约条数
 SUB_DEFAULT_TIME = '23:00'     # 群数据统计订阅的默认推送时间
@@ -46,7 +45,7 @@ CACHE_KINDS = {'avatar': '头像', 'gen': '图片', 'match': '赛况'}
 SYSTEM_JOBS = {
     'backup':        {'label': '每日备份', 'enabled': True, 'time': '06:00'},
     'cache_cleanup': {'label': '缓存清理', 'enabled': True, 'time': '03:00', 'keep_days': 7, 'caches': ['gen', 'match']},
-    'core_cleanup':  {'label': 'core 文件清理', 'enabled': True, 'time': '03:30', 'keep_days': 3},
+    'core_cleanup':  {'label': 'core 文件清理', 'enabled': True, 'time': '03:30', 'keep_days': 7},
 }
 
 _HHMM_RE = re.compile(r'^([01]?\d|2[0-3])[:：]([0-5]\d)$')
@@ -98,32 +97,19 @@ def _running() -> set:
 # ──────── 数据文件 ────────────────────────────────────────────────────────
 
 def _norm_system(raw) -> dict:
-    """存下的设置叠到默认值上。开关与时间只有改过(``updated_at`` 非零)才算数,没改过的跟随默认值。"""
+    """存下的设置叠到默认值上,缺的或不合法的项取默认值。"""
     raw = raw if isinstance(raw, dict) else {}
     out = {}
     for jid, default in SYSTEM_JOBS.items():
         r = raw.get(jid) if isinstance(raw.get(jid), dict) else {}
-        changed = _num(r.get('updated_at')) > 0
-        item = {'enabled': r['enabled'] if changed and isinstance(r.get('enabled'), bool) else default['enabled'],
-                'time': (parse_hhmm(r.get('time')) if changed else None) or default['time'],
-                'updated_at': _num(r.get('updated_at')) if changed else 0.0}
+        item = {'enabled': r['enabled'] if isinstance(r.get('enabled'), bool) else default['enabled'],
+                'time': parse_hhmm(r.get('time')) or default['time'],
+                'updated_at': _num(r.get('updated_at'))}
         if 'keep_days' in default:
             item['keep_days'] = r['keep_days'] if _valid_days(r.get('keep_days')) else default['keep_days']
         if 'caches' in default:
             item['caches'] = [c for c in CACHE_KINDS if c in r['caches']] if _valid_caches(r.get('caches')) else list(default['caches'])
         out[jid] = item
-    return out
-
-
-def _dump_system(system: dict) -> dict:
-    """只存改过的设置:开关与时间连同变更时刻一起存,保留天数与缓存种类只存与默认不同的。"""
-    out = {}
-    for jid, item in system.items():
-        default = SYSTEM_JOBS[jid]
-        keep = {k: item[k] for k in ('enabled', 'time', 'updated_at')} if item['updated_at'] else {}
-        keep.update({k: item[k] for k in ('keep_days', 'caches') if k in default and item[k] != default[k]})
-        if keep:
-            out[jid] = keep
     return out
 
 
@@ -182,7 +168,7 @@ def _save_unlocked(data: dict) -> None:
     os.makedirs(os.path.dirname(SCHEDULE_PATH), exist_ok=True)
     tmp = SCHEDULE_PATH + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump({**data, 'system': _dump_system(data['system'])}, f, ensure_ascii=False, indent=2)
+        json.dump(data, f, ensure_ascii=False, indent=2)
     os.replace(tmp, SCHEDULE_PATH)
 
 
@@ -305,7 +291,7 @@ async def _send_at_all(rid: str) -> tuple[bool, str]:
     if hit is None:
         return False, '预约已取消'
     if time.time() - hit['send_at'] > AT_ALL_GRACE_S:
-        ok, detail = False, '错过发送时间（机器人当时不在线），未补发'
+        ok, detail = False, '错过发送时间（机器人不在线），未补发'
     else:
         from ..messaging import at_all
         try:
