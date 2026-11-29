@@ -228,7 +228,7 @@ async def test_only_group_owner_and_admins_can_subscribe(monkeypatch, role, uid,
     ev = _event(role=role, uid=uid)
     await dispatcher.lgtbot_subscribe_stats(ev, _match())
     assert (scheduler.subscription(GID) is not None) is allowed
-    assert _reply(ev).split('\n')[1].startswith('✅' if allowed else '❌ 仅群主 / 管理员')
+    assert _reply(ev).split('\n')[1].startswith('✅' if allowed else '⚠️ 仅群主 / 群管理员')
 
 
 async def test_subscribe_defaults_to_23_and_changes_time(monkeypatch):
@@ -249,7 +249,7 @@ async def test_groups_without_push_permission_cannot_subscribe(monkeypatch):
     monkeypatch.setattr(helpers, 'can_push_group', lambda gid: False)
     ev = _event(role='owner')
     await dispatcher.lgtbot_subscribe_stats(ev, _match())
-    assert _reply(ev).endswith('❌ 本群未开启主动消息权限，暂时无法订阅统计') and scheduler.subscription(GID) is None
+    assert _reply(ev).endswith('⚠️ 本群未开启主动消息权限，暂时无法订阅统计') and scheduler.subscription(GID) is None
     assert ev.reply.await_args.kwargs['buttons'] == buttons.build_full_volume_apply_button()
     scheduler.subscribe(GID, '23:00')
     await dispatcher.lgtbot_unsubscribe_stats(ev, _match())

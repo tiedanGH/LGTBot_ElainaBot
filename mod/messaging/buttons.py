@@ -95,7 +95,7 @@ BTN_NOTICE_OLDER    = btn('📜 历史更新公告', '历史更新公告', type=
 BTN_DATA_STATS      = btn('📈 数据统计', '数据统计', type=1, style=4)
 BTN_TROUBLESHOOT    = btn('❓ 疑难解答', '疑难解答', type=1, style=0, group='faq')
 BTN_ABOUT           = btn('ℹ️ 关于框架', '/关于', style=1)
-# 订阅本群每日统计:回填带默认时间的指令,群主 / 管理员才能点
+# 订阅本群每日统计:回填带默认时间的指令,群主 / 群管理员才能点
 BTN_SUBSCRIBE_STATS = btn('🔔 订阅统计', '订阅统计 23:00', style=1, admin=True)
 # 头衔(type=2 回填;「装备头衔」末尾留空格)
 BTN_MY_TITLES       = btn('🏅 我的头衔', '/头衔 我的', style=1)

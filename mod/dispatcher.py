@@ -1382,13 +1382,13 @@ def _stats_sub_denied(event, gid: str) -> str:
     if not (event.is_group and gid):
         return '❌ 请在群聊中使用此指令'
     if (getattr(event, 'member_role', '') or '') not in _GROUP_ADMIN_ROLES:
-        return '❌ 仅群主 / 管理员可设置本群的统计订阅'
+        return '⚠️ 仅群主 / 群管理员可设置本群的统计订阅'
     return ''
 
 
 @handler(_P_SUBSCRIBE,
          name='订阅统计',
-         desc='群主 / 管理员订阅本群每日数据统计推送（需主动权限），可指定时间（默认 23:00）',
+         desc='群主 / 群管理员订阅本群每日数据统计推送（需主动权限），可指定时间（默认 23:00）',
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS)
@@ -1402,7 +1402,7 @@ async def lgtbot_subscribe_stats(event, match):
         await event.reply(_with_at(_at(event), err))
         return
     if not helpers.can_push_group(gid):
-        await event.reply(_with_at(_at(event), '❌ 本群未开启主动消息权限，暂时无法订阅统计'), buttons=buttons.build_full_volume_apply_button())
+        await event.reply(_with_at(_at(event), '⚠️ 本群未开启主动消息权限，暂时无法订阅统计'), buttons=buttons.build_full_volume_apply_button())
         return
     arg = ((match.group(1) or '') if match else '').strip()
     hhmm = scheduler.parse_hhmm(arg) if arg else scheduler.SUB_DEFAULT_TIME
@@ -1416,7 +1416,7 @@ async def lgtbot_subscribe_stats(event, match):
 
 @handler(_P_UNSUBSCRIBE,
          name='取消订阅',
-         desc='群主 / 管理员取消本群每日数据统计推送',
+         desc='群主 / 群管理员取消本群每日数据统计推送',
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS)
