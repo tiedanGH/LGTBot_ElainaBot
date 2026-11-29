@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""本群数据统计与订阅推送 —— 只算本群对局的统计口径、「数据统计群」指令、订阅 / 退订指令的权限与时间、订阅的触发与推送通道。
+"""本群数据统计与订阅推送 —— 只算本群对局的统计口径、「数据统计群」指令、订阅 / 退订指令的权限与时间、订阅的触发、推送通道与审计。
 
 统计查询在 conftest 假 boot 的 tmp ``DB_PATH`` 上建引擎同款 schema(复用 test_metrics 的建库 helper)。
 """
@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from plugins.LGTBot_ElainaBot.mod import boot, callbacks, dispatcher, helpers
+from plugins.LGTBot_ElainaBot.mod.messaging import buttons
 from plugins.LGTBot_ElainaBot.mod.ops import scheduler
 from plugins.LGTBot_ElainaBot.mod.stats import group_report, metrics, stats_image
 from plugins.LGTBot_ElainaBot.tests.test_metrics import _make_db
@@ -99,15 +100,15 @@ def _sender(ok=True):
 
 
 @pytest.mark.parametrize('kwargs, active', [({}, True), ({'msg_id': 'M1'}, False)])
-async def test_push_sends_report_with_unsubscribe_hint(monkeypatch, kwargs, active):
-    """★ 主动消息成功才计入当日主动消息额度;被动回复带上引用。"""
+async def test_push_sends_report_under_the_header(monkeypatch, kwargs, active):
+    """★ 标题在正文上方、隔一空行;主动消息成功才计入当日主动消息额度;被动回复带上引用。"""
     sender, pushes = _sender(), []
     monkeypatch.setattr(group_report, 'markdown', AsyncMock(return_value='MD'))
     monkeypatch.setattr(callbacks, 'push_route', lambda gid: (sender, kwargs))
     monkeypatch.setattr(metrics, 'record_active_push', lambda tid, is_uid: pushes.append(tid))
     ok, detail = await group_report.push(GID)
     assert ok is True and detail == ('已推送（主动消息）' if active else '已推送（被动回复）')
-    sender.send_to_group.assert_awaited_once_with(GID, f'MD\n\n{group_report.PUSH_FOOTER}', **kwargs)
+    sender.send_to_group.assert_awaited_once_with(GID, f'{group_report.PUSH_HEADER}\n\nMD', **kwargs)
     assert pushes == ([GID] if active else [])
 
 
@@ -118,6 +119,21 @@ async def test_push_reports_rejection_and_unavailable_stats(monkeypatch):
     assert ok is False and '40054005' in detail and '主动权限' in detail
     monkeypatch.setattr(group_report, 'markdown', AsyncMock(return_value=None))
     assert await group_report.push(GID) == (False, '数据统计暂不可用')
+
+
+@pytest.mark.parametrize('push, expected', [
+    (AsyncMock(return_value=(True, '已推送（主动消息）')), (True, '已推送（主动消息）')),
+    (AsyncMock(return_value=(False, 'API 拒绝了这条消息，错误码 40054005')), (False, 'API 拒绝了这条消息，错误码 40054005')),
+    (AsyncMock(side_effect=RuntimeError('boom')), (False, '执行异常：boom')),
+])
+async def test_subscription_push_is_audited_as_automatic(monkeypatch, push, expected):
+    """★ 订阅推送成败都记一条「自动」审计,失败带原因(推送抛异常也记)。"""
+    records = []
+    monkeypatch.setattr(scheduler.audit, 'record', lambda *a, **k: records.append((a, k)))
+    monkeypatch.setattr(group_report, 'push', push)
+    scheduler.subscribe(GID, '23:00')
+    assert await scheduler._execute(f'sub:{GID}') == expected
+    assert records == [(('schedule', '推送统计订阅', f'群 {GID}，{expected[1]}'), {'ok': expected[0], 'src': '自动'})]
 
 
 # ──────── 订阅的触发 ──────────────────────────────────────────────────────
@@ -229,11 +245,12 @@ async def test_subscribe_defaults_to_23_and_changes_time(monkeypatch):
 
 
 async def test_groups_without_push_permission_cannot_subscribe(monkeypatch):
-    """★ 没开主动推送权限的群不能订阅;已订阅的照样能退订。"""
+    """★ 没开主动推送权限的群不能订阅,回复附「免刷新授权」按钮;已订阅的照样能退订。"""
     monkeypatch.setattr(helpers, 'can_push_group', lambda gid: False)
     ev = _event(role='owner')
     await dispatcher.lgtbot_subscribe_stats(ev, _match())
     assert _reply(ev).endswith('❌ 本群未开启主动消息权限，暂时无法订阅统计') and scheduler.subscription(GID) is None
+    assert ev.reply.await_args.kwargs['buttons'] == buttons.build_full_volume_apply_button()
     scheduler.subscribe(GID, '23:00')
     await dispatcher.lgtbot_unsubscribe_stats(ev, _match())
     assert scheduler.subscription(GID) is None

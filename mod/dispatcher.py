@@ -1402,7 +1402,7 @@ async def lgtbot_subscribe_stats(event, match):
         await event.reply(_with_at(_at(event), err))
         return
     if not helpers.can_push_group(gid):
-        await event.reply(_with_at(_at(event), '❌ 本群未开启主动消息权限，暂时无法订阅统计'))
+        await event.reply(_with_at(_at(event), '❌ 本群未开启主动消息权限，暂时无法订阅统计'), buttons=buttons.build_full_volume_apply_button())
         return
     arg = ((match.group(1) or '') if match else '').strip()
     hhmm = scheduler.parse_hhmm(arg) if arg else scheduler.SUB_DEFAULT_TIME

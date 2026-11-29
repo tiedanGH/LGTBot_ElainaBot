@@ -401,6 +401,18 @@ async def _cleanup(jid: str, item: dict) -> tuple[bool, str]:
     return ok, detail
 
 
+async def _push_subscription(gid: str) -> tuple[bool, str]:
+    """群统计订阅推送,成败都记审计(失败带原因)。"""
+    from ..stats import group_report
+    try:
+        ok, detail = await group_report.push(gid)
+    except Exception as e:
+        log.warning(f'[定时任务] 群 {gid} 订阅推送异常: {e}')
+        ok, detail = False, f'执行异常：{e}'
+    audit.record('schedule', '推送统计订阅', f'群 {gid}，{detail}', ok=ok, src=audit.SRC_AUTO)
+    return ok, detail
+
+
 async def _execute(jid: str) -> tuple[bool, str]:
     if jid == 'backup':
         from . import backup
@@ -410,8 +422,7 @@ async def _execute(jid: str) -> tuple[bool, str]:
     if jid.startswith('sub:'):
         if subscription(jid[4:]) is None:
             return False, '已退订'
-        from ..stats import group_report
-        return await group_report.push(jid[4:])
+        return await _push_subscription(jid[4:])
     if jid.startswith('at:'):
         return await _send_at_all(jid[3:])
     return False, '未知任务'

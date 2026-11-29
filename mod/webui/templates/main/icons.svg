@@ -153,7 +153,8 @@
   </symbol>
   <symbol id="i-alert" viewBox="0 0 24 24">
     <path d="M10.3 4.2 2.6 17.5a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"/>
-    <path d="M12 9.5v4.2M12 17.2h.01"/>
+    <path d="M12 9.2v3.2"/>
+    <circle cx="12" cy="16.4" r="1.1" fill="currentColor" stroke="none"/>
   </symbol>
   <symbol id="i-megaphone" viewBox="0 0 24 24">
     <path d="M4 9.4v5.2a1.8 1.8 0 0 0 1.8 1.8h2.4L18 18V6l-9.8 1.6H5.8A1.8 1.8 0 0 0 4 9.4z"/>

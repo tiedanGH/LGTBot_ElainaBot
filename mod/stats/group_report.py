@@ -20,8 +20,8 @@ from . import metrics, stats_image
 
 log = get_logger(PLUGIN, 'LGTBot')
 
-# 订阅推送正文下方的退订提示
-PUSH_FOOTER = '> 🔔 订阅推送：本群今日数据统计'
+# 订阅推送正文上方的标题,与正文之间空一行
+PUSH_HEADER = '> 🔔 订阅推送：本群今日数据统计'
 
 
 def _text(g: dict, elapsed: int) -> str:
@@ -75,7 +75,7 @@ async def push(gid: str) -> tuple[bool, str]:
     md = await markdown(gid)
     if md is None:
         return False, '数据统计暂不可用'
-    md = f'{md}\n\n{PUSH_FOOTER}'
+    md = f'{PUSH_HEADER}\n\n{md}'
     sender, kwargs = callbacks.push_route(gid)
     if sender is None:
         return False, '没有可用的机器人'
