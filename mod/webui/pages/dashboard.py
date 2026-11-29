@@ -1481,10 +1481,10 @@ def _cache_dir(name: str) -> str:
     return os.path.join(boot.IMG_PATH, _CACHE_DIRNAMES.get(name, name))
 
 
-def cleanup_caches(days: int) -> tuple[bool, str, int, int]:
-    """定时清理:头像 / 图片 / 赛况三类缓存都只保留近 ``days`` 天,返回 ``(ok, 说明, 删除项数, 释放字节数)``。"""
+def cleanup_caches(days: int, names=('avatar', 'gen', 'match')) -> tuple[bool, str, int, int]:
+    """定时清理:``names`` 里的缓存(头像 / 图片 / 赛况)只保留近 ``days`` 天,返回 ``(ok, 说明, 删除项数, 释放字节数)``。"""
     ok_all, errs, removed, freed = True, [], 0, 0
-    for name in ('avatar', 'gen', 'match'):
+    for name in names:
         ok, msg, n, size = _clear_dir_keep_recent(_cache_dir(name), days=days)
         ok_all, removed, freed = ok_all and ok, removed + n, freed + size
         if not ok:

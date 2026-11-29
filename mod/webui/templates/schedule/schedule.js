@@ -8,8 +8,8 @@ const SCHED_AT_ALL_ROUTE = '__SCHEDULE_AT_ALL_ROUTE__';
 let schedData = null;
 
 const SCHED_DESC = {
-  backup: '启动时若今天已过时间还没有备份（手动备份也算），补一份',
-  cache_cleanup: '头像 / 图片 / 赛况缓存只保留近 N 天',
+  backup: '备份引擎数据库：若启动时错过今天备份时间，自动补备',
+  cache_cleanup: '勾选的缓存只保留近 N 天',
   core_cleanup: '游戏子进程崩溃留下的 core 文件只保留近 N 天',
 };
 
@@ -65,6 +65,8 @@ function schedSystemRow(j) {
       '<div class="pcfg-mode" role="group" aria-label="开关">' + mode(true, '开启') + mode(false, '关闭') + '</div>' +
       '<label class="sched-field">每天<input type="time" class="pcfg-input sched-time" value="' + escapeHtml(j.time) + '"></label>' +
       (keep ? '<label class="sched-field">保留<input type="number" class="pcfg-input sched-days" min="1" max="' + escapeHtml(schedData.keep_days_max) + '" value="' + escapeHtml(j.keep_days) + '">天</label>' : '') +
+      (j.caches ? '<div class="sched-checks">' + Object.keys(schedData.cache_kinds).map(k =>
+        '<label class="sched-check"><input type="checkbox" data-cache="' + escapeHtml(k) + '"' + (j.caches.includes(k) ? ' checked' : '') + '>' + escapeHtml(schedData.cache_kinds[k]) + '</label>').join('') + '</div>' : '') +
     '</div>' +
     schedStatus(j.last, j.running, j.enabled ? schedFmt(j.next) : '已关闭') +
     '<div class="sched-actions">' + schedSave('sys-save') +
@@ -111,6 +113,10 @@ function schedRender() {
   document.getElementById('sched-sub-count').textContent = d.subscriptions.length;
   document.getElementById('sched-at-count').textContent = d.at_all.length;
   document.getElementById('sched-grace').textContent = d.at_all_grace_min;
+  /* 数据备份页的「自动备份」卡跟着这里的设置走,不必刷新整页 */
+  const backup = d.system.find(j => j.id === 'backup');
+  const card = document.getElementById('backup-auto-interval');
+  if (backup && card) card.textContent = backup.enabled ? '每天 ' + backup.time : '已关闭';
 }
 
 function schedMsg(text, kind) {
@@ -164,6 +170,7 @@ async function schedOnClick(ev) {
   const row = btn.closest('.sched-row');
   const act = btn.dataset.act;
   if (act === 'refresh') {
+    schedMsg('');
     await schedRefresh(btn);
   } else if (act === 'sys-enable') {
     row.querySelectorAll('[data-act="sys-enable"]').forEach(b => b.classList.toggle('active', b === btn));
@@ -173,6 +180,8 @@ async function schedOnClick(ev) {
     const body = {job: row.dataset.job, enabled: row.querySelector('[data-act="sys-enable"][data-on="1"]').classList.contains('active'),
                   time: row.querySelector('.sched-time').value};
     if (days) body.keep_days = Number(days.value);
+    const checks = row.querySelectorAll('[data-cache]');
+    if (checks.length) body.caches = [...checks].filter(c => c.checked).map(c => c.dataset.cache);
     await schedCall(btn, SCHED_SYSTEM_ROUTE, body);
   } else if (act === 'sys-run') {
     if (!await dashConfirm('立即执行「' + row.querySelector('.sched-name').textContent + '」？', {okText: '执行'})) return;

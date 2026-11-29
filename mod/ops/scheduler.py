@@ -6,6 +6,7 @@
 
   · 调度循环每 30 秒巡检一次,task 挂在持久 dict:热重载时新模块先取消旧循环再起新的,进程里始终只有一个循环。
   · 每日任务在「今天的执行时刻已过、上次执行(及开关 / 时间的变更)早于这个时刻」时触发;进程重启后当天错过的任务就此补跑,过了零点不补前一天的。
+  · 系统任务的设置只存改过的值:开关与时间以变更时刻(``updated_at``)为准,保留天数与缓存种类只存与默认不同的,其余跟随默认值。
   · 每日备份把最新一份备份的时间也算作上次执行,手动备份过就不再补;群订阅从订阅(或改时间)那一刻算起,今天已过的推送时刻不立刻推。
   · 每个任务单独起 task 并兜住异常,一个失败不拖垮其他任务;同一任务上一次还没结束时不重复触发。
   · @全体预约到点发送;错过发送时刻超过 ``AT_ALL_GRACE_S``(机器人当时不在线)不再补发,记为失败,当天的次数随之释放。
@@ -38,11 +39,14 @@ AT_ALL_MAX_AHEAD_DAYS = 7      # @全体最多提前几天预约
 HISTORY_MAX = 20               # 保留的已结束预约条数
 SUB_DEFAULT_TIME = '23:00'     # 群数据统计订阅的默认推送时间
 
-# 系统任务:默认设置 + 面板文案;只有每日备份默认开启
+# 缓存清理可选的缓存种类(webui.pages.dashboard 的缓存键)与面板文案
+CACHE_KINDS = {'avatar': '头像', 'gen': '图片', 'match': '赛况'}
+
+# 系统任务:默认设置 + 面板文案;清理放在凌晨备份之前
 SYSTEM_JOBS = {
     'backup':        {'label': '每日备份', 'enabled': True, 'time': '06:00'},
-    'cache_cleanup': {'label': '缓存清理', 'enabled': False, 'time': '04:00', 'keep_days': 7},
-    'core_cleanup':  {'label': 'core 文件清理', 'enabled': False, 'time': '04:30', 'keep_days': 3},
+    'cache_cleanup': {'label': '缓存清理', 'enabled': True, 'time': '03:00', 'keep_days': 7, 'caches': ['gen', 'match']},
+    'core_cleanup':  {'label': 'core 文件清理', 'enabled': True, 'time': '03:30', 'keep_days': 3},
 }
 
 _HHMM_RE = re.compile(r'^([01]?\d|2[0-3])[:：]([0-5]\d)$')
@@ -74,6 +78,10 @@ def _valid_days(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= KEEP_DAYS_MAX
 
 
+def _valid_caches(v) -> bool:
+    return isinstance(v, list) and bool(v) and all(c in CACHE_KINDS for c in v) and len(set(v)) == len(v)
+
+
 def day_of(ts: float) -> str:
     """时间戳所在的自然日 ``YYYY-MM-DD``(@全体次数按自然日计)。"""
     return datetime.fromtimestamp(ts).strftime('%Y-%m-%d')
@@ -90,16 +98,32 @@ def _running() -> set:
 # ──────── 数据文件 ────────────────────────────────────────────────────────
 
 def _norm_system(raw) -> dict:
+    """存下的设置叠到默认值上。开关与时间只有改过(``updated_at`` 非零)才算数,没改过的跟随默认值。"""
     raw = raw if isinstance(raw, dict) else {}
     out = {}
     for jid, default in SYSTEM_JOBS.items():
         r = raw.get(jid) if isinstance(raw.get(jid), dict) else {}
-        item = {'enabled': r['enabled'] if isinstance(r.get('enabled'), bool) else default['enabled'],
-                'time': parse_hhmm(r.get('time')) or default['time'],
-                'updated_at': _num(r.get('updated_at'))}
+        changed = _num(r.get('updated_at')) > 0
+        item = {'enabled': r['enabled'] if changed and isinstance(r.get('enabled'), bool) else default['enabled'],
+                'time': (parse_hhmm(r.get('time')) if changed else None) or default['time'],
+                'updated_at': _num(r.get('updated_at')) if changed else 0.0}
         if 'keep_days' in default:
             item['keep_days'] = r['keep_days'] if _valid_days(r.get('keep_days')) else default['keep_days']
+        if 'caches' in default:
+            item['caches'] = [c for c in CACHE_KINDS if c in r['caches']] if _valid_caches(r.get('caches')) else list(default['caches'])
         out[jid] = item
+    return out
+
+
+def _dump_system(system: dict) -> dict:
+    """只存改过的设置:开关与时间连同变更时刻一起存,保留天数与缓存种类只存与默认不同的。"""
+    out = {}
+    for jid, item in system.items():
+        default = SYSTEM_JOBS[jid]
+        keep = {k: item[k] for k in ('enabled', 'time', 'updated_at')} if item['updated_at'] else {}
+        keep.update({k: item[k] for k in ('keep_days', 'caches') if k in default and item[k] != default[k]})
+        if keep:
+            out[jid] = keep
     return out
 
 
@@ -158,7 +182,7 @@ def _save_unlocked(data: dict) -> None:
     os.makedirs(os.path.dirname(SCHEDULE_PATH), exist_ok=True)
     tmp = SCHEDULE_PATH + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+        json.dump({**data, 'system': _dump_system(data['system'])}, f, ensure_ascii=False, indent=2)
     os.replace(tmp, SCHEDULE_PATH)
 
 
@@ -169,7 +193,7 @@ def _read() -> dict:
 
 # ──────── 系统任务设置 ────────────────────────────────────────────────────
 
-def update_system(job_id: str, enabled=None, hhmm=None, keep_days=None) -> str | None:
+def update_system(job_id: str, enabled=None, hhmm=None, keep_days=None, caches=None) -> str | None:
     """面板改系统任务设置,不合法时返回原因且不写盘。开关或时间变了记下变更时刻:今天已过的执行时刻不会因此立刻触发。"""
     if job_id not in SYSTEM_JOBS:
         return '未知的系统任务'
@@ -185,6 +209,11 @@ def update_system(job_id: str, enabled=None, hhmm=None, keep_days=None) -> str |
             return '该任务没有保留天数'
         if not _valid_days(keep_days):
             return f'保留天数应为 1–{KEEP_DAYS_MAX} 的整数'
+    if caches is not None:
+        if 'caches' not in SYSTEM_JOBS[job_id]:
+            return '该任务没有缓存种类'
+        if not _valid_caches(caches):
+            return '至少勾选一类缓存'
     with _lock():
         data = _load_unlocked()
         item = data['system'][job_id]
@@ -195,6 +224,8 @@ def update_system(job_id: str, enabled=None, hhmm=None, keep_days=None) -> str |
             item['time'] = t
         if keep_days is not None:
             item['keep_days'] = keep_days
+        if caches is not None:
+            item['caches'] = [c for c in CACHE_KINDS if c in caches]
         if (item['enabled'], item['time']) != before:
             item['updated_at'] = time.time()
         _save_unlocked(data)
@@ -331,15 +362,15 @@ def snapshot() -> dict:
         last = data['runs'].get(jid)
         done = max((last or {}).get('ts', 0.0), item['updated_at'], backup.latest_backup_ts() if jid == 'backup' else 0.0)
         system.append({'id': jid, 'label': SYSTEM_JOBS[jid]['label'], 'enabled': item['enabled'], 'time': item['time'],
-                       'keep_days': item.get('keep_days'), 'running': jid in running, 'last': last,
+                       'keep_days': item.get('keep_days'), 'caches': item.get('caches'), 'running': jid in running, 'last': last,
                        'next': _next_daily(item['time'], done, now) if item['enabled'] else None})
     subs = []
     for gid, sub in sorted(data['subscriptions'].items(), key=lambda kv: kv[1]['time']):
         last = data['runs'].get(f'sub:{gid}')
         subs.append({'gid': gid, 'time': sub['time'], 'since': sub['since'], 'running': f'sub:{gid}' in running, 'last': last,
                      'next': _next_daily(sub['time'], max((last or {}).get('ts', 0.0), sub['since']), now)})
-    return {'system': system, 'subscriptions': subs, 'at_all': data['at_all'], 'history': data['history'],
-            'now': now, 'keep_days_max': KEEP_DAYS_MAX, 'at_all_grace_min': int(AT_ALL_GRACE_S // 60)}
+    return {'system': system, 'subscriptions': subs, 'at_all': data['at_all'], 'history': data['history'], 'now': now,
+            'keep_days_max': KEEP_DAYS_MAX, 'cache_kinds': CACHE_KINDS, 'at_all_grace_min': int(AT_ALL_GRACE_S // 60)}
 
 
 def _backed_up_since(ts: float) -> bool:
@@ -368,16 +399,18 @@ def _record_run(jid: str, ok: bool, detail: str) -> None:
         _save_unlocked(data)
 
 
-async def _cleanup(jid: str, days: int) -> tuple[bool, str]:
+async def _cleanup(jid: str, item: dict) -> tuple[bool, str]:
     """缓存 / core 文件清理放进工作线程(要递归扫目录),记审计。"""
+    days = item['keep_days']
     if jid == 'cache_cleanup':
         from ..webui.pages import dashboard as page
-        fn, action = page.cleanup_caches, '定时清理缓存'
+        ok, msg, n, freed = await asyncio.to_thread(page.cleanup_caches, days, item['caches'])
+        action, scope = '定时清理缓存', '、'.join(CACHE_KINDS[c] for c in item['caches']) + '缓存'
     else:
         from ..webui.pages import crash as page
-        fn, action = page.cleanup_cores, '定时清理游戏 core'
-    ok, msg, n, freed = await asyncio.to_thread(fn, days)
-    detail = f'保留近 {days} 天，删除 {n} 项，释放 {audit.fmt_mb(freed)}' + ('' if ok else f'；{msg}')
+        ok, msg, n, freed = await asyncio.to_thread(page.cleanup_cores, days)
+        action, scope = '定时清理游戏 core', 'core 文件'
+    detail = f'{scope}保留近 {days} 天，删除 {n} 项，释放 {audit.fmt_mb(freed)}' + ('' if ok else f'；{msg}')
     audit.record('cache', action, detail, ok=ok, src=audit.SRC_AUTO)
     return ok, detail
 
@@ -387,7 +420,7 @@ async def _execute(jid: str) -> tuple[bool, str]:
         from . import backup
         return await backup.run_auto_backup()
     if jid in ('cache_cleanup', 'core_cleanup'):
-        return await _cleanup(jid, _read()['system'][jid]['keep_days'])
+        return await _cleanup(jid, _read()['system'][jid])
     if jid.startswith('sub:'):
         if subscription(jid[4:]) is None:
             return False, '已退订'

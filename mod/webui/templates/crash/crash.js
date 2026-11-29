@@ -70,7 +70,7 @@ function crashApplyData(data) {
   if (cntBadge) cntBadge.textContent = dumps.length ? ' (' + dumps.length + ')' : '';
   if (!dumps.length) {
     body.innerHTML = '<tr class="crash-empty"><td colspan="8">' +
-      '暂无崩溃转储 —— 引擎未发生过 SIGSEGV / SIGBUS / SIGABRT</td></tr>';
+      '暂无崩溃转储 —— 引擎最近未发生过 SIGSEGV / SIGBUS / SIGABRT</td></tr>';
     crashSyncSelection();
     return;
   }
@@ -162,7 +162,7 @@ function coreApplyData(data) {
   if (!body) return;
   if (!cores.length) {
     body.innerHTML = '<tr class="crash-empty"><td colspan="8">' +
-      '暂无 core 文件 —— 游戏子进程未发生过崩溃</td></tr>';
+      '暂无 core 文件 —— 游戏子进程最近未发生过崩溃</td></tr>';
     coreSyncSelection();
     return;
   }

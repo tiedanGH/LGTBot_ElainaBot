@@ -72,7 +72,7 @@ async def list_handler(request) -> 'web.Response':
 
 
 async def system_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/schedule/system`` body ``{job, enabled, time, keep_days?}`` —— 保存一个系统任务的设置;内容没变不记审计。"""
+    """``POST /api/ext/lgtbot/schedule/system`` body ``{job, enabled, time, keep_days?, caches?}`` —— 保存一个系统任务的设置;内容没变不记审计。"""
     body = await _json_body(request)
     if body is None:
         return _fail('请求体不是 JSON 对象')
@@ -80,12 +80,15 @@ async def system_handler(request) -> 'web.Response':
     if job not in scheduler.SYSTEM_JOBS:
         return _fail('未知的系统任务')
     before = scheduler._read()['system'][job]
-    err = scheduler.update_system(job, enabled=body.get('enabled'), hhmm=body.get('time'), keep_days=body.get('keep_days'))
+    err = scheduler.update_system(job, enabled=body.get('enabled'), hhmm=body.get('time'), keep_days=body.get('keep_days'), caches=body.get('caches'))
     if err:
         return _fail(err)
     after = scheduler._read()['system'][job]
-    if {k: before.get(k) for k in ('enabled', 'time', 'keep_days')} != {k: after.get(k) for k in ('enabled', 'time', 'keep_days')}:
+    keys = ('enabled', 'time', 'keep_days', 'caches')
+    if {k: before.get(k) for k in keys} != {k: after.get(k) for k in keys}:
         parts = ['开启' if after['enabled'] else '关闭', f'每天 {after["time"]}']
+        if after.get('caches'):
+            parts.append('清理' + '、'.join(scheduler.CACHE_KINDS[c] for c in after['caches']) + '缓存')
         if after.get('keep_days'):
             parts.append(f'保留 {after["keep_days"]} 天')
         audit.record('schedule', '修改系统任务', f'{_label(job)}：' + '，'.join(parts))
@@ -115,7 +118,7 @@ async def subscription_handler(request) -> 'web.Response':
         return _fail('该群没有订阅，请刷新后再操作')
     if body.get('cancel') is True:
         scheduler.unsubscribe(gid)
-        audit.record('schedule', '取消订阅数据统计', f'群 {gid}')
+        audit.record('schedule', '取消订阅统计', f'群 {gid}')
         return _ok('已取消订阅')
     hhmm = scheduler.parse_hhmm(body.get('time'))
     if hhmm is None:

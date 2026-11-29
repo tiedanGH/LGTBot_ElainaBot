@@ -21,7 +21,7 @@ from . import metrics, stats_image
 log = get_logger(PLUGIN, 'LGTBot')
 
 # 订阅推送正文下方的退订提示
-PUSH_FOOTER = '> 每日订阅推送 · 群主 / 管理员发送「取消订阅数据统计」可退订'
+PUSH_FOOTER = '> 每日订阅推送 · 群主 / 管理员发送「取消订阅」可退订'
 
 
 def _text(g: dict, elapsed: int) -> str:

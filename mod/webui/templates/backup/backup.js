@@ -196,12 +196,12 @@ async function backupRefresh() {
   try {
     const data = await backupCallAction(BACKUP_KEYS.list);
     if (data.success) {
-      /* list 不返 backup_dir / retention_count / auto_backup,从首屏 inline data 补齐后复用同一套渲染 */
+      /* list 不返 backup_dir / retention_count,从首屏 inline data 补齐后复用同一套渲染 */
       const inlineData = JSON.parse(document.getElementById('backup-data').textContent);
       backupApplyData({
         backup_dir: inlineData.backup_dir,
         retention_count: inlineData.retention_count,
-        auto_backup: inlineData.auto_backup,
+        auto_backup: data.auto_backup,
         backups: data.backups,
         total_size_bytes: data.total_size_bytes,
       });

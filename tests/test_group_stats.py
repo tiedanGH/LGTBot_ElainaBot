@@ -194,10 +194,21 @@ async def test_group_stats_command_replies_with_the_report(monkeypatch):
     assert _reply(dm) == '❌ 请在群聊中使用「数据统计群」'
 
 
-@pytest.mark.parametrize('role, uid, allowed', [('owner', 'U1', True), ('admin', 'U1', True), ('member', 'U1', False), ('member', 'U_SUPER', True)])
-async def test_only_group_managers_and_super_admins_can_subscribe(monkeypatch, role, uid, allowed):
+def test_subscription_command_patterns():
+    """菜单按钮回填「订阅统计23:00」(不带空格);「取消订阅」也认「取消订阅统计」,两条不会互相吞。"""
+    import re
+    sub, unsub = re.compile(dispatcher._P_SUBSCRIBE), re.compile(dispatcher._P_UNSUBSCRIBE)
+    assert sub.match('订阅统计23:00').group(1) == '23:00' and sub.match('/订阅统计').group(1) is None
+    assert unsub.match('取消订阅') and unsub.match('/取消订阅统计')
+    assert not sub.match('取消订阅统计') and not unsub.match('取消订阅头衔')
+
+
+@pytest.mark.parametrize('role, uid, allowed', [('owner', 'U1', True), ('admin', 'U1', True), ('member', 'U1', False), ('member', 'U_SUPER', False)])
+async def test_only_group_owner_and_admins_can_subscribe(monkeypatch, role, uid, allowed):
+    """插件超级管理员不是群管也不能订阅。"""
     from plugins.LGTBot_ElainaBot.mod import config
     monkeypatch.setattr(config, 'ADMIN_UIDS', ['U_SUPER'])
+    monkeypatch.setattr(helpers, 'can_push_group', lambda gid: True)
     ev = _event(role=role, uid=uid)
     await dispatcher.lgtbot_subscribe_stats(ev, _match())
     assert (scheduler.subscription(GID) is not None) is allowed
@@ -213,15 +224,19 @@ async def test_subscribe_defaults_to_23_and_changes_time(monkeypatch):
     await dispatcher.lgtbot_subscribe_stats(ev, _match('7：05'))
     assert scheduler.subscription(GID)['time'] == '07:05' and '改为每天 07:05' in _reply(ev)
     await dispatcher.lgtbot_subscribe_stats(ev, _match('明晚'))
-    assert _reply(ev).endswith('❌ 时间格式应为 HH:MM，例如：订阅数据统计 22:30') and '明晚' not in _reply(ev)
+    assert _reply(ev).endswith('❌ 时间格式应为 HH:MM，例如：订阅统计 22:30') and '明晚' not in _reply(ev)
     assert scheduler.subscription(GID)['time'] == '07:05'
 
 
-async def test_subscribe_warns_groups_without_push_permission(monkeypatch):
+async def test_groups_without_push_permission_cannot_subscribe(monkeypatch):
+    """★ 没开主动推送权限的群不能订阅;已订阅的照样能退订。"""
     monkeypatch.setattr(helpers, 'can_push_group', lambda gid: False)
     ev = _event(role='owner')
     await dispatcher.lgtbot_subscribe_stats(ev, _match())
-    assert '⚠️ 本群未开启主动消息权限' in _reply(ev)
+    assert _reply(ev).endswith('❌ 本群未开启主动消息权限，暂时无法订阅统计') and scheduler.subscription(GID) is None
+    scheduler.subscribe(GID, '23:00')
+    await dispatcher.lgtbot_unsubscribe_stats(ev, _match())
+    assert scheduler.subscription(GID) is None
 
 
 async def test_unsubscribe_and_private_chat():

@@ -52,12 +52,12 @@ def _body(resp) -> dict:
 
 
 async def test_system_settings_are_validated_saved_and_audited(ps):
-    resp = await ps.system_handler(_Req({'job': 'cache_cleanup', 'enabled': True, 'time': '3:30', 'keep_days': 10}))
+    resp = await ps.system_handler(_Req({'job': 'cache_cleanup', 'enabled': True, 'time': '3:30', 'keep_days': 10, 'caches': ['gen', 'avatar']}))
     data = _body(resp)
     assert resp.status == 200 and data['success'] is True
     job = next(j for j in data['system'] if j['id'] == 'cache_cleanup')
-    assert (job['enabled'], job['time'], job['keep_days']) == (True, '03:30', 10) and job['next']
-    assert ps.records == [('schedule', '修改系统任务', '缓存清理：开启，每天 03:30，保留 10 天')]
+    assert (job['enabled'], job['time'], job['keep_days'], job['caches']) == (True, '03:30', 10, ['avatar', 'gen']) and job['next']
+    assert ps.records == [('schedule', '修改系统任务', '缓存清理：开启，每天 03:30，清理头像、图片缓存，保留 10 天')]
     resp = await ps.system_handler(_Req({'job': 'cache_cleanup', 'enabled': True, 'time': '03:30', 'keep_days': 10}))
     assert resp.status == 200 and len(ps.records) == 1                 # 没改动不记审计
     for body, err in (({'job': 'nope'}, '未知的系统任务'), ({'job': 'backup', 'time': '25:00'}, '执行时间应为 HH:MM'),
@@ -96,7 +96,7 @@ async def test_subscription_time_change_and_cancel(ps):
     assert scheduler.subscription('G1')['by'] == 'U1'
     data = _body(await ps.subscription_handler(_Req({'gid': 'G1', 'cancel': True})))
     assert data['subscriptions'] == [] and scheduler.subscription('G1') is None
-    assert [r[1] for r in ps.records] == ['修改订阅时间', '取消订阅数据统计']
+    assert [r[1] for r in ps.records] == ['修改订阅时间', '取消订阅统计']
 
 
 async def test_cancelling_an_at_all_reservation(ps):

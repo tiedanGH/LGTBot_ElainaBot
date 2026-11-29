@@ -61,6 +61,12 @@ def _fragment(payload: dict) -> str:
 # 数据入口 —— 每次页面渲染调用一次
 # ─────────────────────────────────────────────────────────────────────────
 
+def _auto_backup() -> str:
+    """「自动备份」卡的文案:定时任务里开着显示每天几点,关着只显示「已关闭」。"""
+    job = scheduler._read()['system']['backup']
+    return f'每天 {job["time"]}' if job['enabled'] else '已关闭'
+
+
 def get_data() -> str:
     """返回可嵌入 ``<script id="backup-data">`` 的 JSON。
 
@@ -74,11 +80,10 @@ def get_data() -> str:
     """
     backups = backup.list_backups()
     total = sum(b['size_bytes'] for b in backups)
-    job = scheduler._read()['system']['backup']
     payload = {
         'backup_dir': backup.BACKUP_DIR,
         'retention_count': backup.RETENTION_COUNT,
-        'auto_backup': f'每天 {job["time"]}' if job['enabled'] else '已关闭',
+        'auto_backup': _auto_backup(),
         'query_time': int(time.time()),
         'backups': backups,
         'total_size_bytes': total,
@@ -108,13 +113,14 @@ def render_create() -> str:
 
 
 def render_list() -> str:
-    """返回最新备份列表(用于「🔄 刷新列表」按钮)。"""
+    """返回最新备份列表与自动备份设置(用于「🔄 刷新列表」按钮)。"""
     backups = backup.list_backups()
     total = sum(b['size_bytes'] for b in backups)
     return _fragment({
         'success': True,
         'backups': backups,
         'total_size_bytes': total,
+        'auto_backup': _auto_backup(),
         'query_time': int(time.time()),
     })
 
