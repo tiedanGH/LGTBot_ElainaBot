@@ -1335,6 +1335,10 @@ _DEAD_REF_CODES = frozenset({
 })
 _DEAD_REF_RETRIES = 3
 
+# 借来的群引用被拒:非好友只停这个玩家,越权全局暂停;两种都没算这次回复
+_NOT_FRIEND_CODES = frozenset({40054004, 40054006})       # 无好友关系 / 验证好友关系失败
+_BORROW_REFUSED_CODES = _NOT_FRIEND_CODES | {40034024}    # + msg_id 无效或越权
+
 # 40034100 = 主动消息超过频控(官方:单群 / 单个好友 20 条/分钟,bot 群消息总量 60 条/分钟)。
 # 文档未说明按滑动 60 秒还是自然分钟计;退避累计略超 60 秒,两种算法下都至少会等到一次名额空出来。
 _RATE_LIMIT_CODE = 40034100
@@ -1369,6 +1373,7 @@ async def _pick_route(key: str, target_id: str, is_uid: bool, what: str, *, retr
     次数用完才直接主动消息、不挂刷新按钮。今日主动消息额度用满的目标**失去该资格**,
     退回刷新按钮机制(见 _active_push_allowed;跨天自动恢复)。
 
+    私信(无主动直推资格)先借玩家本人 60 分钟内群消息的 msg_id(``quota.borrow_group_ref``,需好友关系,与群内回复共用次数)。
     引用池取不到次数时的三种去向(``has_valid_ref`` 区分前两者):
       · 有主动直推资格          → 直接主动消息
       · 无有效引用(未登记 / 超 TTL)→ **直接丢弃**(等刷新与主动消息都是死路)
@@ -1386,6 +1391,13 @@ async def _pick_route(key: str, target_id: str, is_uid: bool, what: str, *, retr
     consumed = quota.try_consume_ref(key)
     if consumed is not None:
         return consumed, is_active_push
+    if is_uid and not is_active_push:
+        borrowed = quota.borrow_group_ref(target_id)
+        if borrowed is not None:
+            gkey, msg_id, appid = borrowed
+            log.info(f'📨 [借用群引用] {key} 用 {gkey} 里本人消息的 msg_id 私聊: {what}')
+            # 私信没有可用次数:按倒数第 2 条挂刷新按钮,玩家点一下私信就有自己的引用
+            return ('msg_id', msg_id, quota.refresh_threshold(key), appid, gkey), False
     # 指标只计「真耗尽」:TTL 内引用的被动条数真用完(无引用 / 已过期不算配额压力),
     # 且目标**无主动直推资格**(有资格的配额满后无缝转主动消息,没有实际影响)。
     had_valid_ref = quota.has_valid_ref(key)
@@ -1425,6 +1437,7 @@ async def _deliver(target_id: str, is_uid: bool, what: str, send) -> None:
 
     ``send(sender, kwargs, used, is_active_push)`` 发一次并返回 ``(ok, code)``(``used`` 见 quota.try_consume_ref)。
     失败时:
+      · 借来的群引用被拒(非好友 / 越权)→ 退回这次、暂停借用,重新选通道
       · 被动引用已失效(``_DEAD_REF_CODES``)→ 移出引用池,重新选通道(下一条引用 / 主动 / 丢弃)
       · 主动直推撞频控(40034100)→ 按 ``_RATE_LIMIT_BACKOFF`` 退避重发,等待中来了新引用就改走被动
       · 其他错误照旧不重试(框架已记错误日志)
@@ -1435,8 +1448,11 @@ async def _deliver(target_id: str, is_uid: bool, what: str, send) -> None:
     dead = waits = 0
     while route is not None:
         consumed, is_active_push = route
+        ref_key = key
         if consumed is not None:
-            ref_type, ref_value, used, ref_appid = consumed
+            ref_type, ref_value, used, ref_appid = consumed[:4]
+            if len(consumed) > 4:
+                ref_key = consumed[4]           # 借来的群引用记在群的引用池里
             sender, kwargs = helpers.get_sender(ref_appid), {ref_type: ref_value}
         else:
             # 主动路径:无 ref / 无 appid,kwargs 空
@@ -1454,9 +1470,15 @@ async def _deliver(target_id: str, is_uid: bool, what: str, send) -> None:
                 metrics.record_rate_limit(dropped=False)
                 log.info(f'✅ [频控补发] {key} 退避 {waits} 次后送达: {what}')
             return
+        if consumed is not None and ref_key != key and code in _BORROW_REFUSED_CODES:
+            quota.release_ref(ref_key, ref_value)
+            quota.block_borrow(target_id if code in _NOT_FRIEND_CODES else '')
+            log.info(f'🚷 [借用被拒] {key} 借 {ref_key} 的 msg_id 被拒({code})，{"该玩家" if code in _NOT_FRIEND_CODES else "全部私信"}暂停借用: {what}')
+            route = await _pick_route(key, target_id, is_uid, what, retry=True)
+            continue
         if consumed is not None and code in _DEAD_REF_CODES and dead < _DEAD_REF_RETRIES:
             dead += 1
-            quota.drop_ref(key, ref_value)
+            quota.drop_ref(ref_key, ref_value)
             log.info(f'♻️ [引用失效] {key} 的 {ref_type} 被拒({code})，换下一条: {what}')
             route = await _pick_route(key, target_id, is_uid, what, retry=True)
             continue

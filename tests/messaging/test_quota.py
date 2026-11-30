@@ -188,9 +188,11 @@ async def test_multiple_waiters_all_woken():
 def test_scene_constants_group_vs_dm():
     assert quota.ref_quota('g:g1') == 5
     assert quota.ref_quota('u:u1') == 4
-    # 群与单聊都是 60 分钟,各留 60s 余量
+    # msg_id 群与单聊都是 60 分钟,各留 60s 余量;event_id 群聊私信都是 5 分钟、5 次
     assert quota.ref_ttl('g:g1') == pytest.approx(3540.0)
     assert quota.ref_ttl('u:u1') == pytest.approx(3540.0)
+    assert quota.ref_ttl('g:g1', 'event_id') == quota.ref_ttl('u:u1', 'event_id') == pytest.approx(290.0)
+    assert quota.ref_quota('g:g1', 'event_id') == quota.ref_quota('u:u1', 'event_id') == 5
     # 刷新按钮阈值 = 倒数第 2 条:群 4/5,单聊 3/4
     assert quota.refresh_threshold('g:g1') == 4
     assert quota.refresh_threshold('u:u1') == 3
@@ -207,6 +209,33 @@ def test_dm_quota_is_four():
     assert counts == [1, 2, 3, 4]
     assert quota.try_consume_ref('u:dm4') is None      # 第 5 次:超出单聊配额
     assert quota.has_valid_ref('u:dm4') is True        # ref 未过期,值得等刷新
+
+
+@pytest.mark.parametrize('key', ['g:ev', 'u:ev'])
+def test_event_id_expires_after_five_minutes(key):
+    """★ 点按钮登记的 event_id 5 分钟后不再拿来用(再用会被拒 40034026),群聊私信一样;同一时刻登记的 msg_id 照样可用。"""
+    quota.refresh_ref(key, 'event_id', 'E')
+    quota.refresh_ref(key, 'msg_id', 'M')
+    for ref in quota._active_ref[key]:
+        ref['expires_at'] -= 300                  # 模拟 5 分钟后
+    q = quota.ref_quota(key)
+    assert [quota.try_consume_ref(key)[1] for _ in range(q)] == ['M'] * q
+    assert [r['ref_value'] for r in quota._active_ref[key]] == ['M']
+
+
+def test_dm_event_id_allows_five_replies():
+    """★ 私信点回调按钮得到的 event_id 能回复 5 次(私信 msg_id 只有 4 次),刷新按钮照样在倒数第 2 条起出现。"""
+    quota.refresh_ref('u:ev5', 'event_id', 'E')
+    used = [c[2] for c in (quota.try_consume_ref('u:ev5') for _ in range(5))]
+    assert used == [0, 1, 2, 3, 4] and quota.try_consume_ref('u:ev5') is None
+
+
+def test_soonest_expiring_ref_is_used_first():
+    """★ 后登记的群聊 event_id 比先登记的 msg_id 先过期:先用 event_id 的次数,别让它白白过期。"""
+    quota.refresh_ref('g:soon', 'msg_id', 'M')
+    quota.refresh_ref('g:soon', 'event_id', 'E')
+    got = [c[1] for c in (quota.try_consume_ref('g:soon') for _ in range(10))]
+    assert got == ['E'] * 5 + ['M'] * 5
 
 
 def test_group_ref_stays_valid_for_an_hour():
@@ -290,4 +319,59 @@ def test_pool_is_capped_dropping_the_oldest():
     pool = quota._active_ref['g:cap']
     assert len(pool) == quota.REF_POOL_MAX
     assert pool[0]['ref_value'] == 'M3' and pool[-1]['ref_value'] == f'M{quota.REF_POOL_MAX + 2}'
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 私信借群引用:玩家本人在群里发的消息的 msg_id 可私聊回复他(需好友关系,与群内回复共用次数)
+# ─────────────────────────────────────────────────────────────────────────
+
+
+def test_borrow_takes_the_players_own_group_msg_id():
+    """★ 只借本人发的群消息 msg_id(别人的、event_id 都不借),挑最快过期的那条;借走的次数与群内回复共用。"""
+    quota.refresh_ref('g:G1', 'msg_id', 'A', 'APP', uid='U1')
+    quota.refresh_ref('g:G1', 'msg_id', 'B', 'APP', uid='U2')
+    quota.refresh_ref('g:G1', 'event_id', 'E', 'APP', uid='U1')
+    quota.refresh_ref('g:G2', 'msg_id', 'C', 'APP', uid='U1')
+    quota._active_ref['g:G2'][0]['expires_at'] += 60
+    assert quota.borrow_group_ref('U1') == ('g:G1', 'A', 'APP')
+    assert {r['ref_value']: r['count'] for r in quota._active_ref['g:G1']} == {'A': 1, 'B': 0, 'E': 0}
+    for _ in range(4):
+        quota.borrow_group_ref('U1')
+    assert quota.borrow_group_ref('U1')[:2] == ('g:G2', 'C')
+    assert quota.borrow_group_ref('NOBODY') is None and quota.borrow_group_ref('') is None
+
+
+def test_borrow_cooldown_per_player_and_global():
+    """★ 借用被拒后暂停:按人只停这个人,私聊机器人(登记私信引用)或冷却到期即恢复;全局暂停对所有人生效。"""
+    quota.refresh_ref('g:G1', 'msg_id', 'A', uid='U1')
+    quota.refresh_ref('g:G1', 'msg_id', 'B', uid='U2')
+    quota.block_borrow('U1')
+    assert quota.borrow_group_ref('U1') is None and quota.borrow_group_ref('U2')[1] == 'B'
+    quota.refresh_ref('u:U1', 'msg_id', 'DM')
+    assert quota.borrow_group_ref('U1')[1] == 'A'
+    quota.block_borrow()
+    assert quota.borrow_group_ref('U1') is None and quota.borrow_group_ref('U2') is None
+    quota._borrow_block['*'] = time.time() - 1
+    assert quota.borrow_group_ref('U2')[1] == 'B'
+
+
+def test_release_ref_gives_the_reply_back():
+    quota.refresh_ref('g:G1', 'msg_id', 'A', uid='U1')
+    quota.borrow_group_ref('U1')
+    quota.release_ref('g:G1', 'A')
+    quota.release_ref('g:G1', 'A')
+    assert quota._active_ref['g:G1'][0]['count'] == 0
+
+
+def test_refs_with_or_without_uid_work_on_the_shared_paths():
+    """持久 dict 里的引用多了可选的 uid:按旧代码原样的取用 / 计次 / 移除逻辑读写带 uid 的引用照常工作,不带 uid 的旧引用不会被借。"""
+    quota._active_ref['g:G1'] = [{'ref_type': 'msg_id', 'ref_value': 'OLD', 'count': 0, 'expires_at': time.time() + 600, 'appid': 'APP'}]
+    quota.refresh_ref('g:G1', 'msg_id', 'NEW', 'APP', uid='U1')
+    pool = quota._active_ref['g:G1']
+    first = next(r for r in pool if r['count'] < quota.ref_quota('g:G1'))      # 旧代码的取用:池子里第一条还有次数的
+    first['count'] += 1
+    quota.mark_used('g:G1', 'NEW')
+    assert quota.borrow_group_ref('U1') == ('g:G1', 'NEW', 'APP') and [(r['ref_value'], r['count']) for r in pool] == [('OLD', 1), ('NEW', 2)]
+    quota.drop_ref('g:G1', 'NEW')
+    assert quota.borrow_group_ref('U1') is None and quota.has_valid_ref('g:G1')
 

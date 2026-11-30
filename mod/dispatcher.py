@@ -432,7 +432,7 @@ def _note_chat_ref(event) -> None:
     对局刷屏时先用这些额度,少发受 20 条/分钟频控的主动消息。别的 bot 的消息不登记。"""
     if event.message_id and event.group_id and getattr(event, 'is_bot', False) is not True:
         quota.refresh_ref(helpers.target_key(event.group_id, False), 'msg_id',
-                          event.message_id, event.appid or '')
+                          event.message_id, event.appid or '', uid=event.user_id or '')
 
 
 def _is_chatter(event) -> bool:
@@ -1773,11 +1773,11 @@ async def lgtbot_dispatch(event, match, *, _from_exclusive=False):
         userinfo.note_username(uid, getattr(event, 'username', '') or '')
 
     # 用户消息 → 用 msg_id 刷新被动引用配额（新一轮额度,群 5 条 / 私信 4 条）
-    # ⚠️ 两条分支**必须互斥**:msg_id 带场景,群消息产生的 msg_id 拿去发该用户私信会触发 QQ 端 `请求参数 msg_id 无效或越权`。
+    # 两条分支互斥:群消息的 msg_id 不进私信池,私信只在没有自己的引用时借发送者本人的(需好友关系,与群内回复共用次数,见 quota.borrow_group_ref)。
     appid_str = event.appid or ''
     if event.message_id:
         if event.is_group and gid:
-            quota.refresh_ref(helpers.target_key(gid, False), 'msg_id', event.message_id, appid_str)
+            quota.refresh_ref(helpers.target_key(gid, False), 'msg_id', event.message_id, appid_str, uid=uid)
         elif event.is_direct and uid:
             quota.refresh_ref(helpers.target_key(uid, True), 'msg_id', event.message_id, appid_str)
 
@@ -2264,7 +2264,7 @@ async def lgtbot_match_list(event, match):
         else ('msg_id', event.message_id)
     if ref_value:
         if event.is_group and gid:
-            quota.refresh_ref(helpers.target_key(gid, False), ref_type, ref_value, appid_str)
+            quota.refresh_ref(helpers.target_key(gid, False), ref_type, ref_value, appid_str, uid=uid)
         elif event.is_direct and uid:
             quota.refresh_ref(helpers.target_key(uid, True), ref_type, ref_value, appid_str)
     # 引擎认的是带前导斜杠的元指令(META_COMMAND_SIGN),框架可能已把 / 剥掉,这里统一补齐再透传。
@@ -2355,7 +2355,7 @@ async def lgtbot_admin_interrupt(event, match):
         else ('msg_id', event.message_id)
     if ref_value:
         if event.is_group and gid:
-            quota.refresh_ref(helpers.target_key(gid, False), ref_type, ref_value, appid_str)
+            quota.refresh_ref(helpers.target_key(gid, False), ref_type, ref_value, appid_str, uid=uid)
         elif event.is_direct and uid:
             quota.refresh_ref(helpers.target_key(uid, True), ref_type, ref_value, appid_str)
 

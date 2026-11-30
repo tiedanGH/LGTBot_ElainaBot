@@ -38,6 +38,7 @@ os.makedirs(_TEST_BUILD_DIR, exist_ok=True)
 _persistent: dict = {
     'active_ref': {},
     'ref_waiters': {},
+    'dm_borrow_block': {},
     # state 等模块直接取下标的 key,占位避免 KeyError
     'pending_buttons': {},
     'current_game': {},
@@ -103,6 +104,7 @@ def _clean_runtime_state():
     """
     _persistent['active_ref'].clear()
     _persistent['ref_waiters'].clear()
+    _persistent['dm_borrow_block'].clear()
     _persistent['pending_buttons'].clear()
     _persistent['current_game'].clear()
     _persistent['active_matches'].clear()
@@ -136,6 +138,7 @@ def _clean_runtime_state():
 
     _persistent['active_ref'].clear()
     _persistent['ref_waiters'].clear()
+    _persistent['dm_borrow_block'].clear()
 
 
 @pytest.fixture

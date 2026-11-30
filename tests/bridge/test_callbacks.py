@@ -176,6 +176,68 @@ async def test_dm_whitelist_member_pushed_others_dropped(monkeypatch):
     sender.send_to_user.assert_not_called()
 
 
+async def test_dm_without_ref_borrows_the_players_group_msg_id(monkeypatch):
+    """★ 私信没有自己的引用:借玩家本人在群里发的消息的 msg_id 私聊并挂刷新按钮,借走的次数记在群的引用池里。"""
+    sender = _fake_sender()
+    sender.send_to_user = AsyncMock(return_value=_OK)
+    _patch_send_env(monkeypatch, sender, push_all=False)
+    quota.refresh_ref('g:G1', 'msg_id', 'GM', 'APP', uid='USER_X')
+
+    await callbacks._send_text_quota_managed('USER_X', True, 'hello', None)
+
+    args, kwargs = sender.send_to_user.call_args
+    assert args == ('USER_X', 'hello') and kwargs['msg_id'] == 'GM'
+    assert kwargs['buttons'] == [quota.build_refresh_button()]
+    assert quota._active_ref['g:G1'][0]['count'] == 1
+
+
+async def test_dm_uses_its_own_ref_or_direct_push_before_borrowing(monkeypatch):
+    """自己的私信引用、全员直推都优先于借群引用,群里的次数不动。"""
+    sender = _fake_sender()
+    sender.send_to_user = AsyncMock(return_value=_OK)
+    _patch_send_env(monkeypatch, sender, push_all=False)
+    quota.refresh_ref('g:G1', 'msg_id', 'GM', 'APP', uid='USER_X')
+    quota.refresh_ref('u:USER_X', 'msg_id', 'DM', 'APP')
+    await callbacks._send_text_quota_managed('USER_X', True, 'a', None)
+    assert sender.send_to_user.call_args.kwargs['msg_id'] == 'DM'
+    quota.drop_ref('u:USER_X', 'DM')
+    _patch_send_env(monkeypatch, sender, push_all=True)
+    await callbacks._send_text_quota_managed('USER_X', True, 'b', None)
+    assert 'msg_id' not in sender.send_to_user.call_args.kwargs
+    assert quota._active_ref['g:G1'][0]['count'] == 0
+
+
+@pytest.mark.parametrize('code, global_pause', [(40054004, False), (40034024, True)])
+async def test_refused_borrow_is_refunded_and_paused(monkeypatch, code, global_pause):
+    """★ 借来的群引用被拒:退回群里的这次;非好友只停这个玩家,越权(机器人还不能借)全局暂停;这条私信不再重试。"""
+    sender = _fake_sender()
+    sender.send_to_user = AsyncMock(return_value=_err(code))
+    _patch_send_env(monkeypatch, sender, push_all=False)
+    quota.refresh_ref('g:G1', 'msg_id', 'GM', 'APP', uid='USER_X')
+    quota.refresh_ref('g:G1', 'msg_id', 'GM2', 'APP', uid='USER_Y')
+
+    await callbacks._send_text_quota_managed('USER_X', True, 'hello', None)
+
+    assert sender.send_to_user.await_count == 1
+    assert [r['count'] for r in quota._active_ref['g:G1']] == [0, 0]
+    assert quota.borrow_group_ref('USER_X') is None
+    assert (quota.borrow_group_ref('USER_Y') is None) == global_pause
+
+
+async def test_dead_borrowed_ref_is_dropped_from_the_group_pool(monkeypatch):
+    """借来的群引用被 QQ 判失效(过期 / 次数已满)→ 从群的引用池移走,换本人的下一条再借。"""
+    sender = _fake_sender()
+    sender.send_to_user = AsyncMock(side_effect=[_err(40034005), _OK])
+    _patch_send_env(monkeypatch, sender, push_all=False)
+    quota.refresh_ref('g:G1', 'msg_id', 'OLD', 'APP', uid='USER_X')
+    quota.refresh_ref('g:G1', 'msg_id', 'NEW', 'APP', uid='USER_X')
+
+    await callbacks._send_text_quota_managed('USER_X', True, 'hello', None)
+
+    assert [c.kwargs['msg_id'] for c in sender.send_to_user.await_args_list] == ['OLD', 'NEW']
+    assert [r['ref_value'] for r in quota._active_ref['g:G1']] == ['NEW']
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # 配额耗尽指标口径:仅统计「无主动直推资格」目标(全量群 / 沙箱私信不计)
 # ─────────────────────────────────────────────────────────────────────────
