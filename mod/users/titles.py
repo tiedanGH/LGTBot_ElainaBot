@@ -831,35 +831,49 @@ def set_record(openid: str, titles, equipped_name) -> str | None:
     return None
 
 
-def grant(openids, title) -> tuple[dict | None, str | None]:
-    """面板批量授予:把一个头衔或一整套套装发给多位玩家,返回 ``({title, kind, custom, granted, equipped, held}, None)``,不合法时返回 ``(None, 原因)`` 且不写盘。
+def grant(openids, picks) -> tuple[dict | None, str | None]:
+    """面板批量授予:把选中的头衔与整套套装发给多位玩家,返回 ``({picked, granted, equipped, held}, None)``,不合法时返回 ``(None, 原因)`` 且不写盘。
 
-    ``title`` 是 ``{name}``(头衔库或限定库里的头衔,限定库的 ``custom`` 为真)或 ``{set: 套装名}``,两个库里都没有的不放行。
-    已持有的(套装是整套都有)跳过(``held``),只有部分成员的补齐;原本没有头衔的玩家顺带装备上(``equipped``)。
+    ``picks`` 是若干个 ``{name}``(头衔库或限定库里的头衔)或 ``{set: 套装名}``,传单个也行;两个库里都没有的不放行。
+    ``picked`` 按选择顺序列出 ``{title, kind, custom}``(限定库的 ``custom`` 为真)。套装展开成成员,与单选的头衔按名去重。
+    所选的都已持有的玩家跳过(``held``),缺哪个补哪个;原本没有头衔的玩家装备第一个(``equipped``)。
     """
     if not isinstance(openids, list) or not openids:
         return None, '请至少选择一位玩家'
     if not all(valid_openid(u) for u in openids):
         return None, 'OpenID 应为 32 位字母或数字'
-    if not isinstance(title, dict):
+    if isinstance(picks, dict):
+        picks = [picks]
+    if not isinstance(picks, list) or not picks:
+        return None, '请至少选择一个头衔'
+    if not all(isinstance(p, dict) for p in picks):
         return None, '头衔格式错误'
     with _lock:
         lib = {t['name']: t for t in _library_unlocked()}
-        if 'set' in title:
-            s = next((s for s in _sets_unlocked(lib) if s['kind'] == 'set' and s['name'] == title['set']), None)
-            if s is None:
-                return None, '套装不存在，请刷新后再选'
-            items = [dict(lib[t]) for t in s['titles']]
-            out = {'title': {'name': s['name'], 'color': s['color'], 'category': s['category']}, 'kind': 'set', 'custom': False}
-        else:
-            name = title.get('name').strip() if isinstance(title.get('name'), str) else ''
-            lim = {t['name']: t for t in _limited_unlocked(set(lib))}
-            if name not in lib and name not in lim:
-                return None, '头衔不存在，请刷新后再选'
-            item = dict(lib.get(name) or lim[name])
-            items = [item]
-            out = {'title': item, 'kind': 'title', 'custom': name not in lib}
-        out.update(granted=[], equipped=[], held=[])
+        lim = {t['name']: t for t in _limited_unlocked(set(lib))}
+        sets = {s['name']: s for s in _sets_unlocked(lib) if s['kind'] == 'set'}
+        picked, items, seen = [], {}, set()
+        for p in picks:
+            if 'set' in p:
+                s = sets.get(p['set'])
+                if s is None:
+                    return None, '套装不存在，请刷新后再选'
+                key, members = ('set', s['name']), [dict(lib[t]) for t in s['titles']]
+                entry = {'title': {'name': s['name'], 'color': s['color'], 'category': s['category']}, 'kind': 'set', 'custom': False}
+            else:
+                name = p.get('name').strip() if isinstance(p.get('name'), str) else ''
+                if name not in lib and name not in lim:
+                    return None, '头衔不存在，请刷新后再选'
+                key, members = ('title', name), [dict(lib.get(name) or lim[name])]
+                entry = {'title': members[0], 'kind': 'title', 'custom': name not in lib}
+            if key in seen:
+                continue
+            seen.add(key)
+            picked.append(entry)
+            for m in members:
+                items.setdefault(m['name'], m)
+        items = list(items.values())
+        out = {'picked': picked, 'granted': [], 'equipped': [], 'held': []}
         data = dict(_players.load())
         for uid in dict.fromkeys(openids):
             rec = _clean_record(data.get(uid)) or {'titles': [], 'equipped': None}

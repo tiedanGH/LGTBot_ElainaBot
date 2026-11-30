@@ -118,7 +118,7 @@ def test_empty_library_deletes_the_record():
 
 def test_grant_validates_and_writes_nothing_on_error():
     bad = [([], _t('A')), (U1, _t('A')), ([U1, 'U2'], _t('A')), ([U1], 'A'), ([U1], _t('')), ([U1], _t('a\nb')),
-           ([U1], _t('A', '金')), ([U1], _t('A', category='限时'))]
+           ([U1], _t('A', '金')), ([U1], _t('A', category='限时')), ([U1], []), ([U1], ['A'])]
     for openids, title in bad:
         res, err = titles.grant(openids, title)
         assert res is None and err, (openids, title)
@@ -131,13 +131,13 @@ def test_grant_uses_the_library_style_skips_holders_and_equips_first_titles():
     titles.set_record(U1, [_t('铁蛋', '红')], None)                 # 有头衔但没装备:授予后照旧不装备
     titles.set_record(U2, [_t('萌新', '紫')], '萌新')               # 已持有:跳过
     res, err = titles.grant([U1, U2, U3, U3], _t('萌新', '蓝', '活动'))
-    assert err is None and res == {'title': _t('萌新', '紫'), 'kind': 'title', 'custom': False, 'granted': [U1, U3], 'equipped': [U3], 'held': [U2]}
+    assert err is None and res == {'picked': [{'title': _t('萌新', '紫'), 'kind': 'title', 'custom': False}], 'granted': [U1, U3], 'equipped': [U3], 'held': [U2]}
     assert titles.get(U1) == {'titles': [_t('铁蛋', '红'), _t('萌新', '紫')], 'equipped': None}
     assert titles.get(U3) == {'titles': [_t('萌新', '紫')], 'equipped': '萌新'}
     assert titles.grant([U1], {'name': '限定'}) == (None, '头衔不存在，请刷新后再选')         # 限定头衔要先在限定库里新建
     assert titles.save_title({'orig': '', 'limited': True, 'name': '限定', 'color': '粉', 'category': '长期'})[1] is None
     res, err = titles.grant([U1], {'name': ' 限定 '})
-    assert err is None and res['custom'] and res['title'] == _t('限定', '粉') and res['equipped'] == []
+    assert err is None and res['picked'] == [{'title': _t('限定', '粉'), 'kind': 'title', 'custom': True}] and res['equipped'] == []
     assert titles.get(U1)['titles'][-1] == _t('限定', '粉')
     res, _ = titles.grant([U1, U2, U3], _t('萌新'))
     assert res['granted'] == [] and res['held'] == [U1, U2, U3]

@@ -206,12 +206,17 @@ async def test_grant_handler_audits_who_got_it_and_reports_skips(pt, audits):
     assert audits[-1] == ('title', '批量授予头衔', f'「A · 红 · 长期」（限定），共 1 人：铁蛋 ({U1})；其中 1 人没有头衔，已自动装备；1 人已持有，跳过')
     n = len(audits)
     body = _body(await pt.grant_handler(_Req({'openids': [U1], 'title': _t('A', '红')})))
-    assert body['success'] and body['granted'] == 0 and body['message'] == '所选玩家都已持有这个头衔' and len(audits) == n
+    assert body['success'] and body['granted'] == 0 and body['message'] == '所选玩家都已持有所选头衔' and len(audits) == n
     pt.titles.set_library([dict(_t('星'), orig=''), dict(_t('月'), orig='')])
     assert pt.titles.set_sets([{'name': '星月', 'kind': 'set', 'titles': ['星', '月']}]) is None
     body = _body(await pt.grant_handler(_Req({'openids': [U1], 'title': {'set': '星月'}})))
     assert body['success'] and [t['name'] for t in body['players'][0]['titles']] == ['A', '星', '月']
     assert audits[-1] == ('title', '批量授予头衔', f'「星月 · 蓝 · 长期」（套装），共 1 人：铁蛋 ({U1})')
+    # 面板一次多选:审计列出全部所选
+    assert pt.titles.set_library([dict(_t('星'), orig='星'), dict(_t('月'), orig='月'), dict(_t('日'), orig='')]) is None
+    body = _body(await pt.grant_handler(_Req({'openids': [U1, U2], 'titles': [{'name': '日'}, {'name': 'A'}]})))
+    assert body['success'] and body['granted'] == 2 and [t['name'] for t in body['players'][1]['titles']] == ['A', '日']
+    assert audits[-1] == ('title', '批量授予头衔', f'「日 · 蓝 · 长期」、「A · 红 · 长期」（限定），共 2 人：铁蛋 ({U1})、{U2}')
 
 
 async def test_sets_handler_saves_and_audits(pt, audits):

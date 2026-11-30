@@ -171,47 +171,6 @@ function titlesSelect(kind, cls, sel) {
     : '<select class="' + cls + ' titles-plain-select">' + opts + '</select>';
 }
 
-/* 头衔下拉的选项:头衔库按顺序,套装整套一项(排在第一个成员的位置),其余头衔各一项,限定库的接在最后;值是 JSON [类型, 名称],skip(类型, 名称) 为真的不列 */
-function titlesPickOptions(skip, sel) {
-  const groupOf = titlesGroupOf();
-  const out = [], seen = new Set();
-  for (const t of (titlesData && titlesData.library) || []) {
-    const g = groupOf[t.name];
-    const set = g && g.kind === 'set' ? g : null;
-    if (set && seen.has(set.name)) continue;
-    if (set) seen.add(set.name);
-    const kind = set ? 'set' : 'title';
-    const name = set ? set.name : t.name;
-    if (skip(kind, name)) continue;
-    const v = JSON.stringify([kind, name]);
-    const text = set ? name + ' · 套装 ' + set.titles.length + ' 个 · ' + titlesCategory(set.category) : name + ' · ' + titlesCategory(t.category) + (g ? ' · ' + g.name : '');
-    out.push('<option value="' + escapeHtml(v) + '" style="color:' + escapeHtml(titlesColor(t.color).hex) + '"' + (v === sel ? ' selected' : '') + '>' + escapeHtml(text) + '</option>');
-  }
-  for (const t of (titlesData && titlesData.limited) || []) {
-    if (skip('title', t.name)) continue;
-    const v = JSON.stringify(['title', t.name]);
-    out.push('<option value="' + escapeHtml(v) + '" style="color:' + escapeHtml(titlesColor(t.color).hex) + '"' + (v === sel ? ' selected' : '') + '>' + escapeHtml(t.name + ' · 限定 · ' + titlesCategory(t.category)) + '</option>');
-  }
-  return out;
-}
-
-/* 下拉选中的值 → {set, color} 或 {title, color};没选或已不存在返回 null */
-function titlesPickItem(value) {
-  let v = null;
-  try {
-    v = JSON.parse(value || 'null');
-  } catch (err) {
-    return null;
-  }
-  if (!Array.isArray(v)) return null;
-  if (v[0] === 'set') {
-    const s = ((titlesData && titlesData.sets) || []).find(x => x.kind === 'set' && x.name === v[1]);
-    return s ? {set: s, color: s.color} : null;
-  }
-  const c = titlesCatalog(v[1]);
-  return c ? {title: c.t, limited: c.limited, color: c.t.color} : null;
-}
-
 function titlesShowMsg(text, kind) {
   const el = document.getElementById('titles-msg');
   if (!el) return;
@@ -922,25 +881,39 @@ function titlesRenderEditChips() {
   if (e && box) box.innerHTML = e.rows.map((r, i) => titlesRowChip(r, i, e)).join('');
 }
 
-/* 搜索候选:头衔库里没持有的头衔(套装整套一项,成员不单列)与限定库里没持有的头衔,名字或所在套装 / 系列的名字含关键词 */
-function titlesAddOptions(e) {
-  const q = e.q.trim().toLowerCase();
+/* 头衔搜索候选:头衔库(套装整套一项,成员不单列)与限定库的头衔,名字或所在套装 / 系列的名字含关键词;skip(类型, 名称) 为真的不列 */
+function titlesSearchOptions(query, skip) {
+  const q = query.trim().toLowerCase();
   const has = s => !q || s.toLowerCase().includes(q);
-  const owned = new Set(e.rows.filter(r => !r.set).map(r => r.name));
-  const sets = new Set(e.rows.filter(r => r.set).map(r => r.set));
   const groupOf = titlesGroupOf();
   const out = [], seen = new Set();
   for (const t of titlesData.library || []) {
     const g = groupOf[t.name];
     if (g && g.kind === 'set') {
-      if (!seen.has(g.name) && !sets.has(g.name) && (has(g.name) || g.titles.some(has))) out.push({set: g});
+      if (!seen.has(g.name) && !skip('set', g.name) && (has(g.name) || g.titles.some(has))) out.push({set: g});
       seen.add(g.name);
-    } else if (!owned.has(t.name) && (has(t.name) || (g && has(g.name)))) {
+    } else if (!skip('title', t.name) && (has(t.name) || (g && has(g.name)))) {
       out.push({title: t, group: g || null});
     }
   }
-  for (const t of titlesData.limited || []) if (!owned.has(t.name) && has(t.name)) out.push({title: t, limited: true});
+  for (const t of titlesData.limited || []) if (!skip('title', t.name) && has(t.name)) out.push({title: t, limited: true});
   return out;
+}
+
+/* 玩家编辑的候选:还没持有的头衔与套装 */
+function titlesAddOptions(e) {
+  const owned = new Set(e.rows.filter(r => !r.set).map(r => r.name));
+  const sets = new Set(e.rows.filter(r => r.set).map(r => r.set));
+  return titlesSearchOptions(e.q, (kind, name) => kind === 'set' ? sets.has(name) : owned.has(name));
+}
+
+/* 候选 / 已选的头衔胶囊:套装标「套装 N 个」,限定标「限定」,系列成员标系列名 */
+function titlesOptionChip(o, attrs, cls, tail) {
+  const t = o.set || o.title;
+  const tag = o.set ? '套装 ' + o.set.titles.length + ' 个' : o.limited ? '限定' : o.group ? o.group.name : '';
+  return '<button type="button" class="titles-chip clickable titles-edit-result' + (o.limited ? ' custom' : '') + (o.set ? ' titles-group-chip' : '') + (cls || '') + '" ' + attrs +
+    (o.set ? ' data-set="' + escapeHtml(o.set.name) + '"' : '') + ' style="--c:' + escapeHtml(titlesColor(t.color).hex) + '">' + escapeHtml(t.name) +
+    '<span class="titles-rarity">' + escapeHtml(titlesCategory(t.category) + (tag ? ' · ' + tag : '')) + '</span>' + (tail || '') + '</button>';
 }
 
 /* 搜索结果浮在搜索框下方,输入框有焦点时才显示 */
@@ -950,12 +923,7 @@ function titlesRenderAddResults() {
   if (!e || !box) return;
   e.options = e.searching ? titlesAddOptions(e) : [];
   box.hidden = !e.searching;
-  box.innerHTML = e.options.length ? e.options.map((o, i) => {
-    const t = o.set || o.title;
-    const tag = o.set ? '套装 ' + o.set.titles.length + ' 个' : o.limited ? '限定' : o.group ? o.group.name : '';
-    return '<button type="button" class="titles-chip clickable titles-edit-result' + (o.limited ? ' custom' : '') + (o.set ? ' titles-group-chip' : '') + '" data-act="row-pick" data-idx="' + i + '"' +
-      (o.set ? ' data-set="' + escapeHtml(o.set.name) + '"' : '') + ' style="--c:' + escapeHtml(titlesColor(t.color).hex) + '">' + escapeHtml(t.name) + '<span class="titles-rarity">' + escapeHtml(titlesCategory(t.category) + (tag ? ' · ' + tag : '')) + '</span></button>';
-  }).join('') : '<div class="titles-hint">' + (e.q.trim() ? '没有匹配的头衔；限定头衔需先在限定库新建' : '头衔库和限定库里的头衔都已拥有') + '</div>';
+  box.innerHTML = e.options.length ? e.options.map((o, i) => titlesOptionChip(o, 'data-act="row-pick" data-idx="' + i + '"')).join('') : '<div class="titles-hint">' + (e.q.trim() ? '没有匹配的头衔；限定头衔需先在限定库新建' : '头衔库和限定库里的头衔都已拥有') + '</div>';
 }
 
 /* 整套持有的套装合成一行(套数取成员里最少的,各成员原来的数量另存),其余头衔各一行 */
@@ -1302,29 +1270,31 @@ async function titlesOnListClick(ev) {
   }
 }
 
-/* ──── 批量授予弹窗:头衔库 / 限定库的头衔或整套套装,连续搜索、选中多位玩家 ──── */
+/* ──── 批量授予弹窗:搜索头衔库 / 限定库,多选头衔或整套套装;连续搜索、选中多位玩家 ──── */
 
 function titlesOpenGrant() {
   titlesHideResults();
   titlesShowMsg('');
-  titlesGrant = {pick: '', q: '', results: [], players: [], msg: null};
+  titlesGrant = {picks: [], tq: '', tsearching: false, toptions: [], q: '', results: [], players: [], msg: null};
   titlesRenderGrant();
-  const first = document.querySelector('#titles-grant .titles-grant-pick');
+  const first = document.querySelector('#titles-grant .titles-grant-tq');
   if (first) first.focus();
 }
 
 async function titlesCloseGrant() {
-  if (titlesGrant && titlesGrant.players.length &&
-      !await dashConfirm('已选的玩家还没有授予头衔，确定关闭？', {level: 'warn', okText: '关闭'})) return;
+  if (titlesGrant && (titlesGrant.picks.length || titlesGrant.players.length) &&
+      !await dashConfirm('已选的头衔与玩家还没有授予，确定关闭？', {level: 'warn', okText: '关闭'})) return;
   titlesGrant = null;
   titlesRenderGrant();
 }
 
-/* 要授予的:选中的头衔或套装;返回 {title: 提交的 title, names: 涉及的头衔名},还没选好返回 null */
-function titlesGrantTitle() {
-  const it = titlesPickItem(titlesGrant.pick);
-  if (!it) return null;
-  return it.set ? {title: {set: it.set.name}, names: it.set.titles} : {title: {name: it.title.name}, names: [it.title.name]};
+function titlesGrantKey(o) {
+  return o.set ? 'set:' + o.set.name : 'title:' + o.title.name;
+}
+
+/* 所选涉及的全部头衔名(套装展开成员):玩家都持有才算已持有 */
+function titlesGrantNames() {
+  return new Set(titlesGrant.picks.flatMap(o => o.set ? o.set.titles : [o.title.name]));
 }
 
 function titlesRenderGrant() {
@@ -1336,20 +1306,21 @@ function titlesRenderGrant() {
     box.innerHTML = '';
     return;
   }
-  const picked = titlesPickItem(g.pick);
-  const what = '<select class="titles-grant-pick titles-level-select" style="--c:' + escapeHtml(picked ? titlesColor(picked.color).hex : '') + '">' +
-    '<option value="">从头衔库或限定库选择…</option>' + titlesPickOptions(() => false, g.pick).join('') + '</select>';
   const msg = g.msg || ['', 'info'];
   box.innerHTML =
     '<div class="titles-modal-head titles-grant-head"><span class="titles-grant-heading">批量授予头衔</span>' +
       '<button class="titles-modal-close" type="button" data-act="grant-cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button></div>' +
     '<div class="titles-modal-body">' +
       '<div class="titles-grant-sec">' +
-        '<div class="titles-grant-label">头衔</div>' +
-        '<div class="titles-grant-row">' + what + '</div>' +
+        '<div class="titles-grant-label">头衔<span class="titles-grant-count titles-grant-tcount"></span></div>' +
+        '<div class="titles-grant-picks"></div>' +
+        '<div class="titles-grant-tsearch">' +
+          '<span class="titles-search-wrap"><svg class="ui-icon btn-icon"><use href="#i-search"/></svg><input type="text" class="titles-grant-tq" placeholder="搜索头衔名，点选可多选；限定头衔需先在限定库新建" autocomplete="off" spellcheck="false" value="' + escapeHtml(g.tq) + '"></span>' +
+          '<div class="titles-edit-results titles-grant-tresults" hidden></div>' +
+        '</div>' +
       '</div>' +
       '<div class="titles-grant-sec">' +
-        '<div class="titles-grant-label">玩家<span class="titles-grant-count"></span></div>' +
+        '<div class="titles-grant-label">玩家<span class="titles-grant-count titles-grant-pcount"></span></div>' +
         '<div class="titles-grant-row">' +
           '<input type="text" class="titles-grant-q" placeholder="输入昵称或 OpenID 搜索玩家" autocomplete="off" spellcheck="false" value="' + escapeHtml(g.q) + '">' +
           '<button class="dash-btn dash-btn-small" type="button" data-act="grant-search"><svg class="ui-icon btn-icon"><use href="#i-search"/></svg><span class="btn-label">搜索</span></button>' +
@@ -1363,18 +1334,64 @@ function titlesRenderGrant() {
       '<button class="dash-btn dash-btn-small" type="button" data-act="grant-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
       '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="grant-save"><svg class="ui-icon btn-icon"><use href="#i-check"/></svg><span class="btn-label">授予</span></button>' +
     '</div>';
+  titlesRenderGrantPicks();
+  titlesRenderGrantOptions();
   titlesRenderGrantPlayers();
 }
 
-/* 搜索结果点一下选中 / 取消;已选的玩家排在下方,已持有所选头衔(套装是整套都有)的标出来(授予时跳过) */
+/* 已选的头衔排成胶囊,点一下移除 */
+function titlesRenderGrantPicks() {
+  const g = titlesGrant;
+  const box = document.getElementById('titles-grant');
+  if (!g || !box.firstChild) return;
+  box.querySelector('.titles-grant-picks').innerHTML = g.picks.length
+    ? g.picks.map((o, i) => titlesOptionChip(o, 'data-act="grant-title-remove" data-idx="' + i + '" title="点击移除"', ' titles-grant-pick', '<svg class="ui-icon"><use href="#i-x"/></svg>')).join('')
+    : '<div class="titles-hint">还没有选择头衔：在下方搜索头衔库或限定库，可以连续点选多个</div>';
+  box.querySelector('.titles-grant-tcount').textContent = g.picks.length ? '已选 ' + g.picks.length + ' 个' : '';
+}
+
+/* 搜索候选浮在搜索框下方,输入框有焦点时才显示;已选的描边,再点一下取消 */
+function titlesRenderGrantOptions() {
+  const g = titlesGrant;
+  const box = document.querySelector('#titles-grant .titles-grant-tresults');
+  if (!g || !box) return;
+  g.toptions = g.tsearching ? titlesSearchOptions(g.tq, () => false) : [];
+  box.hidden = !g.tsearching;
+  const chosen = new Set(g.picks.map(titlesGrantKey));
+  box.innerHTML = g.toptions.length
+    ? g.toptions.map((o, i) => titlesOptionChip(o, 'data-act="grant-title-pick" data-idx="' + i + '"', chosen.has(titlesGrantKey(o)) ? ' selected' : '')).join('')
+    : '<div class="titles-hint">' + (g.tq.trim() ? '没有匹配的头衔；限定头衔需先在限定库新建' : '头衔库和限定库里还没有头衔') + '</div>';
+}
+
+function titlesGrantTogglePick(o) {
+  const g = titlesGrant;
+  const key = titlesGrantKey(o);
+  const i = g.picks.findIndex(p => titlesGrantKey(p) === key);
+  if (i >= 0) g.picks.splice(i, 1);
+  else g.picks.push(o);
+  titlesEditMsg('#titles-grant', g, '', 'info');
+  titlesRenderGrantPicks();
+  titlesRenderGrantOptions();
+  titlesRenderGrantPlayers();
+}
+
+/* 点搜索框与候选以外的地方收起候选 */
+function titlesHideGrantOptions() {
+  const g = titlesGrant;
+  if (!g || !g.tsearching) return;
+  g.tsearching = false;
+  titlesRenderGrantOptions();
+}
+
+/* 搜索结果点一下选中 / 取消;已选的玩家排在下方,所选头衔都已持有的标出来(授予时跳过) */
 function titlesRenderGrantPlayers() {
   const g = titlesGrant;
   const box = document.getElementById('titles-grant');
   if (!g || !box.firstChild) return;
-  const t = titlesGrantTitle();
+  const names = titlesGrantNames();
   const holds = openid => {
     const have = new Set(((titlesFindPlayer(openid) || {}).titles || []).map(x => x.name));
-    return !!t && t.names.every(n => have.has(n));
+    return names.size > 0 && [...names].every(n => have.has(n));
   };
   const chosen = new Set(g.players.map(p => p.openid));
   const avatar = u => u.avatar ? '<img class="titles-avatar" src="' + escapeHtml(u.avatar) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<div class="titles-avatar"></div>';
@@ -1390,7 +1407,7 @@ function titlesRenderGrantPlayers() {
         '<button type="button" class="titles-grant-remove" data-act="grant-remove" data-idx="' + i + '" title="移除"><svg class="ui-icon"><use href="#i-x"/></svg></button></span>').join('')
     : '<div class="titles-hint">还没有选择玩家：搜索昵称或输入 OpenID，可以连续搜索、选择多位玩家</div>';
   const held = g.players.filter(p => holds(p.openid)).length;
-  box.querySelector('.titles-grant-count').textContent = g.players.length ? '已选 ' + g.players.length + ' 人' + (held ? '，其中 ' + held + ' 人已持有' : '') : '';
+  box.querySelector('.titles-grant-pcount').textContent = g.players.length ? '已选 ' + g.players.length + ' 人' + (held ? '，其中 ' + held + ' 人已持有' : '') : '';
 }
 
 function titlesGrantAdd(u) {
@@ -1437,9 +1454,8 @@ async function titlesGrantSearch(btn) {
 
 async function titlesGrantSave(btn) {
   const g = titlesGrant;
-  const t = titlesGrantTitle();
-  if (!t) {
-    titlesEditMsg('#titles-grant', g, '❌ 请先选择一个头衔或套装', 'err');
+  if (!g.picks.length) {
+    titlesEditMsg('#titles-grant', g, '❌ 请先选择头衔或套装', 'err');
     return;
   }
   if (!g.players.length) {
@@ -1448,7 +1464,7 @@ async function titlesGrantSave(btn) {
   }
   setBtnBusy(btn, '授予中……');
   try {
-    const data = await titlesPost(TITLES_GRANT_ROUTE, {openids: g.players.map(p => p.openid), title: t.title});
+    const data = await titlesPost(TITLES_GRANT_ROUTE, {openids: g.players.map(p => p.openid), titles: g.picks.map(o => o.set ? {set: o.set.name} : {name: o.title.name})});
     if (data.success) {
       titlesGrant = null;
       titlesApplyData(data);
@@ -1483,6 +1499,19 @@ async function titlesOnGrantClick(ev) {
       g.players.splice(+btn.dataset.idx, 1);
       titlesRenderGrantPlayers();
       break;
+    case 'grant-title-pick': {
+      const o = g.toptions[+btn.dataset.idx];
+      if (o) titlesGrantTogglePick(o);
+      const input = document.querySelector('#titles-grant .titles-grant-tq');
+      if (input) input.focus();
+      break;
+    }
+    case 'grant-title-remove':
+      g.picks.splice(+btn.dataset.idx, 1);
+      titlesRenderGrantPicks();
+      titlesRenderGrantOptions();
+      titlesRenderGrantPlayers();
+      break;
     case 'grant-cancel':
       await titlesCloseGrant();
       break;
@@ -1496,17 +1525,35 @@ function titlesOnGrantInput(ev) {
   const g = titlesGrant;
   const t = ev.target;
   if (!g) return;
-  if (t.classList.contains('titles-grant-q')) g.q = t.value;
+  if (t.classList.contains('titles-grant-q')) {
+    g.q = t.value;
+  } else if (t.classList.contains('titles-grant-tq')) {
+    g.tq = t.value;
+    g.tsearching = true;
+    titlesRenderGrantOptions();
+  }
 }
 
-function titlesOnGrantChange(ev) {
+/* 头衔搜索框拿到焦点就列出候选 */
+function titlesOnGrantFocus(ev) {
   const g = titlesGrant;
-  const t = ev.target;
-  if (!g || !t.classList.contains('titles-grant-pick')) return;
-  g.pick = t.value;
-  const it = titlesPickItem(t.value);
-  t.style.setProperty('--c', it ? titlesColor(it.color).hex : '');
-  titlesRenderGrantPlayers();
+  if (!g || !ev.target.classList.contains('titles-grant-tq')) return;
+  g.tsearching = true;
+  titlesRenderGrantOptions();
+}
+
+/* 玩家搜索框回车搜索;头衔搜索框回车选中第一个还没选的候选 */
+function titlesOnGrantKey(ev) {
+  const g = titlesGrant;
+  if (!g || ev.key !== 'Enter') return;
+  if (ev.target.classList.contains('titles-grant-q')) {
+    titlesGrantSearch(document.querySelector('#titles-grant [data-act="grant-search"]'));
+  } else if (ev.target.classList.contains('titles-grant-tq')) {
+    ev.preventDefault();
+    const chosen = new Set(g.picks.map(titlesGrantKey));
+    const o = g.toptions.find(x => !chosen.has(titlesGrantKey(x)));
+    if (o) titlesGrantTogglePick(o);
+  }
 }
 
 /* ──── 套装与系列:头衔库里点胶囊编辑,头衔库右侧按钮新建(成员从头衔库里挑同色同分类的,一个头衔只属于一个套装 / 系列) ──── */
@@ -1868,10 +1915,10 @@ window.addEventListener('DOMContentLoaded', () => {
   modal.addEventListener('input', titlesOnModalInput);
   modal.addEventListener('focusin', titlesOnModalFocus);
   modal.addEventListener('keydown', titlesOnModalKey);
-  /* 点搜索框与结果以外的地方收起结果 */
-  modal.addEventListener('mousedown', ev => {
+  /* 点搜索框与结果以外的地方收起结果:按下时收起会让弹窗变矮、按钮移位,这一下就点不中;捕获阶段先收起,按钮照常响应 */
+  modal.addEventListener('click', ev => {
     if (!ev.target.closest('.titles-edit-add')) titlesHideAddResults();
-  });
+  }, true);
   const backdrop = document.getElementById('titles-modal-backdrop');
   /* 点弹窗外的遮罩 = 关闭(有未保存的修改先确认) */
   backdrop.addEventListener('mousedown', ev => {
@@ -1880,10 +1927,11 @@ window.addEventListener('DOMContentLoaded', () => {
   const grant = document.getElementById('titles-grant');
   grant.addEventListener('click', titlesOnGrantClick);
   grant.addEventListener('input', titlesOnGrantInput);
-  grant.addEventListener('change', titlesOnGrantChange);
-  grant.addEventListener('keydown', ev => {
-    if (ev.key === 'Enter' && ev.target.classList.contains('titles-grant-q')) titlesGrantSearch(grant.querySelector('[data-act="grant-search"]'));
-  });
+  grant.addEventListener('focusin', titlesOnGrantFocus);
+  grant.addEventListener('keydown', titlesOnGrantKey);
+  grant.addEventListener('click', ev => {
+    if (!ev.target.closest('.titles-grant-tsearch')) titlesHideGrantOptions();
+  }, true);
   const grantBackdrop = document.getElementById('titles-grant-backdrop');
   grantBackdrop.addEventListener('mousedown', ev => {
     if (ev.target === grantBackdrop) titlesCloseGrant();
@@ -1929,6 +1977,7 @@ window.addEventListener('DOMContentLoaded', () => {
     else if (titlesDrawEdit) titlesCloseDraw();
     else if (titlesTitleEdit) titlesCloseTitle();
     else if (titlesSetEdit) titlesCloseSet();
+    else if (titlesGrant && titlesGrant.tsearching) titlesHideGrantOptions();
     else if (titlesGrant) titlesCloseGrant();
     else titlesCloseEditor();
   }, true);

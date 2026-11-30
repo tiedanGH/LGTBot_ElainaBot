@@ -305,17 +305,18 @@ async def draw_handler(request) -> 'web.Response':
 
 
 async def grant_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/titles/grant`` body ``{openids: [...], title: {name} | {set: 套装名}}`` —— 把头衔库 / 限定库里的一个头衔或一整套套装批量授予多位玩家;已持有的跳过,原本没有头衔的顺带装备。"""
+    """``POST /api/ext/lgtbot/titles/grant`` body ``{openids: [...], titles: [{name} | {set: 套装名}, ...]}``
+    把头衔库 / 限定库里选中的头衔与整套套装批量授予多位玩家;所选的都已持有的跳过,原本没有头衔的装备第一个。"""
     body = await _json_body(request)
     if body is None:
         return _fail('请求体不是 JSON 对象')
-    res, err = titles.grant(body.get('openids'), body.get('title'))
+    res, err = titles.grant(body.get('openids'), body.get('titles', body.get('title')))
     if err:
         return _fail(err)
     granted, equipped, held = res['granted'], res['equipped'], res['held']
     if granted:
-        kind = '（限定）' if res['custom'] else '（套装）' if res['kind'] == 'set' else ''
-        detail = f'{_title_label(res["title"])}{kind}，共 {len(granted)} 人：' + '、'.join(titles.player_label(u) for u in granted)
+        labels = '、'.join(_title_label(p['title']) + ('（限定）' if p['custom'] else '（套装）' if p['kind'] == 'set' else '') for p in res['picked'])
+        detail = f'{labels}，共 {len(granted)} 人：' + '、'.join(titles.player_label(u) for u in granted)
         if equipped:
             detail += f'；其中 {len(equipped)} 人没有头衔，已自动装备'
         if held:
@@ -323,5 +324,5 @@ async def grant_handler(request) -> 'web.Response':
         audit.record('title', '批量授予头衔', detail)
         message = f'已授予 {len(granted)} 位玩家' + (f'，其中 {len(equipped)} 人没有头衔，已自动装备' if equipped else '') + (f'；{len(held)} 位已持有，已跳过' if held else '')
     else:
-        message = '所选玩家都已持有这个头衔'
+        message = '所选玩家都已持有所选头衔'
     return web.json_response({'success': True, 'message': message, 'granted': len(granted), **_payload()})

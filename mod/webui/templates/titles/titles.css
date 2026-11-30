@@ -290,9 +290,10 @@ select.titles-level-select option { font-weight: 400; }
 .titles-edit-add { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px dashed var(--border); }
 .titles-edit-add .titles-search-wrap { flex: 0 1 auto; max-width: 420px; }
 .titles-edit-add .titles-edit-q { width: 100%; padding-left: 30px; }
+/* 搜索候选最多显示 4 行,可滚动 */
 .titles-edit-results {
   --chip-bg: var(--panel-2);
-  display: flex; flex-wrap: wrap; gap: 6px; max-height: 200px; overflow-y: auto; padding: 8px;
+  display: flex; flex-wrap: wrap; gap: 6px; max-height: 140px; overflow-y: auto; padding: 8px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2);
 }
 .titles-edit-result { cursor: pointer; }
@@ -334,7 +335,6 @@ select.titles-level-select option { font-weight: 400; }
 .titles-grant-count:empty { display: none; }
 .titles-grant-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .titles-grant-row select { flex: 0 1 120px; }
-.titles-grant-row select.titles-grant-pick { flex: 1 1 240px; max-width: 360px; }
 .titles-grant-q { flex: 1 1 220px; font-family: 'Consolas', 'Menlo', monospace; }
 .titles-grant-row .dash-btn { flex: 0 0 auto; white-space: nowrap; }
 .titles-grant-results {
@@ -343,6 +343,12 @@ select.titles-level-select option { font-weight: 400; }
 }
 .titles-grant-results:empty { display: none; }
 .titles-add-result.chosen { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+/* 批量授予的头衔:已选排成胶囊(点一下移除),下方搜索框浮出候选,点选可多选 */
+.titles-grant-picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.titles-grant-pick .ui-icon { width: 12px; height: 12px; opacity: .6; }
+.titles-grant-tsearch { display: flex; flex-direction: column; gap: 8px; }
+.titles-grant-tsearch .titles-search-wrap { flex: 0 1 auto; max-width: 420px; }
+.titles-grant-tsearch input.titles-grant-tq { width: 100%; padding-left: 30px; }
 .titles-grant-players { display: flex; flex-wrap: wrap; gap: 6px; }
 .titles-grant-player {
   display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 2px 2px 3px;

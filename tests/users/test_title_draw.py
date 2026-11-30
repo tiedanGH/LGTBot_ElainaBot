@@ -133,11 +133,27 @@ def test_grant_gives_whole_sets_and_skips_players_holding_them():
     titles.set_record(U1, [_t('A')], 'A')                          # 只有 A:补上 B
     titles.set_record(U2, [_t('A'), _t('B')], 'B')                 # 整套都有:跳过
     res, err = titles.grant([U1, U2, U3], {'set': '星月'})
-    assert err is None and res['kind'] == 'set' and not res['custom'] and res['title'] == {'name': '星月', 'color': '蓝', 'category': '长期'}
+    assert err is None and res['picked'] == [{'title': {'name': '星月', 'color': '蓝', 'category': '长期'}, 'kind': 'set', 'custom': False}]
     assert res['granted'] == [U1, U3] and res['held'] == [U2] and res['equipped'] == [U3]
     assert titles.get(U1) == {'titles': [_t('A'), _t('B')], 'equipped': 'A'} and titles.get(U3) == {'titles': [_t('A'), _t('B')], 'equipped': 'A'}
     assert titles.grant([U1], {'set': '浪花'}) == (None, '套装不存在，请刷新后再选')       # 系列的成员各自授予
     assert titles.grant([U1], {'set': '没有'}) == (None, '套装不存在，请刷新后再选')
+
+
+def test_grant_takes_several_titles_and_sets_at_once():
+    """★ 一次选多个:套装展开成员,与单选的头衔按名去重;所选的都已持有才跳过,缺哪个补哪个;没有头衔的装备第一个;有一个不存在就都不写。"""
+    _setup_library()
+    assert titles.set_sets([_set('星月', ['B', 'C'])]) is None
+    titles.set_record(U1, [_t('A')], 'A')
+    titles.set_record(U2, [_t('A'), _t('B'), _t('C')], 'C')
+    res, err = titles.grant([U1, U2, U3], [{'name': 'A'}, {'set': '星月'}, {'name': 'C'}, {'name': 'A'}])
+    assert err is None and [(p['title']['name'], p['kind']) for p in res['picked']] == [('A', 'title'), ('星月', 'set'), ('C', 'title')]
+    assert res['granted'] == [U1, U3] and res['held'] == [U2] and res['equipped'] == [U3]
+    assert titles.get(U1) == {'titles': [_t('A'), _t('B'), _t('C')], 'equipped': 'A'}
+    assert titles.get(U3) == {'titles': [_t('A'), _t('B'), _t('C')], 'equipped': 'A'}
+    before = titles.all_records()
+    assert titles.grant([U3], [{'name': 'D'}, {'name': '没有'}]) == (None, '头衔不存在，请刷新后再选')
+    assert titles.all_records() == before
 
 
 def test_title_counts_are_validated_and_left_out_of_the_data_when_one():
