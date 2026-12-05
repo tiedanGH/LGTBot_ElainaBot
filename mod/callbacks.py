@@ -991,7 +991,7 @@ def _draw_one(uid: str):
 
 
 async def _run_title_draws(gid: str) -> None:
-    """给这局的第一名(并列都算)各抽一次头衔,每人一条 @ 提示;今日次数用完的不抽也不提示。"""
+    """给这局的第一名(并列都算)各抽一次头衔,每人一条 @ 提示;全员同分的平局与今日次数用完的不抽也不提示。"""
     loop = asyncio.get_running_loop()
     key = helpers.target_key(gid, False)
     try:

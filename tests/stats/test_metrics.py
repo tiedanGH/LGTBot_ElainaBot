@@ -1163,3 +1163,18 @@ def test_latest_match_winners_takes_the_group_last_fresh_match_and_ties():
     assert metrics.latest_match_winners('') == (None, [])
     later = now + timedelta(seconds=metrics.LATEST_MATCH_WITHIN + 5)
     assert metrics.latest_match_winners('G1', now=later) == (None, [])
+
+
+def test_latest_match_winners_skips_matches_where_everyone_ties():
+    """★ 两人及以上全员同分(含双人平局)不抽;有人分数不同时并列第一照常都算(四人第一一人垫底也抽);单人局照常算第一。"""
+    fresh = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    _make_db([
+        ('五子棋', fresh, 'G1', ['A', 'B', 'C']),
+        ('五子棋', fresh, 'G2', ['D', 'E']),
+        ('五子棋', fresh, 'G3', [('F', 9), ('G', 9), ('H', 9), ('I', 9), ('J', 1)]),
+        ('五子棋', fresh, 'G4', ['K']),
+    ])
+    assert metrics.latest_match_winners('G1') == (1, [])
+    assert metrics.latest_match_winners('G2') == (2, [])
+    assert metrics.latest_match_winners('G3') == (3, ['F', 'G', 'H', 'I'])
+    assert metrics.latest_match_winners('G4') == (4, ['K'])
