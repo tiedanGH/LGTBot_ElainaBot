@@ -267,6 +267,21 @@ def test_draw_rules_list_chances_colours_and_groups():
     assert titles.draw_rules(G1) == '当前未开启头衔抽取'
 
 
+def test_draw_rules_show_the_players_remaining_draws_today(monkeypatch):
+    _setup_library()
+    _config(daily_limit=2, chance=50)
+    assert titles.draw_rules(G1, U1).split('\n')[:2] == ['今日剩余：2 / 2（仅计分胜利）', '抽取模式：可重复']
+    titles.draw(U1, _Rng(0.9))
+    assert titles.draw_rules(G1, U1).split('\n')[0] == '今日剩余：1 / 2（仅计分胜利）' and titles.draw_rules('', U2).split('\n')[0] == '今日剩余：2 / 2（仅计分胜利）'
+    titles.draw(U1, _Rng(0.9))
+    assert titles.draw_rules(G2, U1).split('\n')[0] == '今日剩余：0 / 2（仅计分胜利）'
+    assert titles.draw_rules(G1).split('\n')[0] == '每日上限：2（仅计分胜利）'      # 不知道发送者时只写上限
+    monkeypatch.setattr(titles, '_today', lambda: '2026-11-28')
+    assert titles.draw_rules(G1, U1).split('\n')[0] == '今日剩余：2 / 2（仅计分胜利）'
+    _config(chance=0)
+    assert titles.draw_rules(G1, U1) == '当前未开启头衔抽取'
+
+
 def test_draw_counts_wins_per_day_and_resets_the_next_day(monkeypatch):
     _setup_library()
     _config(daily_limit=2)

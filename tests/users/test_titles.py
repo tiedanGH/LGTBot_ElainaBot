@@ -615,7 +615,7 @@ async def test_title_main_command_routes_subcommands_and_answers_the_rest_with_h
     assert await _call('头衔抽取') == dispatcher._TITLE_DRAW_HEAD + '当前未开启头衔抽取'
     assert titles.set_draw_config(dict(titles.draw_config(), groups=[HOST])) is None
     md = await _call('/头衔 抽取')
-    assert md.startswith(dispatcher._TITLE_DRAW_HEAD + '每日上限：3') and md.endswith('抽取群：1 个（本群不能抽取）')
+    assert md.startswith(dispatcher._TITLE_DRAW_HEAD + '今日剩余：3 / 3（仅计分胜利）\n抽取模式：') and md.endswith('抽取群：1 个（本群不能抽取）')
     assert (await _call('头衔 抽取', group=False)).endswith('抽取群：1 个（私信不能抽取）')
     assert renders == []
     titles.set_library([_lib('L')])

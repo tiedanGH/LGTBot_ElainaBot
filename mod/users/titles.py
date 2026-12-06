@@ -1120,18 +1120,21 @@ def draw_notice(res: dict) -> str:
     return f'🎉 恭喜您抽中系列「{g["name"]}」的头衔：{names}（' + (f'重复，现有 {res["titles"][0]["count"]} 个，' if dup else '') + f'已收集 {g["owned"]} / {g["total"]}）'
 
 
-def draw_rules(gid: str) -> str:
-    """「头衔 抽取」的正文:每日上限、抽取模式、抽取概率、活动池概率、各颜色概率(颜色名 KaTeX 上色)与抽取群数,群数后说明本群能不能抽取(``gid`` 为空是私信,不能抽取);抽取没开时只写一句。"""
+def draw_rules(gid: str, openid: str = '') -> str:
+    """「头衔 抽取」的正文:玩家 ``openid`` 今日剩余次数 / 每日上限(不知道发送者时只写上限)、抽取模式、抽取概率、活动池概率、各颜色概率(颜色名 KaTeX 上色)与抽取群数,群数后说明本群能不能抽取(``gid`` 为空是私信,不能抽取);抽取没开时只写一句。"""
     with _lock:
         cfg = _draw_config_unlocked()
         hexes = {c['name']: c['hex'] for c in _presets_unlocked('color')}
+        used = _draw_used_unlocked(openid, _today())[1] if openid else 0
     if not _draw_on(cfg):
         return '当前未开启头衔抽取'
     # 公式后留空格:紧跟数字时公式也能闭合
     shades = '、'.join(f'$\\textcolor{{{hexes.get(c["color"], UNKNOWN_COLOR["hex"])}}}{{\\text{{{c["color"]}}}}}$ {c["percent"]:g}%' for c in cfg['colors'])
     mode = '抽取模式：' + ('可重复' if cfg['repeat'] else '不重复')
     group = f'抽取群：{len(cfg["groups"])} 个' + (('（包括本群）' if gid in cfg['groups'] else '（本群不能抽取）') if gid else '（私信不能抽取）')
-    return '\n'.join([f'每日上限：{cfg["daily_limit"]}（仅计分胜利）', mode, f'抽取概率：{cfg["chance"]:g}%', f'活动池概率：{cfg["event_chance"]:g}%', f'颜色概率：{shades}', group])
+    limit = cfg['daily_limit']
+    times = f'今日剩余：{max(limit - used, 0)} / {limit}' if openid else f'每日上限：{limit}'
+    return '\n'.join([f'{times}（仅计分胜利）', mode, f'抽取概率：{cfg["chance"]:g}%', f'活动池概率：{cfg["event_chance"]:g}%', f'颜色概率：{shades}', group])
 
 
 def player_label(openid: str) -> str:

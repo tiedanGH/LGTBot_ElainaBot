@@ -1612,7 +1612,7 @@ async def lgtbot_title(event, match):
     elif cmd == '列表' and not arg:
         await _title_list(event)
     elif cmd == '抽取' and not arg:
-        await event.reply(_TITLE_DRAW_HEAD + titles.draw_rules(event.group_id if event.is_group else ''))
+        await event.reply(_TITLE_DRAW_HEAD + titles.draw_rules(event.group_id if event.is_group else '', event.user_id or ''))
     elif not _is_chatter(event):
         await event.reply(_TITLE_HELP_MD)
 
