@@ -355,7 +355,7 @@ def test_hidden_action_entry_shape(_clean_registry):
 
 
 def test_build_and_restart_apis_registered_without_panel_auth(_clean_registry):
-    """编译 / 重启 / @全体成员 API 必须 auth=False(面板登录态不适用,handler 内验 token);
+    """编译 / 重启 / @全体成员 / 外部消息 API 必须 auth=False(面板登录态不适用,handler 内验 token);
     面板自身的路由必须 auth=True —— 两者搞反等于把面板操作暴露给未认证请求。"""
     wm = _main()
     wm.register()
@@ -368,10 +368,14 @@ def test_build_and_restart_apis_registered_without_panel_auth(_clean_registry):
         '/api/ext/lgtbot/restart',
         '/api/ext/lgtbot/planned-restart',
         '/api/ext/lgtbot/at-all',
+        '/api/ext/lgtbot/message',
     }
     # 面板侧带参路由一律要登录态
     assert routes[('GET', '/api/ext/lgtbot/backup/restore')]['auth'] is True
     assert routes[('POST', '/api/ext/lgtbot/config/save')]['auth'] is True
+    # 消息 API 的设置会返回 token,模拟发送能冒用玩家身份
+    for key in (('GET', '/api/ext/lgtbot/message/settings'), ('POST', '/api/ext/lgtbot/message/settings'), ('POST', '/api/ext/lgtbot/message/simulate')):
+        assert routes[key]['auth'] is True
 
 
 # ─────────────────────────────────────────────────────────────────────────

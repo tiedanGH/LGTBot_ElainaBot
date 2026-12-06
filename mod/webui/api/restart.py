@@ -1,24 +1,8 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""重启 / 计划重启 API —— 面向框架内其他插件的 HTTP 接口(JSON 请求体 + 响应)。
+"""重启 / 计划重启 API —— 立即重启与计划重启维护模式开关,调用参数、示例与返回码见同目录 API.md「重启」。
 
-认证与编译 API 共用同一枚 token(``data/build/api_token``,见 api/build;
-``Authorization: Bearer`` / ``X-API-Token``),端点在 webui/main.py 以
-``auth=False`` 注册,面板登录态不适用。
-
-端点(POST 与面板既有的 GET /planned-restart 同路径不同方法,互不影响):
-  · ``POST /api/ext/lgtbot/restart``          body 可空 ``{}``
-    立即重启(与面板「🔁 重启 LGTBot」/ /重启 指令同一原子预检):有进行中
-    对局 → 409 拒绝;成功 → 200,响应送达后 ~0.5s 整进程 os.execv。
-  · ``POST /api/ext/lgtbot/planned-restart``  body:
-        {"enable": bool,        # 必填:开 / 关维护模式
-         "auto":   bool=false,  # 自动重启:全部对局结束后自动执行(默认手动)
-         "reason": "文本"}      # 维护原因,展示在玩家的维护提示里(≤200 字)
-    手动模式(auto=false)禁止创建新游戏,进行中对局不受影响;auto=true
-    **不限制新游戏创建**,watcher 每 20s 轮询,对局清空并静默 30s 后自动
-    重启(计审计 SRC_AUTO;静默期内新局出现则顺延);开启时已没有进行中的对局则响应送达后立即重启。
-
-状态码:200 成功 / 400 参数缺失或类型错 / 401 token 错 / 409 有对局拒绝重启。
+认证与编译 API 共用同一枚 token(见 api/build),端点在 webui/main.py 以 ``auth=False`` 注册;POST /planned-restart 与面板既有的 GET /planned-restart 同路径不同方法,互不影响。
 审计:两个端点的操作都以 ``SRC_API`` 落审计;自动重启触发时由 watcher 以 ``SRC_AUTO`` 另记一条。
 """
 

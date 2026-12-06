@@ -6,6 +6,117 @@
   <button data-f="private">私聊</button>
   <span class="spacer"></span>
   <span class="stats" id="logs-stats">—</span>
-  <button id="auto-toggle" title="暂停/恢复自动刷新"><svg class="ui-icon btn-icon"><use href="#i-pause"/></svg><span class="btn-label">自动</span></button>
+  <span class="filters-actions">
+    <button id="auto-toggle" title="暂停/恢复自动刷新"><svg class="ui-icon btn-icon"><use href="#i-pause"/></svg><span class="btn-label">自动</span></button>
+    <button id="logs-sim-open" class="logs-tool" title="以指定玩家的身份向引擎发送一条消息"><svg class="ui-icon btn-icon"><use href="#i-terminal"/></svg><span class="btn-label">模拟发送</span></button>
+    <button id="logs-api-open" class="logs-tool" title="外部消息 API 的启用开关、接口与 Token"><svg class="ui-icon btn-icon"><use href="#i-plug"/></svg><span class="btn-label">API 管理</span></button>
+  </span>
 </div>
 <div class="log-list" id="log-list"></div>
+
+<div id="logs-api-backdrop" class="logs-modal-backdrop" hidden>
+  <div id="logs-api" class="logs-modal" role="dialog" aria-modal="true" aria-labelledby="logs-api-title">
+    <div class="logs-modal-head">
+      <div class="logs-modal-heading">
+        <span id="logs-api-title" class="logs-modal-title">外部消息 API</span>
+        <span class="logs-modal-sub">其他插件或外部程序可以指定玩家的身份向机器人发私信或群消息，消息与真实消息一样转给引擎</span>
+      </div>
+      <button class="logs-modal-close" type="button" data-act="api-close" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="logs-modal-body">
+      <div class="logs-api-switch">
+        <input type="checkbox" class="pcfg-switch" id="logs-api-enabled" aria-label="启用 API">
+        <label for="logs-api-enabled" class="logs-api-switch-label">启用 API</label>
+        <span class="logs-api-state" id="logs-api-state"></span>
+      </div>
+      <div class="pcfg-field">
+        <div class="pcfg-head"><span class="pcfg-label"><span class="pcfg-label-text">接口地址</span></span></div>
+        <div class="logs-api-line">
+          <span class="logs-api-method">POST</span>
+          <code class="logs-api-code" id="logs-api-url"></code>
+          <button class="dash-btn dash-btn-small" type="button" data-act="api-copy-url"><svg class="ui-icon btn-icon"><use href="#i-clipboard"/></svg><span class="btn-label">复制</span></button>
+        </div>
+        <p class="pcfg-hint">按当前面板的访问地址生成；外部程序请换成它能访问到的服务器地址</p>
+      </div>
+      <div class="pcfg-field">
+        <div class="pcfg-head"><span class="pcfg-label"><span class="pcfg-label-text">Token</span></span></div>
+        <div class="logs-api-line">
+          <input type="password" class="pcfg-input logs-api-token" id="logs-api-token" readonly autocomplete="off" spellcheck="false" aria-label="Token">
+          <button class="dash-btn dash-btn-small" type="button" data-act="api-show"><svg class="ui-icon btn-icon"><use href="#i-eye"/></svg><span class="btn-label">显示</span></button>
+          <button class="dash-btn dash-btn-small" type="button" data-act="api-copy-token"><svg class="ui-icon btn-icon"><use href="#i-clipboard"/></svg><span class="btn-label">复制</span></button>
+          <button class="dash-btn dash-btn-small" type="button" data-act="api-regen"><svg class="ui-icon btn-icon"><use href="#i-refresh"/></svg><span class="btn-label">随机生成</span></button>
+          <button class="dash-btn dash-btn-small" type="button" data-act="api-custom"><svg class="ui-icon btn-icon"><use href="#i-edit"/></svg><span class="btn-label">自定义</span></button>
+        </div>
+        <p class="pcfg-hint">请求头带 <code>Authorization: Bearer &lt;token&gt;</code> 或 <code>X-API-Token: &lt;token&gt;</code>，更换后旧 Token 立即失效</p>
+      </div>
+      <div class="pcfg-field">
+        <div class="pcfg-head"><span class="pcfg-label"><span class="pcfg-label-text">请求体（JSON）</span></span></div>
+        <table class="logs-api-table">
+          <tr><td><code>user_openid</code></td><td class="logs-api-need">必填</td><td>发送者 openid，引擎以此玩家的身份处理</td></tr>
+          <tr><td><code>group_openid</code></td><td>选填</td><td>群 openid，空或不传为私信</td></tr>
+          <tr><td><code>content</code></td><td class="logs-api-need">必填</td><td>消息内容，与玩家发给机器人的文字相同，最多 2000 字</td></tr>
+        </table>
+      </div>
+      <details class="logs-api-more">
+        <summary>调用示例与错误码</summary>
+        <pre class="logs-api-example" id="logs-api-example"></pre>
+        <table class="logs-api-table">
+          <tr><td>400</td><td><code>bad_request</code></td><td>请求体不是 JSON 对象，或字段缺失、格式无效、内容超长</td></tr>
+          <tr><td>400</td><td><code>not_engine_command</code></td><td>插件指令或已屏蔽的指令，引擎不处理</td></tr>
+          <tr><td>401</td><td><code>unauthorized</code></td><td>Token 缺失或错误</td></tr>
+          <tr><td>403</td><td><code>disabled</code></td><td>消息 API 已停用</td></tr>
+          <tr><td>409</td><td><code>maintenance</code></td><td>计划重启维护中，暂停创建新游戏</td></tr>
+          <tr><td>409</td><td><code>game_disabled</code></td><td>该游戏已被管理员停用</td></tr>
+          <tr><td>500</td><td><code>dispatch_failed</code></td><td>转发给引擎失败</td></tr>
+          <tr><td>503</td><td><code>engine_unavailable</code></td><td>引擎未运行</td></tr>
+        </table>
+      </details>
+    </div>
+    <div class="logs-modal-foot">
+      <span class="logs-modal-msg" id="logs-api-msg"></span>
+      <button class="dash-btn" type="button" data-act="api-close">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="logs-sim-backdrop" class="logs-modal-backdrop" hidden>
+  <div id="logs-sim" class="logs-modal logs-sim" role="dialog" aria-modal="true" aria-labelledby="logs-sim-title">
+    <div class="logs-modal-head">
+      <div class="logs-modal-heading">
+        <span id="logs-sim-title" class="logs-modal-title">模拟发送</span>
+        <span class="logs-modal-sub">按外部消息 API 的格式，以指定玩家的身份向引擎发送一条消息</span>
+      </div>
+      <button class="logs-modal-close" type="button" data-act="sim-close" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="logs-modal-body">
+      <div class="logs-warn" role="note">
+        <div class="logs-warn-title"><svg class="ui-icon"><use href="#i-alert"/></svg>此操作会产生真实影响，请谨慎使用</div>
+        <ul>
+          <li>消息以所填玩家的身份真实转给引擎，等同玩家本人发送：会真实建房、加入、开局或提交游戏操作。</li>
+          <li>引擎的回复会真实发到对应的群或私信；没有可用的被动回复额度或主动消息权限时，回复会被丢弃</li>
+          <li>填写管理员的 openid 时可执行 % 管理指令，包括清除战绩等破坏性操作</li>
+          <li>每次发送都会记入操作审计</li>
+        </ul>
+      </div>
+      <div class="pcfg-form">
+        <div class="pcfg-field">
+          <div class="pcfg-head"><label class="pcfg-label" for="logs-sim-uid"><span class="pcfg-label-text">发送者 openid</span><span class="pcfg-key">user_openid</span></label></div>
+          <input type="text" class="pcfg-input" id="logs-sim-uid" placeholder="必填" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="pcfg-field">
+          <div class="pcfg-head"><label class="pcfg-label" for="logs-sim-gid"><span class="pcfg-label-text">群 openid</span><span class="pcfg-key">group_openid</span></label></div>
+          <input type="text" class="pcfg-input" id="logs-sim-gid" placeholder="留空为私信" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="pcfg-field">
+          <div class="pcfg-head"><label class="pcfg-label" for="logs-sim-content"><span class="pcfg-label-text">消息内容</span><span class="pcfg-key">content</span></label><span class="pcfg-count" id="logs-sim-count"></span></div>
+          <textarea class="pcfg-input logs-sim-content" id="logs-sim-content" rows="3" maxlength="2000" placeholder="与玩家发给机器人的文字相同，如 /新游戏 五子棋。Ctrl + Enter 发送"></textarea>
+        </div>
+      </div>
+    </div>
+    <div class="logs-modal-foot">
+      <span class="logs-modal-msg" id="logs-sim-msg"></span>
+      <button class="dash-btn" type="button" data-act="sim-close">关闭</button>
+      <button class="dash-btn dash-btn-warn" type="button" data-act="sim-send"><svg class="ui-icon btn-icon"><use href="#i-zap"/></svg><span class="btn-label">发送</span></button>
+    </div>
+  </div>
+</div>

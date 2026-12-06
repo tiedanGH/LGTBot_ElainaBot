@@ -45,7 +45,7 @@ from core.plugin import web_pages
 from .. import state as _plugin_state
 from ..ops import audit
 from ..stats import metrics
-from .api import at_all as at_all_api, build as build_api, restart as restart_api
+from .api import at_all as at_all_api, build as build_api, message as message_api, restart as restart_api
 from .pages import (audit as page_audit, backup as page_backup, build as page_build,
                     config as page_config, crash as page_crash, dashboard as page_dashboard,
                     logs as page_logs, metrics as page_metrics, prebuilt as page_prebuilt,
@@ -177,6 +177,10 @@ _RESTART_API_ROUTE          = '/api/ext/lgtbot/restart'
 _PLANNED_API_ROUTE          = '/api/ext/lgtbot/planned-restart'
 # @全体成员 API(同一枚 token)
 _AT_ALL_API_ROUTE           = '/api/ext/lgtbot/at-all'
+# 外部消息 API(独立 token,auth=False)+ 面板「消息日志」的 API 管理(GET 读 / POST 改)与模拟发送
+_MSG_API_ROUTE          = '/api/ext/lgtbot/message'
+_MSG_API_SETTINGS_ROUTE = '/api/ext/lgtbot/message/settings'
+_MSG_API_SIMULATE_ROUTE = '/api/ext/lgtbot/message/simulate'
 # 头衔系统:列表刷新 / 按 OpenID 查昵称 / 按昵称找玩家(GET)+ 保存 / 删除、颜色 / 分类 / 头衔库 / 套装与系列 / 抽取配置保存、批量授予(POST JSON)
 _TITLES_LIST_ROUTE       = '/api/ext/lgtbot/titles/list'
 _TITLES_LOOKUP_ROUTE     = '/api/ext/lgtbot/titles/lookup'
@@ -336,7 +340,10 @@ def _render_html() -> str:
             .replace('__METRICS_JS__', page_metrics.TAB_JS)
             .replace('__CONFIG_JS__', page_config.render_tab_js())
             .replace('__BUILD_JS__', page_build.TAB_JS)
-            .replace('__LOGS_JS__', page_logs.TAB_JS)
+            .replace('__LOGS_JS__', page_logs.TAB_JS
+                     .replace('__MSGAPI_ROUTE__', _MSG_API_ROUTE)
+                     .replace('__MSGAPI_SETTINGS_ROUTE__', _MSG_API_SETTINGS_ROUTE)
+                     .replace('__MSGAPI_SIMULATE_ROUTE__', _MSG_API_SIMULATE_ROUTE))
             .replace('__USERS_JS__', page_users.TAB_JS)
             .replace('__BACKUP_JS__', page_backup.TAB_JS)
             .replace('__AUDIT_JS__', page_audit.TAB_JS)
@@ -615,6 +622,11 @@ def register():
     web_pages.register_route('POST', _RESTART_API_ROUTE, restart_api.restart_handler, auth=False)
     web_pages.register_route('POST', _PLANNED_API_ROUTE, restart_api.planned_restart_handler, auth=False)
     web_pages.register_route('POST', _AT_ALL_API_ROUTE, at_all_api.at_all_handler, auth=False)
+    # 外部消息 API:auth=False,handler 自验独立 token(data/message_api.json)
+    web_pages.register_route('POST', _MSG_API_ROUTE, message_api.message_handler, auth=False)
+    web_pages.register_route('GET', _MSG_API_SETTINGS_ROUTE, message_api.settings_get_handler, auth=True)
+    web_pages.register_route('POST', _MSG_API_SETTINGS_ROUTE, message_api.settings_post_handler, auth=True)
+    web_pages.register_route('POST', _MSG_API_SIMULATE_ROUTE, message_api.simulate_handler, auth=True)
     web_pages.register_route('GET', _TITLES_LIST_ROUTE, page_titles.list_handler, auth=True)
     web_pages.register_route('GET', _TITLES_LOOKUP_ROUTE, page_titles.lookup_handler, auth=True)
     web_pages.register_route('GET', _TITLES_SEARCH_ROUTE, page_titles.search_handler, auth=True)
@@ -665,6 +677,10 @@ def unregister():
     web_pages.unregister_route('POST', _RESTART_API_ROUTE)
     web_pages.unregister_route('POST', _PLANNED_API_ROUTE)
     web_pages.unregister_route('POST', _AT_ALL_API_ROUTE)
+    web_pages.unregister_route('POST', _MSG_API_ROUTE)
+    web_pages.unregister_route('GET', _MSG_API_SETTINGS_ROUTE)
+    web_pages.unregister_route('POST', _MSG_API_SETTINGS_ROUTE)
+    web_pages.unregister_route('POST', _MSG_API_SIMULATE_ROUTE)
     web_pages.unregister_route('GET', _TITLES_LIST_ROUTE)
     web_pages.unregister_route('GET', _TITLES_LOOKUP_ROUTE)
     web_pages.unregister_route('GET', _TITLES_SEARCH_ROUTE)

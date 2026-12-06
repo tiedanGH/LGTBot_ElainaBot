@@ -1,30 +1,11 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""编译 API —— 面向框架内其他插件的 HTTP 接口(独立 token 认证,JSON 响应)。
+"""编译 API —— 单目标同步编译 / 强制中断 / 编译服务状态探测,调用参数、示例与返回码见同目录 API.md「编译」。
 
 与「引擎编译」面板标签(page_build)共用同一套子进程调度(``_start_build`` / ``_kill_build`` / ``get_build_state``):
 API 触发的编译同样落 state.json + build.log,面板打开就能看到实时日志;反之面板起的编译也会让 API 返回 409。
 
-端点(webui/main.py 以 ``auth=False`` 注册,面板登录态不适用,靠自有 token):
-  · ``POST /api/ext/lgtbot/build/compile``    {"target": "<name>", "new": bool} 编译单个目标(桥接层传 ``LGTBot_ElainaBot``)
-   ``new`` 缺省 false 走 -i 增量;true 表示**新增的目标**。**同步等待**编译结束再响应
-  · ``POST /api/ext/lgtbot/build/terminate``  强制中断当前编译(含面板)。
-  · ``GET  /api/ext/lgtbot/build/status``     编译服务此刻是否可用(不触发任何动作)。
-    ``available=false`` 时给出原因与 compile 此刻会返回的状态码。
-
-认证:``Authorization: Bearer <token>`` 或 ``X-API-Token: <token>``。
-token 落 ``data/build/api_token``(不存在则随机生成;不放编译产物 build/:它会被 --clean /
-「删除 build 目录」整体清掉,token 随之轮换会让调用方集体 401)。面板「引擎编译」标签有一键复制按钮。
-
-状态码约定(响应体一律 JSON):
-  200 编译成功(elapsed_sec 用时 / active_matches 进行中对局数)或中断成功;
-      status 恒 200 —— 探测成功不等于服务可用,看响应体的 available
-  400 缺 target / target 名非法
-  401 token 缺失或错误
-  409 已有编译在进行(compile)/ 没有编译在进行(terminate)/ build 目录缺失
-  500 启动失败或编译退出码非 0(带 returncode + log_tail 供诊断)
-  503 引擎在用预编译包(本地编译服务不可用)/ build.sh 缺失
-  504 编译超时未结束(进程保留,可轮询面板或调 terminate)
+端点在 webui/main.py 以 ``auth=False`` 注册,靠自有 token(重启 / @全体成员 API 共用):落 ``data/build/api_token``,不存在则随机生成;不放编译产物 build/,它会被 --clean /「删除 build 目录」整体清掉,token 随之轮换会让调用方集体 401。
 """
 
 from __future__ import annotations
@@ -97,12 +78,16 @@ def get_or_create_api_token() -> str:
     return token
 
 
-def _check_auth(request) -> bool:
-    """常数时间比较请求携带的 token。只认 header,不认 query(避免进访问日志)。"""
+def request_token(request) -> str:
+    """请求携带的 token:``Authorization: Bearer`` 优先,其次 ``X-API-Token``。只认 header,不认 query(避免进访问日志)。"""
     header = request.headers.get('Authorization') or ''
     provided = header[7:].strip() if header.lower().startswith('bearer ') else ''
-    if not provided:
-        provided = (request.headers.get('X-API-Token') or '').strip()
+    return provided or (request.headers.get('X-API-Token') or '').strip()
+
+
+def _check_auth(request) -> bool:
+    """常数时间比较请求携带的 token。"""
+    provided = request_token(request)
     if not provided:
         return False
     return secrets.compare_digest(provided, get_or_create_api_token())

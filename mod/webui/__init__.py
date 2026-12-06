@@ -5,10 +5,11 @@ Python 模块(仅做逻辑 + 模板加载):
                    并填充各标签的 HTML/JS/CSS 片段与数据 JSON)。`@on_load` 时
                    通过 ``webui.register()`` 把 PAGE_KEY 挂进框架的
                    ``web_pages._registry``,卸载时 ``webui.unregister()`` 摘除。
-    api/           对外 HTTP API,共用同一枚 token(导入处起别名 <名>_api):
+    api/           对外 HTTP API(导入处起别名 <名>_api):
                        build      编译 / 中断 / 状态 + token 认证与「复制 API Token」
                        restart    立即重启 / 计划重启
                        at_all     @全体成员
+                       message    外部消息(独立 token)+ 「消息日志」的 API 管理与模拟发送
     pages/         各标签页(导入处起别名 page_<名>):
                        dashboard  「仪表盘」(默认最左):版本/统计/缓存清理,提供检查更新、
                                   git pull、子模块 update、缓存清理等 action

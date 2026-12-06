@@ -13,6 +13,11 @@
 }
 .filters .spacer { flex: 1; }
 .filters .stats { font-size: 12px; color: var(--text-muted); font-family: monospace; }
+/* 自动刷新 / 模拟发送 / API 管理成组换行,窄屏不拆散 */
+.filters-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+/* 模拟发送 / API 管理:强调色描边 */
+.filters .logs-tool { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); color: var(--accent); }
+.filters .logs-tool:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
 
 .log-list {
   background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
@@ -63,4 +68,93 @@
   .log-row .dir     { grid-area: dir; }
   .log-row .who     { grid-area: who; }
   .log-row .content { grid-area: content; }
+}
+
+.log-row .src-tag {
+  display: inline-block; padding: 0 5px; margin-right: 6px; border-radius: 3px;
+  font-size: 10px; font-weight: 600; line-height: 16px; vertical-align: 1px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent);
+}
+
+/* ───── 弹窗:API 管理 / 模拟发送(层级低于公共确认框 dash-modal) ───── */
+.logs-modal-backdrop {
+  position: fixed; inset: 0; z-index: 9000;
+  background: rgba(0, 0, 0, .5);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.logs-modal-backdrop[hidden] { display: none; }
+.logs-modal {
+  width: 100%; max-width: 640px; max-height: 88vh;
+  display: flex; flex-direction: column;
+  background: var(--panel); color: var(--text);
+  border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .35);
+}
+.logs-modal-head {
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 16px 18px 12px; border-bottom: 1px solid var(--border);
+}
+.logs-modal-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.logs-modal-title { font-size: 15px; font-weight: 600; }
+.logs-modal-sub { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+.logs-modal-close {
+  flex: 0 0 auto; width: 30px; height: 30px; border-radius: 6px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 1px solid transparent; color: var(--text-muted);
+}
+.logs-modal-close:hover { background: var(--hover); border-color: var(--border); color: var(--text); }
+.logs-modal-body { padding: 14px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.logs-modal-foot {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap;
+  padding: 12px 18px; border-top: 1px solid var(--border);
+  background: var(--panel-2); border-radius: 0 0 10px 10px;
+}
+.logs-modal-msg { margin-right: auto; min-width: 0; font-size: 12px; color: var(--text-muted); }
+.logs-modal-msg.ok { color: var(--in); }
+.logs-modal-msg.bad { color: #dc3545; }
+.logs-modal code { font-family: 'Consolas', 'Menlo', monospace; font-size: 11.5px; }
+
+/* API 管理 */
+.logs-api-switch { display: flex; align-items: center; gap: 10px; }
+.logs-api-switch-label { font-size: 13px; font-weight: 600; cursor: pointer; }
+.logs-api-state { font-size: 12px; color: var(--in); }
+.logs-api-state.off { color: var(--text-faint); }
+.logs-api-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.logs-api-method {
+  padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700;
+  background: var(--tag-bg); color: var(--tag-text); font-family: 'Consolas', 'Menlo', monospace;
+}
+.logs-api-code {
+  flex: 1; min-width: 0; padding: 5px 9px; border-radius: 6px; word-break: break-all;
+  background: var(--panel-2); border: 1px solid var(--border);
+}
+.logs-api-token { flex: 1; width: auto; min-width: 200px; font-family: 'Consolas', 'Menlo', monospace; }
+.logs-api-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.logs-api-table td { padding: 5px 8px; border-top: 1px solid var(--border); vertical-align: top; }
+.logs-api-table tr:first-child td { border-top: none; }
+.logs-api-table td:first-child { white-space: nowrap; }
+.logs-api-need { color: var(--img); font-weight: 600; white-space: nowrap; }
+.logs-api-more summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.logs-api-more[open] summary { margin-bottom: 8px; }
+.logs-api-example {
+  margin: 0 0 8px; padding: 8px 10px; border-radius: 6px; overflow-x: auto;
+  background: var(--panel-2); border: 1px solid var(--border);
+  font-family: 'Consolas', 'Menlo', monospace; font-size: 11.5px; line-height: 1.5; white-space: pre;
+}
+
+/* 模拟发送:顶部风险提示 */
+.logs-warn {
+  padding: 10px 14px; border-radius: 8px; font-size: 12px; line-height: 1.6;
+  background: color-mix(in srgb, var(--img) 12%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--img) 45%, var(--border));
+}
+.logs-warn-title { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-weight: 700; color: var(--img); }
+.logs-warn-title .ui-icon { width: 15px; height: 15px; }
+.logs-warn ul { margin: 0; padding-left: 18px; }
+.logs-sim-content { min-height: 72px; }
+
+@media (max-width: 600px) {
+  .logs-modal-backdrop { padding: 10px; }
+  .logs-modal { max-height: 94vh; }
+  .logs-modal-head, .logs-modal-body, .logs-modal-foot { padding-left: 12px; padding-right: 12px; }
 }

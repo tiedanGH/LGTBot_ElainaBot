@@ -54,6 +54,7 @@ CATEGORIES = {
     'schedule': ('#i-clock', '定时任务'),
     'backup':  ('#i-backup', '数据备份'),
     'match':   ('#i-gamepad', '对局干预'),
+    'message': ('#i-logs', '消息 API'),
     'bind':    ('#i-bot', '机器人绑定'),
 }
 

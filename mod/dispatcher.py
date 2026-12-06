@@ -139,16 +139,16 @@ def _capture_pending_game_name(content: str, event, gid: str, uid: str) -> None:
     仅在命令确实带游戏名时记(裸「/新游戏」/「随机游戏」不记)。
     多人局最终以引擎 new_game 的 brief 为准,这份只在 current_game 为空(单机局)时兜底。
     放在屏蔽 / 计划重启闸之后调用,被拦下的命令不会污染。"""
-    m = _NEW_GAME_NAME_RE.match(content)
-    if not m:
-        return
     if event.is_group and gid:
-        key = helpers.target_key(gid, False)
+        _remember_game_name(content, helpers.target_key(gid, False))
     elif event.is_direct and uid:
-        key = helpers.target_key(uid, True)
-    else:
-        return
-    state.pending_new_game_name[key] = m.group(1)
+        _remember_game_name(content, helpers.target_key(uid, True))
+
+
+def _remember_game_name(content: str, key: str) -> None:
+    m = _NEW_GAME_NAME_RE.match(content)
+    if m:
+        state.pending_new_game_name[key] = m.group(1)
 
 
 def _run_engine(fn, args: tuple, uid: str) -> None:
@@ -1959,6 +1959,61 @@ async def lgtbot_interaction_dispatch(event, match):
             ).start()
     except Exception as e:
         log.warning(f'派发按钮回调失败: {e}')
+
+
+# ──────── 外部消息(消息 API / 面板模拟发送) ─────────────────────────────────
+# 以指定玩家的身份把一条消息转给引擎,闸门与真实消息一致。没有真实消息 ID:引擎的回复走该会话已有的被动引用,没有时看主动消息权限。
+# 也没有群身份(member_role),群管代理 %中断与「强制中断游戏」按钮都不生效,%指令按本人 openid 交引擎裁决。
+
+class InjectError(Exception):
+    """外部消息被拦下:``status`` 为 HTTP 状态码,``code`` 为错误码。"""
+
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+def _engine_bound_exclusive(p) -> bool:
+    """专属指令里插件不回复、照样交给引擎的:关于、%中断,以及赞助功能关闭时的赞助支持。"""
+    return p.pattern in (_P_ABOUT, _P_ADMIN_INTERRUPT) or (p.pattern == _P_SPONSOR and not buttons.SPONSOR_ENABLED)
+
+
+def _answered_by_plugin(text: str) -> bool:
+    """引擎收不到的指令:屏蔽表里其他插件的指令,以及插件自己回复的专属指令。"""
+    if _is_blocked_command(text):
+        return True
+    variants = (text, text[1:] if text.startswith('/') else '/' + text)
+    return any(not _engine_bound_exclusive(p) and any(p.search(v) for v in variants) for p in _EXCLUSIVE_RES)
+
+
+def inject_message(uid: str, gid: str, content: str, src: str) -> str:
+    """以玩家 ``uid`` 的身份把 ``content`` 转给引擎,``gid`` 为空按私信;返回场景 ``group`` / ``private``,被拦下抛 InjectError。
+
+    ``src`` 是消息日志里的来源标记(``API`` / ``模拟``)。
+    """
+    if not state.started:
+        raise InjectError(503, 'engine_unavailable', '引擎未运行，暂时无法转发消息')
+    if _answered_by_plugin(content):
+        raise InjectError(400, 'not_engine_command', '该指令不由引擎处理（插件指令或已屏蔽的指令）')
+    if _should_block_new_game(content):
+        raise InjectError(409, 'maintenance', '机器人即将重启更新，已暂停创建新游戏')
+    if _is_disabled_game(content):
+        raise InjectError(409, 'game_disabled', '该游戏已被管理员停用')
+    page_logs.log_incoming(uid, gid, content, src=src)
+    _remember_game_name(content, helpers.target_key(gid, False) if gid else helpers.target_key(uid, True))
+    _prewarm_nickname(content, uid)
+    _prewarm_push_permission(gid, content)
+    log.info(f'📨 [{src}消息] {"群 " + gid if gid else "私信"} | 玩家 {uid} | {content[:30]!r}')
+    if gid:
+        fn, args = boot.LGTBot_ElainaBot.on_public_message, (content, uid, gid)
+    else:
+        fn, args = boot.LGTBot_ElainaBot.on_private_message, (content, uid)
+    try:
+        threading.Thread(target=_run_engine, args=(fn, args, uid), daemon=True).start()
+    except Exception as e:
+        log.warning(f'派发外部消息失败: {e}')
+        raise InjectError(500, 'dispatch_failed', '转发给引擎失败，请稍后重试') from e
+    return 'group' if gid else 'private'
 
 
 # ──────── 重启逻辑(命令 / WebUI 共用) ─────────────────────────────────────

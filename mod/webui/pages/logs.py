@@ -40,9 +40,9 @@ _logs: deque = _p['logs_deque']
 _lock: Lock = _p['logs_lock']
 
 
-def log_incoming(uid: str, gid: str, content: str):
-    """记录收到的消息(来自 QQ 玩家，即将转发给 LGTBot 引擎)。"""
-    _append({
+def log_incoming(uid: str, gid: str, content: str, *, src: str = ''):
+    """记录收到的消息(来自 QQ 玩家，即将转发给 LGTBot 引擎)。``src`` 标记外部消息的来源(API / 模拟),真实消息不带。"""
+    entry = {
         'time': time.time(),
         'direction': 'in',
         'kind': 'group' if gid else 'private',
@@ -50,7 +50,10 @@ def log_incoming(uid: str, gid: str, content: str):
         'gid': gid or '',
         'content': content or '',
         'image': False,
-    })
+    }
+    if src:
+        entry['src'] = src
+    _append(entry)
 
 
 def log_outgoing(target_id: str, is_uid: bool, content: str, *, image: bool = False):
