@@ -95,9 +95,9 @@ async def test_compile_rejects_missing_or_bad_token(tmp_path, monkeypatch):
     api = _api()
     monkeypatch.setattr(api, 'TOKEN_PATH', str(tmp_path / 'api_token'))
     resp = await api.compile_handler(_FakeReq(token=None))
-    assert resp.status == 401
+    assert resp.status == 401 and _body(resp)['code'] == 'unauthorized'
     resp = await api.compile_handler(_FakeReq(token='wrong'))
-    assert resp.status == 401 and _body(resp)['success'] is False
+    assert resp.status == 401 and _body(resp) == {'success': False, 'error': 'token 缺失或错误', 'code': 'unauthorized'}
 
 
 async def test_compile_rejects_prebuilt_mode(tmp_path, monkeypatch):
@@ -110,7 +110,7 @@ async def test_compile_rejects_prebuilt_mode(tmp_path, monkeypatch):
         monkeypatch.setattr(api.prebuilt, 'mode_info',
                             lambda r=running, s=selected: {'running': r, 'selected': s})
         resp = await api.compile_handler(_FakeReq(token=token, body={'target': 'x'}))
-        assert resp.status == 503
+        assert resp.status == 503 and _body(resp)['code'] == 'prebuilt_mode'
         assert '预编译' in _body(resp)['error']
 
 
@@ -122,9 +122,9 @@ async def test_compile_validates_target(tmp_path, monkeypatch):
     _touch_build_env(api)
 
     resp = await api.compile_handler(_FakeReq(token=token, json_error=True))
-    assert resp.status == 400                       # 无 body / 缺 target
+    assert resp.status == 400 and _body(resp)['code'] == 'bad_request'      # 无 body / 缺 target
     resp = await api.compile_handler(_FakeReq(token=token, body={'target': 'a;rm -rf'}))
-    assert resp.status == 400                       # 非法字符
+    assert resp.status == 400 and _body(resp)['code'] == 'bad_request'      # 非法字符
     assert 'target' in _body(resp)['error']
 
 
@@ -137,7 +137,38 @@ async def test_compile_conflict_when_already_running(tmp_path, monkeypatch):
     monkeypatch.setattr(api.page_build, 'get_build_state',
                         lambda: {'running': True, 'pid': 42, 'cmd_display': 'x'})
     resp = await api.compile_handler(_FakeReq(token=token, body={'target': 'numcomb'}))
-    assert resp.status == 409
+    assert resp.status == 409 and _body(resp)['code'] == 'build_running'
+
+
+async def test_compile_reports_missing_build_files(tmp_path, monkeypatch):
+    """★ 没有 build.sh → 503 no_build_script;有 build.sh、还没有 build/ → 409 no_build_dir;status 报告同样的状态码与错误码。"""
+    api = _api()
+    monkeypatch.setattr(api, 'TOKEN_PATH', str(tmp_path / 'api_token'))
+    token = api.get_or_create_api_token()
+    _local_mode(monkeypatch, api)
+    root = tmp_path / 'plugin'
+    root.mkdir()
+    monkeypatch.setattr(api.boot, 'PLUGIN_DIR', str(root))
+    monkeypatch.setattr(api.page_build, 'get_build_state', lambda: {'running': False})
+    for expect in ((503, 'no_build_script'), (409, 'no_build_dir')):
+        resp = await api.compile_handler(_FakeReq(token=token, body={'target': 'numcomb'}))
+        st = _body(await api.status_handler(_FakeReq(token=token)))
+        assert (resp.status, _body(resp)['code']) == expect == (st['compile_status'], st['compile_code'])
+        assert st['reason'] == _body(resp)['error']
+        (root / 'build.sh').write_text('#!/bin/bash\n', encoding='utf-8')
+
+
+async def test_compile_start_failure_returns_500(tmp_path, monkeypatch):
+    """编译子进程起不来 → 500 start_failed,带上启动失败的说明。"""
+    api = _api()
+    monkeypatch.setattr(api, 'TOKEN_PATH', str(tmp_path / 'api_token'))
+    token = api.get_or_create_api_token()
+    _local_mode(monkeypatch, api)
+    _touch_build_env(api)
+    monkeypatch.setattr(api.page_build, 'get_build_state', lambda: {'running': False})
+    monkeypatch.setattr(api.page_build, '_start_build', lambda *a, **k: {'success': False, 'message': '启动编译进程失败'})
+    resp = await api.compile_handler(_FakeReq(token=token, body={'target': 'numcomb'}))
+    assert resp.status == 500 and _body(resp) == {'success': False, 'error': '启动编译进程失败', 'code': 'start_failed'}
 
 
 async def test_compile_success_returns_elapsed_and_matches(tmp_path, monkeypatch):
@@ -233,7 +264,7 @@ async def test_compile_failure_returns_500_with_log_tail(tmp_path, monkeypatch):
     resp = await api.compile_handler(_FakeReq(token=token, body={'target': 'nope'}))
     assert resp.status == 500
     data = _body(resp)
-    assert data['returncode'] == 2
+    assert data['code'] == 'build_failed' and data['returncode'] == 2 and data['target'] == 'nope'
     assert '退出码 2' in data['error']
     assert data['log_tail'] == 'error: no rule to make target'   # ANSI 已剥
 
@@ -254,6 +285,7 @@ async def test_compile_timeout_returns_504(tmp_path, monkeypatch):
 
     resp = await api.compile_handler(_FakeReq(token=token, body={'target': 'slow'}))
     assert resp.status == 504
+    assert _body(resp)['code'] == 'build_timeout' and _body(resp)['target'] == 'slow'
     assert 'terminate' in _body(resp)['error']
 
 
@@ -265,7 +297,7 @@ async def test_terminate_requires_token(tmp_path, monkeypatch):
     api = _api()
     monkeypatch.setattr(api, 'TOKEN_PATH', str(tmp_path / 'api_token'))
     resp = await api.terminate_handler(_FakeReq(token=None))
-    assert resp.status == 401
+    assert resp.status == 401 and _body(resp)['code'] == 'unauthorized'
 
 
 async def test_terminate_conflict_when_idle(tmp_path, monkeypatch):
@@ -281,7 +313,7 @@ async def test_terminate_conflict_when_idle(tmp_path, monkeypatch):
     monkeypatch.setattr(api.audit, 'record', lambda *a, **k: audits.append((a, k)))
     resp = await api.terminate_handler(_FakeReq(token=token))
     assert resp.status == 409
-    assert _body(resp)['success'] is False
+    assert _body(resp) == {'success': False, 'error': '当前没有编译在进行', 'code': 'not_building'}
     assert kills == []                              # 未触碰 kill / 面板状态
     a, kw = audits[0]
     assert a[0] == 'build' and a[1] == '终止编译'
@@ -307,6 +339,17 @@ async def test_terminate_kills_running_build(tmp_path, monkeypatch):
     assert seen['src'] == 'API'
 
 
+async def test_terminate_failure_returns_500(tmp_path, monkeypatch):
+    """有编译但 kill 失败 → 500 terminate_failed。"""
+    api = _api()
+    monkeypatch.setattr(api, 'TOKEN_PATH', str(tmp_path / 'api_token'))
+    token = api.get_or_create_api_token()
+    monkeypatch.setattr(api.page_build, 'get_build_state', lambda: {'running': True, 'pid': 7, 'cmd_display': 'x'})
+    monkeypatch.setattr(api.page_build, '_kill_build', lambda src='': {'success': False, 'message': '终止失败：进程不存在'})
+    resp = await api.terminate_handler(_FakeReq(token=token))
+    assert resp.status == 500 and _body(resp) == {'success': False, 'error': '终止失败：进程不存在', 'code': 'terminate_failed'}
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # status:只读探测
 # ─────────────────────────────────────────────────────────────────────────
@@ -315,7 +358,7 @@ async def test_status_rejects_bad_token(tmp_path, monkeypatch):
     api = _api()
     monkeypatch.setattr(api, 'TOKEN_PATH', str(tmp_path / 'api_token'))
     resp = await api.status_handler(_FakeReq(token=None))
-    assert resp.status == 401
+    assert resp.status == 401 and _body(resp)['code'] == 'unauthorized'
     resp = await api.status_handler(_FakeReq(token='wrong'))
     assert resp.status == 401
 
@@ -339,7 +382,7 @@ async def test_status_reports_available_when_idle(tmp_path, monkeypatch):
     data = _body(resp)
     assert data['available'] is True
     assert data['reason'] is None
-    assert data['compile_status'] == 200
+    assert data['compile_status'] == 200 and data['compile_code'] is None
     assert data['building'] is False
     assert data['build']['returncode'] == 0 and data['build']['elapsed_sec'] == 42
     assert data['active_matches'] == 1
@@ -361,7 +404,7 @@ async def test_status_unavailable_while_building(tmp_path, monkeypatch):
     assert resp.status == 200                       # 探测本身成功
     data = _body(resp)
     assert data['available'] is False
-    assert data['compile_status'] == 409
+    assert data['compile_status'] == 409 and data['compile_code'] == 'build_running'
     assert '已有编译在进行' in data['reason']
     assert data['building'] is True
     assert data['build']['cmd_display'] == '增量编译目标 numcomb'
@@ -378,7 +421,7 @@ async def test_status_unavailable_in_prebuilt_mode(tmp_path, monkeypatch):
 
     data = _body(await api.status_handler(_FakeReq(token=token)))
     assert data['available'] is False
-    assert data['compile_status'] == 503
+    assert data['compile_status'] == 503 and data['compile_code'] == 'prebuilt_mode'
     assert '预编译' in data['reason']
     assert data['mode']['running'] == 'prebuilt'
 
@@ -396,7 +439,7 @@ async def test_status_and_compile_share_one_verdict(tmp_path, monkeypatch):
     st = _body(await api.status_handler(_FakeReq(token=token)))
     resp = await api.compile_handler(_FakeReq(token=token, body={'target': 'numcomb'}))
     assert st['available'] is False
-    assert st['compile_status'] == resp.status
+    assert st['compile_status'] == resp.status and st['compile_code'] == _body(resp)['code']
     assert st['reason'] == _body(resp)['error']
 
 

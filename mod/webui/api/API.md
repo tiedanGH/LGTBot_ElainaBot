@@ -24,7 +24,7 @@
 | [立即重启](#立即重启)     | `POST /api/ext/lgtbot/restart`         | 自动化 token |
 | [计划重启](#计划重启)     | `POST /api/ext/lgtbot/planned-restart` | 自动化 token |
 | [@全体成员](#全体成员)    | `POST /api/ext/lgtbot/at-all`          | 自动化 token |
-| [外部消息](#外部消息)     | `POST /api/ext/lgtbot/message`         | 消息 token  |
+| [外部消息](#外部消息)     | `POST /api/ext/lgtbot/message`         | 用户 token  |
 
 ---
 
@@ -36,12 +36,12 @@
 
 ### 认证
 
-接口不走面板登录，各自用 token 认证。共有两枚 token，互不通用：
+接口不走面板登录，各自用 token 认证。共有两类 token，互不通用：
 
-| token     | 适用接口                               | 获取与管理                                                                                                        |
-|-----------|------------------------------------|--------------------------------------------------------------------------------------------------------------|
-| 自动化 token | [编译](#编译)、[重启](#重启)、[@全体成员](#全体成员) | 面板「引擎编译」→「复制 API Token」；存于 `data/build/api_token`，首次读取时随机生成，删除该文件后下次读取时重新生成                                  |
-| 消息 token  | [外部消息](#外部消息)                      | 面板「消息日志」→「API 管理」：复制、随机生成或自定义（32～128 位字母、数字或 `. _ ~ -`），更换后旧 token 立即失效；存于 `data/message_api.json`，首次读取时随机生成 |
+| token     | 适用接口                               | 获取与管理                                                                                             |
+|-----------|------------------------------------|---------------------------------------------------------------------------------------------------|
+| 自动化 token | [编译](#编译)、[重启](#重启)、[@全体成员](#全体成员) | 面板「引擎编译」→「复制 API Token」；存于 `data/build/api_token`，首次读取时随机生成，删除该文件后下次读取时重新生成                       |
+| 用户 token  | [外部消息](#外部消息)                      | 面板「消息日志」→「API 管理」新建用户时随机生成，每枚只绑定一名玩家，调用时以该玩家的身份发送；重新生成或删除后旧 token 立即失效；存于 `data/message_api.json` |
 
 请求头二选一，只认请求头，不接受 URL 参数：
 
@@ -50,14 +50,21 @@ Authorization: Bearer <token>
 X-API-Token: <token>
 ```
 
-token 缺失或错误时一律返回 401。两个 token 文件都不进数据备份。
+token 缺失或错误时一律返回 401 `unauthorized`。两个 token 文件都不进数据备份。
 
 ### 请求与响应
 
 - 请求体为 JSON（建议带 `Content-Type: application/json`），没有请求体的接口可以省略
-- 响应体一律为 JSON：成功时 `"success": true`；失败时 `"success": false`，`error` 为错误说明
-- [@全体成员](#全体成员) 与 [外部消息](#外部消息) 的失败响应另带错误码 `code`；编译与重启接口没有 `code`，按 HTTP 状态码区分失败原因
+- 响应体一律为 JSON，成功时 `"success": true`
+- 失败时一律为 `{"success": false, "error": "错误说明", "code": "错误码"}`，部分失败另带其他字段，见各接口的错误码表
 - `message` / `error` 是响应说明文字，程序判断请以 `success`、HTTP 状态码、`code` 与其他字段为准
+
+各接口通用的错误码：
+
+| HTTP | `code`         | 说明                       |
+|------|----------------|--------------------------|
+| 400  | `bad_request`  | 请求体不是 JSON 对象，或参数缺失、格式无效 |
+| 401  | `unauthorized` | token 缺失或错误              |
 
 ---
 
@@ -98,16 +105,19 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/build/compile \
 | `elapsed_sec`    | 编译用时（秒）                           |
 | `active_matches` | 进行中的对局数；新的编译产物要等重启后才加载，有对局时重启会被拒绝 |
 
-**状态码**
+**错误码**
 
-| HTTP | 说明                                                                                                             |
-|------|----------------------------------------------------------------------------------------------------------------|
-| 400  | 缺少 `target`，或目标名非法                                                                                             |
-| 401  | token 缺失或错误                                                                                                    |
-| 409  | 已有编译在进行中；或 `build/` 目录不存在，需先在面板完成一次完整编译                                                                        |
-| 500  | 编译启动失败；或编译失败（退出码非 0，或进程被中断），此时另带 `target`、`returncode`（被中断时为 `null`）、`elapsed_sec` 与 `log_tail`（编译日志末尾最多 40 行） |
-| 503  | 引擎正在使用预编译包，或 `build.sh` 不存在                                                                                    |
-| 504  | 超过 600 秒仍未结束，另带 `target`；编译进程继续运行，可在面板查看日志或调用[中断编译](#中断编译)                                                     |
+| HTTP | `code`            | 说明                                                                                                   |
+|------|-------------------|------------------------------------------------------------------------------------------------------|
+| 400  | `bad_request`     | 缺少 `target`，或目标名非法                                                                                   |
+| 401  | `unauthorized`    | token 缺失或错误                                                                                          |
+| 409  | `build_running`   | 已有编译在进行中                                                                                             |
+| 409  | `no_build_dir`    | `build/` 目录不存在，需先在面板完成一次完整编译                                                                         |
+| 500  | `start_failed`    | 编译启动失败                                                                                               |
+| 500  | `build_failed`    | 编译失败（退出码非 0，或进程被中断），另带 `target`、`returncode`（被中断时为 `null`）、`elapsed_sec` 与 `log_tail`（编译日志末尾最多 40 行） |
+| 503  | `prebuilt_mode`   | 引擎正在使用预编译包                                                                                           |
+| 503  | `no_build_script` | `build.sh` 不存在                                                                                       |
+| 504  | `build_timeout`   | 超过 600 秒仍未结束，另带 `target`；编译进程继续运行，可在面板查看日志或调用[中断编译](#中断编译)                                           |
 
 ### 中断编译
 
@@ -128,19 +138,19 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/build/terminate \
 {"success": true, "message": "已终止编译进程 (PID 12345)"}
 ```
 
-**状态码**
+**错误码**
 
-| HTTP | 说明          |
-|------|-------------|
-| 401  | token 缺失或错误 |
-| 409  | 当前没有编译在进行   |
-| 500  | 中断失败        |
+| HTTP | `code`             | 说明          |
+|------|--------------------|-------------|
+| 401  | `unauthorized`     | token 缺失或错误 |
+| 409  | `not_building`     | 当前没有编译在进行   |
+| 500  | `terminate_failed` | 中断失败        |
 
 ### 编译服务状态
 
 `GET /api/ext/lgtbot/build/status` · 自动化 token
 
-只读探测编译服务此刻是否可用，不触发任何操作，也不记审计。探测成功即返回 200，服务是否可用看 `available`；token 缺失或错误时返回 401。
+只读探测编译服务此刻是否可用，不触发任何操作，也不记审计。探测成功即返回 200，服务是否可用看 `available`；token 缺失或错误时返回 401 `unauthorized`。
 
 **示例**
 
@@ -157,6 +167,7 @@ curl http://127.0.0.1:5200/api/ext/lgtbot/build/status \
   "available": false,
   "reason": "已有编译在进行中，请稍后重试或调用 terminate 中断",
   "compile_status": 409,
+  "compile_code": "build_running",
   "building": true,
   "build": {
     "cmd_display": "增量编译目标 LGTBot_ElainaBot",
@@ -176,6 +187,7 @@ curl http://127.0.0.1:5200/api/ext/lgtbot/build/status \
 | `available`      | 此刻能否发起编译                                                                                                                             |
 | `reason`         | 不可用的原因，可用时为 `null`                                                                                                                   |
 | `compile_status` | 此刻调用[编译目标](#编译目标)会得到的状态码：200 / 409 / 503                                                                                             |
+| `compile_code`   | 此刻调用[编译目标](#编译目标)会得到的错误码，可用时为 `null`                                                                                                 |
 | `building`       | 是否正在编译                                                                                                                               |
 | `build`          | 最近一次编译任务：`cmd_display` 命令说明、`started_iso` 开始时间、`finished` 是否结束、`returncode` 退出码、`elapsed_sec` 用时；`kind` 为任务类型，面板删除构建目录这类即时操作为 `meta` |
 | `mode`           | 构建来源：`running` 为本进程实际加载的、`selected` 为最新选择，取值 `local` / `prebuilt`；`prebuilt_installed` 预编译包是否已下载，`pending_install` 是否有待重启换入的新版本      |
@@ -216,12 +228,12 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/restart \
 
 响应送达约 0.5 秒后进程重启。
 
-**状态码**
+**错误码**
 
-| HTTP | 说明                               |
-|------|----------------------------------|
-| 401  | token 缺失或错误                      |
-| 409  | 有进行中的对局，拒绝重启；另带 `active_matches` |
+| HTTP | `code`           | 说明                               |
+|------|------------------|----------------------------------|
+| 401  | `unauthorized`   | token 缺失或错误                      |
+| 409  | `active_matches` | 有进行中的对局，拒绝重启；另带 `active_matches` |
 
 ### 计划重启
 
@@ -271,12 +283,12 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/planned-restart \
 | `reason`         | 维护原因，关闭时为空 |
 | `active_matches` | 进行中的对局数    |
 
-**状态码**
+**错误码**
 
-| HTTP | 说明                               |
-|------|----------------------------------|
-| 400  | 请求体不是合法 JSON 对象，或缺少布尔参数 `enable` |
-| 401  | token 缺失或错误                      |
+| HTTP | `code`         | 说明                               |
+|------|----------------|----------------------------------|
+| 400  | `bad_request`  | 请求体不是合法 JSON 对象，或缺少布尔参数 `enable` |
+| 401  | `unauthorized` | token 缺失或错误                      |
 
 ---
 
@@ -296,7 +308,7 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/planned-restart \
 
 | 字段             | 类型              | 必填 | 说明                                                                             |
 |----------------|-----------------|----|--------------------------------------------------------------------------------|
-| `group_openid` | string          | 是  | 群 openid                                                                       |
+| `group_openid` | string          | 是  | 群 openid，32 位字母或数字                                                             |
 | `content`      | string          | 是  | 消息内容，跟在 @全体成员 后面发出                                                             |
 | `send_at`      | number / string | 否  | 定时发送时间：Unix 秒，或 `YYYY-MM-DD HH:MM[:SS]`（也接受 ISO 8601 写法与时区后缀），最多提前 7 天；不传则立即发送 |
 
@@ -333,37 +345,36 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/at-all \
 
 **错误码**
 
-失败响应为 `{"success": false, "error": "错误说明", "code": "错误码"}`：
-
-| HTTP | `code`               | 说明                                           |
-|------|----------------------|----------------------------------------------|
-| 400  | `bad_request`        | 请求体不是 JSON 对象，或缺少 `group_openid` / `content` |
-| 400  | `bad_send_at`        | `send_at` 格式无效、已经过去，或超过最多提前的天数               |
-| 401  | `unauthorized`       | token 缺失或错误                                  |
-| 403  | `not_admin`          | 机器人不是该群管理员                                   |
-| 403  | `no_push_permission` | 该群未开启主动消息权限                                  |
-| 409  | `busy`               | 该群上一条 @全体成员 还在处理                             |
-| 429  | `at_all_limit`       | 该群当天的 @全体成员 次数已用完（含已有的预约）                    |
-| 429  | `push_limit`         | 该群今日的主动消息已达上限（`active_push_daily_limit`）     |
-| 502  | `bot_state_failed`   | 查询机器人在该群的状态失败                                |
-| 502  | `send_failed`        | 发送失败，或 QQ 拒绝了这条消息                            |
-| 503  | `bot_unavailable`    | 没有可用的机器人                                     |
+| HTTP | `code`               | 说明                                                                 |
+|------|----------------------|--------------------------------------------------------------------|
+| 400  | `bad_request`        | 请求体不是 JSON 对象，或缺少 `group_openid` / `content`，或 `group_openid` 格式无效 |
+| 400  | `bad_send_at`        | `send_at` 格式无效、已经过去，或超过最多提前的天数                                     |
+| 401  | `unauthorized`       | token 缺失或错误                                                        |
+| 403  | `not_admin`          | 机器人不是该群管理员                                                         |
+| 403  | `no_push_permission` | 该群未开启主动消息权限                                                        |
+| 409  | `busy`               | 该群上一条 @全体成员 还在处理                                                   |
+| 429  | `at_all_limit`       | 该群当天的 @全体成员 次数已用完（含已有的预约）                                          |
+| 429  | `push_limit`         | 该群今日的主动消息已达上限（`active_push_daily_limit`）                           |
+| 502  | `bot_state_failed`   | 查询机器人在该群的状态失败                                                      |
+| 502  | `send_failed`        | 发送失败，或 QQ 拒绝了这条消息                                                  |
+| 503  | `bot_unavailable`    | 没有可用的机器人                                                           |
 
 ---
 
 ## 外部消息
 
-`POST /api/ext/lgtbot/message` · 消息 token
+`POST /api/ext/lgtbot/message` · 用户 token
 
-以指定玩家的身份向机器人发私信或群消息，引擎当作该玩家在该群或私信里真实发送的消息处理。需在面板「消息日志」→「API 管理」中启用（默认开启）。
+以 token 绑定的玩家身份向机器人发私信或群消息，引擎当作该玩家在该群或私信里真实发送的消息处理。需在面板「消息日志」→「API 管理」中启用（默认开启）。
+
+每枚用户 token 只绑定一名玩家，由管理员在「API 管理」新建用户时随机生成，调用方只能以绑定玩家的身份发送，不能冒用其他玩家。
 
 **请求体**
 
-| 字段             | 类型     | 必填 | 说明                                             |
-|----------------|--------|----|------------------------------------------------|
-| `user_openid`  | string | 是  | 发送者 openid，引擎以此玩家的身份处理；仅限字母、数字、下划线与连字符，最长 64 位 |
-| `group_openid` | string | 否  | 群 openid，格式同上；空或不传为私信                          |
-| `content`      | string | 是  | 消息内容，与玩家发给机器人的文字相同，最多 2000 字                   |
+| 字段             | 类型     | 必填 | 说明                           |
+|----------------|--------|----|------------------------------|
+| `group_openid` | string | 否  | 群 openid，32 位字母或数字；空或不传为私信   |
+| `content`      | string | 是  | 消息内容，与玩家发给机器人的文字相同，最多 2000 字 |
 
 **示例**
 
@@ -371,7 +382,7 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/at-all \
 curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/message \
   -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
-  -d '{"user_openid": "<玩家 openid>", "group_openid": "<群 openid>", "content": "/新游戏 五子棋"}'
+  -d '{"group_openid": "<群 openid>", "content": "/新游戏 五子棋"}'
 ```
 
 **成功响应**（200）
@@ -384,23 +395,21 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/message \
 
 **错误码**
 
-失败响应为 `{"success": false, "error": "错误说明", "code": "错误码"}`：
-
-| HTTP | `code`               | 说明                            |
-|------|----------------------|-------------------------------|
-| 400  | `bad_request`        | 请求体不是 JSON 对象，或字段缺失、格式无效、内容超长 |
-| 400  | `not_engine_command` | 插件指令或已屏蔽的指令，引擎不处理             |
-| 401  | `unauthorized`       | token 缺失或错误                   |
-| 403  | `disabled`           | 消息 API 已停用                    |
-| 409  | `maintenance`        | 计划重启（手动模式）维护中，暂停创建新游戏         |
-| 409  | `game_disabled`      | 该游戏已被管理员停用                    |
-| 500  | `dispatch_failed`    | 转发给引擎失败                       |
-| 503  | `engine_unavailable` | 引擎未运行                         |
+| HTTP | `code`               | 说明                                          |
+|------|----------------------|---------------------------------------------|
+| 400  | `bad_request`        | 请求体不是 JSON 对象，或 `group_openid` 格式无效、内容为空或超长 |
+| 400  | `not_engine_command` | 插件指令或已屏蔽的指令，引擎不处理                           |
+| 401  | `unauthorized`       | token 缺失，或不属于任何用户                           |
+| 403  | `disabled`           | 消息 API 已停用                                  |
+| 409  | `maintenance`        | 计划重启（手动模式）维护中，暂停创建新游戏                       |
+| 409  | `game_disabled`      | 该游戏已被管理员停用                                  |
+| 500  | `dispatch_failed`    | 转发给引擎失败                                     |
+| 503  | `engine_unavailable` | 引擎未运行                                       |
 
 **说明**
 
 - 外部消息没有真实消息 ID：引擎的回复走该会话已有的被动回复额度（60 分钟内的真实消息），没有时看主动消息权限，都没有则丢弃
 - 插件自己回复的指令与已屏蔽的指令不转发；`/关于`、`%中断`，以及赞助功能关闭时的 `/赞助支持` 照常交给引擎
-- 外部消息没有群身份：群主 / 群管理员代理 `%中断` 不生效；`%` 管理指令按 `user_openid` 由引擎判断权限，填写管理员的 openid 即可执行全部 `%` 管理指令
-- 调用只记框架日志（`📨 [API消息]`）与消息日志（标「API」），不写操作审计
-- 面板「消息日志」→「模拟发送」按同一格式在面板里发送：走面板登录，不受启用开关影响，每次发送记入操作审计，消息日志里标「模拟」
+- 外部消息没有群身份：群主 / 群管理员代理 `%中断` 不生效；`%` 管理指令由引擎按绑定玩家判断权限，绑定超级管理员的 token 可以执行全部 `%` 管理指令
+- 调用只记框架日志（`📨 [API消息]`）与消息日志（标「API」），不写操作审计；新建、删除用户与重新生成 token 记入操作审计
+- 面板「消息日志」→「模拟发送」在面板里以任意玩家的身份发送：另需填写发送者 openid（32 位字母或数字），走面板登录，不受启用开关影响，每次发送记入操作审计，消息日志里标「模拟」

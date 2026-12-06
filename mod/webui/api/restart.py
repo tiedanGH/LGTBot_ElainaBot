@@ -40,7 +40,7 @@ async def restart_handler(request: 'web.Request') -> 'web.Response':
     预检通过时引擎已被干净释放,**必须**随即调度 execv;响应先行返回,~0.5s 后进程替换(与面板重启的时序完全一致)。
     """
     if not _check_auth(request):
-        return _err(401, 'token 缺失或错误')
+        return _err(401, 'token 缺失或错误', code='unauthorized')
     from ... import dispatcher   # 延迟 import,断开 webui ← dispatcher 循环
     # 可选 body {"reason": "更新内容"} —— 随重启通知发给还有等待中房间的群。
     # body 不是合法 JSON 时按无 reason 处理:重启本身不该被一个可选字段挡住。
@@ -52,7 +52,7 @@ async def restart_handler(request: 'web.Request') -> 'web.Response':
                  (f'更新内容：{reason}' if reason else '') if ok else msg,
                  ok=ok, src=audit.SRC_API)
     if not ok:
-        return _err(409, msg, active_matches=len(_plugin_state.active_matches))
+        return _err(409, msg, code='active_matches', active_matches=len(_plugin_state.active_matches))
     metrics.record_restart()
     # API 重启同属手动重启:不推通知群,但等待中房间照常通知
     await dispatcher._notify_restart_rooms(reason, rooms=rooms)
@@ -68,13 +68,13 @@ async def planned_restart_handler(request: 'web.Request') -> 'web.Response':
     响应带当前剩余对局数;auto 开启且已没有进行中的对局时,watcher 在响应送达后立即触发重启。
     """
     if not _check_auth(request):
-        return _err(401, 'token 缺失或错误')
+        return _err(401, 'token 缺失或错误', code='unauthorized')
     body = await _read_json(request)
     if body is None:
-        return _err(400, '请求体不是合法 JSON 对象')
+        return _err(400, '请求体不是合法 JSON 对象', code='bad_request')
     enable = body.get('enable')
     if not isinstance(enable, bool):
-        return _err(400, '缺少布尔参数 enable(true=开启维护模式 / false=关闭)')
+        return _err(400, '缺少布尔参数 enable(true=开启维护模式 / false=关闭)', code='bad_request')
     auto = bool(body.get('auto'))
     reason = str(body.get('reason') or '').strip()[:_REASON_MAX]
 

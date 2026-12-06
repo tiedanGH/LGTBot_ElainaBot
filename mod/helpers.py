@@ -106,6 +106,14 @@ def target_key(target_id: str, is_uid: bool) -> str:
     return ('u:' if is_uid else 'g:') + target_id
 
 
+_OPENID_RE = re.compile(r'^[0-9A-Za-z]{32}$')
+
+
+def valid_openid(openid) -> bool:
+    """QQ 的用户与群 OpenID 都是 32 位字母数字串。"""
+    return isinstance(openid, str) and bool(_OPENID_RE.match(openid))
+
+
 # ──── 管理员可编辑文本的共用工具(dispatcher 的公告 / 疑难解答 / urgent) ─────
 
 def as_quote(text: str) -> str:

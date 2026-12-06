@@ -19,7 +19,6 @@ const TITLES_GRANT_ROUTE = '__TITLES_GRANT_ROUTE__';
 const TITLES_SETS_ROUTE = '__TITLES_SETS_ROUTE__';
 const TITLES_DRAW_ROUTE = '__TITLES_DRAW_ROUTE__';
 const TITLES_SET_KINDS = {set: '套装', series: '系列'};
-const TITLES_OPENID_RE = /^[0-9A-Za-z]{32}$/;
 const TITLES_HEX_RE = /^#?([0-9A-Fa-f]{6})$/;
 /* 颜色 / 分类已不存在的头衔照常保留,灰色、「未分类」兜底(同后端) */
 const TITLES_UNKNOWN_COLOR = {name: '未知', hex: '#808080'};
@@ -1184,7 +1183,7 @@ async function titlesAdd() {
   const btn = document.getElementById('titles-add');
   setBtnBusy(btn, '查询中……');
   try {
-    if (TITLES_OPENID_RE.test(value)) {
+    if (OPENID_RE.test(value)) {
       const r = await fetch(TITLES_LOOKUP_ROUTE + TOKEN_QS + (TOKEN_QS ? '&' : '?') + 'openid=' + encodeURIComponent(value));
       const d = await r.json();
       if (!d.success) titlesShowMsg('❌ ' + (d.message || '查询失败'), 'err');
@@ -1426,7 +1425,7 @@ async function titlesGrantSearch(btn) {
   setBtnBusy(btn, '搜索中……');
   try {
     const qs = TOKEN_QS + (TOKEN_QS ? '&' : '?');
-    const byId = TITLES_OPENID_RE.test(value);
+    const byId = OPENID_RE.test(value);
     const r = await fetch(byId ? TITLES_LOOKUP_ROUTE + qs + 'openid=' + encodeURIComponent(value) : TITLES_SEARCH_ROUTE + qs + 'q=' + encodeURIComponent(value));
     const d = await r.json();
     if (titlesGrant !== g) return;

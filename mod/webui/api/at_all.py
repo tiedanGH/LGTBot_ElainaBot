@@ -12,6 +12,7 @@ from datetime import datetime
 
 from aiohttp import web
 
+from ... import helpers
 from ...messaging import at_all
 from ...ops import scheduler
 from .build import _check_auth, _err
@@ -48,6 +49,8 @@ async def at_all_handler(request: 'web.Request') -> 'web.Response':
     content = body.get('content')
     if not isinstance(gid, str) or not gid.strip():
         return _err(400, '缺少群 openid（group_openid）', code='bad_request')
+    if not helpers.valid_openid(gid.strip()):
+        return _err(400, 'group_openid 应为 32 位字母或数字', code='bad_request')
     if not isinstance(content, str) or not content.strip():
         return _err(400, '缺少消息内容（content）', code='bad_request')
     send_at = _parse_send_at(body.get('send_at'))

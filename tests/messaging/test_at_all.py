@@ -20,7 +20,8 @@ from plugins.LGTBot_ElainaBot.mod.messaging import at_all
 from plugins.LGTBot_ElainaBot.mod.ops import scheduler
 from plugins.LGTBot_ElainaBot.mod.stats import metrics
 
-GID = 'G_AT_ALL'
+GID = 'A7C1E5B9D3F2A6C0E4B8D2F6A1C5E9B3'
+OTHER_GID = 'F0E1D2C3B4A5F6E7D8C9B0A1F2E3D4C5'
 
 
 class _Sender:
@@ -111,8 +112,8 @@ async def test_daily_count_resets_the_next_day(sender):
 
 async def test_each_group_has_its_own_daily_count(sender):
     await at_all.send(GID, 'A 群')
-    await at_all.send('G_OTHER', 'B 群')
-    assert [g for g, _c in sender.sent] == [GID, 'G_OTHER']
+    await at_all.send(OTHER_GID, 'B 群')
+    assert [g for g, _c in sender.sent] == [GID, OTHER_GID]
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -207,7 +208,7 @@ async def test_concurrent_requests_for_one_group(sender, monkeypatch):
     await asyncio.sleep(0.01)
     err = await _refused(content='第二条')
     assert (err.status, err.code) == (409, 'busy')
-    await at_all.send('G_OTHER', '别的群')                    # 别的群照常
+    await at_all.send(OTHER_GID, '别的群')                    # 别的群照常
     gate.set()
     await asyncio.wait_for(first, timeout=2.0)
     assert [c for g, c in sender.sent if g == GID] == ['<qqbot-at-everyone />\n第一条']
@@ -270,6 +271,8 @@ async def test_api_requires_the_build_api_token(token):
     {'group_openid': '  ', 'content': 'x'},
     {'group_openid': GID, 'content': '   '},
     {'group_openid': 123, 'content': 'x'},
+    {'group_openid': GID[:31], 'content': 'x'},
+    {'group_openid': GID[:30] + '_x', 'content': 'x'},
 ])
 async def test_api_rejects_bad_requests(token, sender, body):
     at_all_api, _b = _api()
@@ -405,7 +408,7 @@ async def test_api_schedules_with_send_at(token, sender):
     assert resp.status == 200 and data['scheduled'] is True and data['task_id']
     assert data['send_at'] == when.strftime('%Y-%m-%d %H:%M:%S')
     resp = await at_all_api.at_all_handler(_Req(token=token, body={
-        'group_openid': 'G_OTHER', 'content': '三天后', 'send_at': int(time.time()) + 3 * 86400}))
+        'group_openid': OTHER_GID, 'content': '三天后', 'send_at': int(time.time()) + 3 * 86400}))
     assert resp.status == 200 and _body(resp)['scheduled'] is True
     assert sender.sent == [] and len(scheduler._read()['at_all']) == 2
 

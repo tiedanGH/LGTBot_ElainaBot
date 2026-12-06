@@ -24,6 +24,9 @@ function escapeHtml(s) {
     ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
+/* QQ 的用户与群 OpenID 都是 32 位字母数字串 */
+const OPENID_RE = /^[0-9A-Za-z]{32}$/;
+
 /* ──── 主题(顶部标题栏右侧的 #theme-toggle,整页通用)────
    自动 → 浅色 → 深色三态循环,默认自动;「自动」跟随主框架面板的夜间模式。 */
 const THEME_MODES = ['auto', 'light', 'dark'];

@@ -30,6 +30,7 @@ import time
 
 from core.base.logger import get_logger, PLUGIN
 from .. import boot
+from ..helpers import valid_openid
 from . import userinfo
 
 log = get_logger(PLUGIN, 'LGTBot')
@@ -48,7 +49,6 @@ DEFAULT_CATEGORIES = ({'name': '长期'},)
 NAME_MAX_LEN = 12
 COUNT_MAX = 999
 PRESET_NAME_MAX_LEN = 8
-_OPENID_RE = re.compile(r'^[0-9A-Za-z]{32}$')
 _HEX_RE = re.compile(r'^#?([0-9A-Fa-f]{6})$')
 # 颜色 / 分类文件损坏、被手改掉时头衔照常保留,按灰色、「未分类」兜底显示,可在面板重新选
 UNKNOWN_COLOR = {'name': '未知', 'hex': '#808080'}
@@ -133,11 +133,6 @@ _KINDS = {
 def data_dir() -> str:
     """数据目录(面板展示用)。"""
     return os.path.dirname(_players.path)
-
-
-def valid_openid(openid) -> bool:
-    """QQ 的 OpenID 是 32 位字母数字串。"""
-    return isinstance(openid, str) and bool(_OPENID_RE.match(openid))
 
 
 def _check_text(text, label: str, max_len: int) -> str | None:

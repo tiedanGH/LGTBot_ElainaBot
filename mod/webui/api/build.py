@@ -97,29 +97,30 @@ def _check_auth(request) -> bool:
 # 公共检查
 # ─────────────────────────────────────────────────────────────────────────
 
-def _err(status: int, error: str, **extra) -> 'web.Response':
-    return web.json_response({'success': False, 'error': error, **extra}, status=status)
+def _err(status: int, error: str, *, code: str, **extra) -> 'web.Response':
+    """对外 API 的失败响应,每个失败都带错误码 ``code``。"""
+    return web.json_response({'success': False, 'error': error, 'code': code, **extra}, status=status)
 
 
-def _service_unavailable_reason() -> str | None:
-    """编译服务不可用的原因;可用返回 None。
+def _service_unavailable() -> 'tuple[int, str, str] | None':
+    """编译服务不可用时的 (状态码, 错误码, 原因);可用返回 None。
 
     预编译模式看两个维度:``running``(本进程实际加载的)和 ``selected``(marker 最新选择,可能待重启生效)。
     任一是 prebuilt 都拒绝 —— 前者编出的 .so 当前进程根本不加载,后者重启后不加载,对调用方都是无效编译。
     """
     if prebuilt.using_prebuilt():
-        return '引擎当前使用预编译包，本地编译服务不可用'
+        return 503, 'prebuilt_mode', '引擎当前使用预编译包，本地编译服务不可用'
     if not os.path.isfile(os.path.join(boot.PLUGIN_DIR, 'build.sh')):
-        return 'build.sh 不存在，编译服务不可用'
+        return 503, 'no_build_script', 'build.sh 不存在，编译服务不可用'
     return None
 
 
-def _not_ready_reason(st: dict) -> 'tuple[int, str] | None':
-    """编译此刻发起不了的 (状态码, 原因);可以发起返回 None。"""
+def _not_ready_reason(st: dict) -> 'tuple[int, str, str] | None':
+    """编译此刻发起不了的 (状态码, 错误码, 原因);可以发起返回 None。"""
     if not os.path.isdir(os.path.join(boot.PLUGIN_DIR, 'build')):
-        return 409, 'build/ 目录不存在，请先在面板完成一次完整编译'
+        return 409, 'no_build_dir', 'build/ 目录不存在，请先在面板完成一次完整编译'
     if st['running']:
-        return 409, '已有编译在进行中，请稍后重试或调用 terminate 中断'
+        return 409, 'build_running', '已有编译在进行中，请稍后重试或调用 terminate 中断'
     return None
 
 
@@ -154,11 +155,11 @@ async def compile_handler(request: 'web.Request') -> 'web.Response':
     (调用方据此判断能否安全触发重启 —— 有对局在跑时引擎拒绝释放,新 .so 不会被加载)。
     """
     if not _check_auth(request):
-        return _err(401, 'token 缺失或错误')
+        return _err(401, 'token 缺失或错误', code='unauthorized')
 
-    reason = _service_unavailable_reason()
-    if reason:
-        return _err(503, reason)
+    blocked = _service_unavailable()
+    if blocked:
+        return _err(blocked[0], blocked[2], code=blocked[1])
 
     try:
         body = await request.json()
@@ -167,14 +168,14 @@ async def compile_handler(request: 'web.Request') -> 'web.Response':
     target = str((body or {}).get('target') or '').strip()
     is_new = bool((body or {}).get('new'))
     if not target:
-        return _err(400, '缺少 target 参数(桥接层请传 LGTBot_ElainaBot)')
+        return _err(400, '缺少 target 参数(桥接层请传 LGTBot_ElainaBot)', code='bad_request')
     if not page_build._validate_target_name(target):
         return _err(400, f'target 名称非法: {target!r}(仅字母/数字/下划线/连字符,'
-                         f'1-63 字符,首字符为字母或下划线)')
+                         f'1-63 字符,首字符为字母或下划线)', code='bad_request')
 
     blocked = _not_ready_reason(page_build.get_build_state())
     if blocked:
-        return _err(*blocked)
+        return _err(blocked[0], blocked[2], code=blocked[1])
 
     # new=true:目标是新增的(不在 CMake 缓存),必须重跑 configure —— 不能带 -i
     if is_new:
@@ -185,7 +186,7 @@ async def compile_handler(request: 'web.Request') -> 'web.Response':
         display = f'增量编译目标 {target}'
     started = page_build._start_build(argv, display, src=audit.SRC_API)
     if not started.get('success'):
-        return _err(500, started.get('message') or '编译启动失败')
+        return _err(500, started.get('message') or '编译启动失败', code='start_failed')
 
     # 轮询等子进程退出。get_build_state 在探测到 PID 已死时会 finalize
     # state(补 returncode / elapsed_sec),这里直接消费它的结果。
@@ -198,7 +199,7 @@ async def compile_handler(request: 'web.Request') -> 'web.Response':
     else:
         return _err(504, f'编译超过 {_WAIT_TIMEOUT:.0f}s 未结束，进程仍在运行'
                          f'（可在面板查看日志，或调用 terminate 中断）',
-                    target=target)
+                    code='build_timeout', target=target)
 
     rc = st.get('returncode')
     elapsed = st.get('elapsed_sec')
@@ -211,26 +212,26 @@ async def compile_handler(request: 'web.Request') -> 'web.Response':
             'active_matches': _active_match_count(),
         })
     detail = f'编译失败 (退出码 {rc})' if rc is not None else '编译进程被终止（无退出码）'
-    return _err(500, detail, target=target, returncode=rc,
+    return _err(500, detail, code='build_failed', target=target, returncode=rc,
                 elapsed_sec=elapsed, log_tail=_plain_log_tail())
 
 
 async def status_handler(request: 'web.Request') -> 'web.Response':
     """``GET /api/ext/lgtbot/build/status`` —— 只读探测,不触发任何动作、不落审计。
 
-    ``compile_status`` 是 compile **此刻**会返回的 HTTP 状态码(可用时为 200),HTTP 层恒 200:探测本身成功。
+    ``compile_status`` / ``compile_code`` 是 compile **此刻**会返回的 HTTP 状态码与错误码(可用时为 200 / null),HTTP 层恒 200:探测本身成功。
     """
     if not _check_auth(request):
-        return _err(401, 'token 缺失或错误')
+        return _err(401, 'token 缺失或错误', code='unauthorized')
 
     st = page_build.get_build_state()
-    reason = _service_unavailable_reason()
-    blocked = (503, reason) if reason else _not_ready_reason(st)
+    blocked = _service_unavailable() or _not_ready_reason(st)
     return web.json_response({
         'success': True,
         'available': blocked is None,
-        'reason': blocked[1] if blocked else None,
+        'reason': blocked[2] if blocked else None,
         'compile_status': blocked[0] if blocked else 200,
+        'compile_code': blocked[1] if blocked else None,
         'building': st['running'],
         # 正在编译时说明是哪一条命令、什么时候起的;刚结束时带上退出码与用时
         'build': {
@@ -249,15 +250,15 @@ async def status_handler(request: 'web.Request') -> 'web.Response':
 async def terminate_handler(request: 'web.Request') -> 'web.Response':
     """``POST /api/ext/lgtbot/build/terminate`` —— 强制中断当前编译(不限发起方)。"""
     if not _check_auth(request):
-        return _err(401, 'token 缺失或错误')
+        return _err(401, 'token 缺失或错误', code='unauthorized')
     if not page_build.get_build_state()['running']:
         # 无编译可取消:409 且落一条失败审计(_kill_build 未被调用,它内部的审计只覆盖「有编译但 kill 失败」)。
         audit.record('build', '终止编译', '当前没有编译在进行',
                      ok=False, src=audit.SRC_API)
-        return _err(409, '当前没有编译在进行')
+        return _err(409, '当前没有编译在进行', code='not_building')
     result = page_build._kill_build(src=audit.SRC_API)
     if not result.get('success'):
-        return _err(500, result.get('message') or '终止失败')
+        return _err(500, result.get('message') or '终止失败', code='terminate_failed')
     return web.json_response({'success': True, 'message': result.get('message', '已终止')})
 
 

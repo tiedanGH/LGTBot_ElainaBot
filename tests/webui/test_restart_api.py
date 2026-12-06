@@ -67,7 +67,9 @@ async def test_restart_requires_token(tmp_path, monkeypatch):
     build_api, restart_api = _apis()
     _token(monkeypatch, build_api, tmp_path)
     resp = await restart_api.restart_handler(_FakeReq(token=None))
-    assert resp.status == 401
+    assert resp.status == 401 and _body(resp) == {'success': False, 'error': 'token 缺失或错误', 'code': 'unauthorized'}
+    resp = await restart_api.planned_restart_handler(_FakeReq(token='wrong', body={'enable': True}))
+    assert resp.status == 401 and _body(resp)['code'] == 'unauthorized'
 
 
 async def test_restart_rejected_with_active_matches(tmp_path, monkeypatch):
@@ -82,7 +84,7 @@ async def test_restart_rejected_with_active_matches(tmp_path, monkeypatch):
     resp = await restart_api.restart_handler(_FakeReq(token=token, body={}))
     assert resp.status == 409
     data = _body(resp)
-    assert data['active_matches'] == 1
+    assert data['code'] == 'active_matches' and data['active_matches'] == 1
     assert audits[0][1].get('src') == 'API' and audits[0][1].get('ok') is False
 
 
@@ -143,12 +145,12 @@ async def test_planned_requires_boolean_enable(tmp_path, monkeypatch):
     build_api, restart_api = _apis()
     token = _token(monkeypatch, build_api, tmp_path)
     resp = await restart_api.planned_restart_handler(_FakeReq(token=token, body={}))
-    assert resp.status == 400
+    assert resp.status == 400 and _body(resp)['code'] == 'bad_request'
     resp = await restart_api.planned_restart_handler(
         _FakeReq(token=token, body={'enable': 'yes'}))          # 非 bool 同样 400
-    assert resp.status == 400
+    assert resp.status == 400 and _body(resp)['code'] == 'bad_request'
     resp = await restart_api.planned_restart_handler(_FakeReq(token=token, raw_invalid=True))
-    assert resp.status == 400
+    assert resp.status == 400 and _body(resp)['code'] == 'bad_request'
 
 
 async def test_planned_enable_with_auto_and_reason(tmp_path, monkeypatch):
