@@ -267,6 +267,25 @@ def _normalize_config_file() -> None:
         log.warning(f'整理 config.yaml 失败: {e}')
 
 
+def config_file_error() -> str:
+    """config.yaml 存在却读不出键值映射时返回原因;不存在、为空或正常时返回空串。"""
+    try:
+        with open(_config_path(), 'r', encoding='utf-8') as f:
+            text = f.read()
+    except FileNotFoundError:
+        return ''
+    except UnicodeDecodeError:
+        return '不是 UTF-8 编码'
+    except OSError as e:
+        return f'读取失败（{e}）'
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        mark, problem = getattr(e, 'problem_mark', None), getattr(e, 'problem', None)
+        return (f'第 {mark.line + 1} 行' if mark else '') + '有 YAML 语法错误' + (f'（{problem}）' if problem else '')
+    return '' if data is None or isinstance(data, dict) else '根节点不是键值映射'
+
+
 def _get_ctx():
     """三层降级取 PluginContext，保证 config.yaml 总能落地
 
@@ -306,12 +325,17 @@ def load_plugin_config() -> str:
 
     - 不存在则创建带注释的默认模板（此时 Web UI 才能看到该配置文件）
     - 存在但缺字段则自动补齐
+    - 存在却读不出键值映射时不交给 ensure_config（它会当成空配置，用默认值整份覆盖文件）：本次按默认配置运行，文件保持原样
     - admin_uids 字段非法时降级为空（不阻断启动）
     - 同时把解析结果写入模块级 ``ADMIN_UIDS``(供 dispatcher 的 %中断 代理用)
     """
     ctx = _get_ctx()
     try:
-        if ctx is not None:
+        broken = config_file_error() if ctx is not None else ''
+        if broken:
+            log.warning(f'config.yaml {broken}，本次按默认配置运行，文件保持原样；修正后点「热重载配置」或重载插件即可生效')
+            cfg = dict(DEFAULT_CONFIG)
+        elif ctx is not None:
             _normalize_config_file()
             cfg = ctx.ensure_config(DEFAULT_CONFIG, filename='config.yaml',
                                      comments=CONFIG_COMMENTS)

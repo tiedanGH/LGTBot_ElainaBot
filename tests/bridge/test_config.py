@@ -510,6 +510,24 @@ def test_reload_config_reports_the_new_at_format_toggle(monkeypatch):
     assert {'field': 'new_at_format', 'before': False, 'after': True} in payload['changes']
 
 
+def test_reload_config_refuses_a_broken_file_and_keeps_runtime(_cfg_file, monkeypatch):
+    """★ 「热重载配置」遇到读不出键值映射的 config.yaml 直接拒绝:不按默认配置下发,运行时保持现状,审计记一条失败。"""
+    import html
+    import json
+    pc = _pc()
+    recorded, loads = [], []
+    monkeypatch.setattr(pc.audit, 'record', lambda *a, **k: recorded.append((a, k)))
+    monkeypatch.setattr(config, 'load_plugin_config', lambda: loads.append(1) or '')
+    monkeypatch.setattr(callbacks, 'NOTIFY_GROUPS', ('G9',))
+    with open(_cfg_file, 'w', encoding='utf-8') as f:
+        f.write('notify_groups: [G1,\n')
+    frag = pc.render_reload_config()
+    payload = json.loads(html.unescape(frag[len('<pre id="result">'):-len('</pre>')]))
+    assert payload['success'] is False and 'YAML 语法错误' in payload['message'] and '未热重载' in payload['message']
+    assert loads == [] and callbacks.NOTIFY_GROUPS == ('G9',)
+    assert recorded[-1][0][1] == '热重载插件配置' and recorded[-1][1] == {'ok': False}
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # 配置保存端点:七个编辑器统一走 /api/ext/lgtbot/config/save
 # ─────────────────────────────────────────────────────────────────────────
@@ -642,11 +660,14 @@ def test_order_leaves_unparsable_or_non_mapping_text_alone(text):
 
 
 class _RewritingCtx:
-    """ensure_config 替身:读 config.yaml,发现缺字段就按值整份重写(注释全丢),返回完整配置。"""
+    """ensure_config 替身,照框架的写法:读不出来当空配置,发现缺字段就按值整份重写(注释全丢),返回完整配置。"""
 
     def ensure_config(self, defaults, filename='', comments=None):
-        with open(_cfg_path(), encoding='utf-8') as f:
-            cfg = yaml.safe_load(f) or {}
+        try:
+            with open(_cfg_path(), encoding='utf-8') as f:
+                cfg = yaml.safe_load(f) or {}
+        except Exception:
+            cfg = {}
         if any(k not in cfg for k in defaults):
             cfg = {**cfg, **{k: v for k, v in defaults.items() if k not in cfg}}
             with open(_cfg_path(), 'w', encoding='utf-8') as f:
@@ -673,6 +694,33 @@ def test_load_fills_missing_fields_first_and_keeps_every_comment(_cfg_file, monk
     monkeypatch.setattr(config, '_write_atomic', lambda *a: writes.append(a))
     config.load_plugin_config()
     assert writes == [] and open(_cfg_file, encoding='utf-8').read() == text
+
+
+@pytest.mark.parametrize('raw, reason', [
+    ('# 手写\nadmin_uids: [U1,\n'.encode(), '第 3 行有 YAML 语法错误'),
+    (b'- U1\n- U2\n', '根节点不是键值映射'),
+    (b'0\n', '根节点不是键值映射'),
+    ('admin_uids:\n  - U1  # 铁蛋\n'.encode('gbk'), '不是 UTF-8 编码'),
+])
+def test_load_leaves_a_broken_config_file_untouched(_cfg_file, monkeypatch, raw, reason):
+    """★ config.yaml 读不出键值映射时不交给 ensure_config(它会当成空配置、用默认值整份覆盖):文件一个字节都不动,本次按默认配置下发。"""
+    with open(_cfg_file, 'wb') as f:
+        f.write(raw)
+    monkeypatch.setattr(config, '_get_ctx', lambda: _RewritingCtx())
+    monkeypatch.setattr(callbacks, 'NOTIFY_GROUPS', ('G9',))
+    assert config.config_file_error().startswith(reason)
+    assert config.load_plugin_config() == ''
+    assert open(_cfg_file, 'rb').read() == raw
+    assert callbacks.NOTIFY_GROUPS == () and config.ADMIN_UIDS == ()
+
+
+def test_config_file_error_passes_missing_empty_and_normal_files(_cfg_file):
+    """不存在、为空、只有注释的文件交给 ensure_config 生成模板,正常文件照常加载,都不算坏。"""
+    assert config.config_file_error() == ''
+    for text in ('', '# 只有注释\n', 'admin_uids:\n  - U1  # 铁蛋\n'):
+        with open(_cfg_file, 'w', encoding='utf-8') as f:
+            f.write(text)
+        assert config.config_file_error() == ''
 
 
 # ─────────────────────────────────────────────────────────────────────────

@@ -247,6 +247,7 @@ def render_reload_config() -> str:
     """按当前 ``data/config.yaml`` 热重载所有 Python 侧可调字段，不重启插件/引擎。
 
     流程:
+      0. config.yaml 读不出键值映射(语法错误、编码不对等)时直接返回失败,运行时不动
       1. 拍前快照 → 调 ``config.load_plugin_config()`` (内部已 log.info 各字段
          变化) → 拍后快照
       2. 算 diff,把变化字段以 INFO 日志逐项输出 + 总结一行
@@ -259,6 +260,14 @@ def render_reload_config() -> str:
     _p = boot._get_persistent()
     # 上次 reload 后落档的 admin 串(首次 reload 时 key 不存在,拿到 None)
     before_admins = _p.get(_PERSISTENT_LAST_ADMINS_KEY)
+
+    # 文件坏了时 load_plugin_config 会按默认配置下发;手动热重载直接拒绝,运行时保持现状
+    broken = _config.config_file_error()
+    if broken:
+        log.warning(f'🔁 [reload-config] 已取消: config.yaml {broken}')
+        log.info('=' * 60)
+        audit.record('config', '热重载插件配置', f'config.yaml {broken}', ok=False)
+        return _fragment({'success': False, 'message': f'config.yaml {broken}，未热重载，运行时保持不变；请先在「源文件」里修正'})
 
     before = _snapshot_runtime_tunables()
     try:
