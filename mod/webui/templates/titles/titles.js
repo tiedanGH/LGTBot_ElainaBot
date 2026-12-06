@@ -1733,7 +1733,7 @@ function titlesOpenDraw() {
   const d = titlesData.draw;
   titlesDrawEdit = {
     daily_limit: String(d.daily_limit), repeat: d.repeat, chance: titlesNum(d.chance), event_chance: titlesNum(d.event_chance),
-    colors: d.colors.map(c => ({color: c.color, percent: titlesNum(c.percent)})), groups: d.groups.join('\n'), dirty: false, msg: null,
+    colors: d.colors.map(c => ({color: c.color, percent: titlesNum(c.percent)})), groups: d.groups.map(g => d.group_notes[g] ? g + ' #' + d.group_notes[g] : g).join('\n'), dirty: false, msg: null,
   };
   titlesRenderDraw();
 }
@@ -1799,7 +1799,7 @@ function titlesRenderDraw() {
           '<div class="titles-draw-colors">' + rows + '</div>' +
           '<div class="titles-draw-colors-foot"><button class="dash-btn dash-btn-small" type="button" data-act="draw-color-add"' + (free ? '' : ' disabled title="颜色都已列出"') + '><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增颜色</span></button>' +
           '<span class="titles-draw-total"></span></div>', {wide: true}) +
-        field('抽取群聊', '每行一个群 OpenID。只有这些群里计分对局的第一名才抽取（包括并列）；留空则所有群都不抽取',
+        field('抽取群聊', '每行一个群 OpenID，行尾可用「空格 + #」添加注释。只有这些群里计分对局的第一名才抽取（包括并列）；留空则所有群都不抽取',
           '<textarea class="pcfg-input titles-draw-groups" rows="4" spellcheck="false" placeholder="每行一个群 OpenID">' + escapeHtml(e.groups) + '</textarea>',
           {wide: true, head: '<span class="pcfg-count titles-draw-groups-count"></span>'}) +
       '</div>' +

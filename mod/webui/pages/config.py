@@ -32,6 +32,7 @@ from aiohttp import web
 
 from core.base.logger import get_logger, PLUGIN
 from ... import boot, game_switch
+from ...helpers import join_note, split_note
 from ...ops import audit
 from ...announce import urgent
 from ... import config as _plugin_config
@@ -499,7 +500,7 @@ def _validate_config_yaml(text: str) -> tuple[list, list]:
         errors.append(f'refresh_wait_timeout 应为正数，当前 {timeout}')
     sandbox = data.get('sandbox_dm_users')
     if isinstance(sandbox, list):
-        entries = [str(u).strip() for u in sandbox if str(u).strip()]
+        entries = _plugin_config._entries(sandbox)
         if 'all' in entries and entries != ['all']:
             warnings.append('sandbox_dm_users 含 "all" 但还有其他项 —— '
                             '全员直推模式仅在数组只有一项 "all" 时生效，当前按普通白名单处理')
@@ -546,7 +547,7 @@ def _form_fields() -> list:
 def _config_form(text: str, read_error: str = '') -> dict:
     """可视化编辑所需数据。读不到或校验不过时只带错误(values 为 None),前端停在源文件模式。
 
-    缺失或为空的字段按默认值显示;``extra`` 是本插件不读取的字段,可视化保存时原样留在文件末尾。
+    缺失或为空的字段按默认值显示,列表字段的每一项是文本框里的一行(带行尾注释);``extra`` 是本插件不读取的字段,可视化保存时原样留在文件末尾。
     """
     form = {'fields': _form_fields(), 'values': None, 'extra': [], 'errors': []}
     errors = [f'读取失败: {read_error}'] if read_error else _validate_config_yaml(text)[0]
@@ -554,19 +555,30 @@ def _config_form(text: str, read_error: str = '') -> dict:
         form['errors'] = errors
         return form
     data = yaml.safe_load(text) or {}
-    form['values'] = {k: (d if data.get(k) is None else data[k])
-                      for k, d in _plugin_config.DEFAULT_CONFIG.items()}
+    notes = _plugin_config.list_notes(text)
+    values = {}
+    for k, d in _plugin_config.DEFAULT_CONFIG.items():
+        v = d if data.get(k) is None else data[k]
+        if isinstance(d, list):
+            item_notes = notes.get(k, []) if data.get(k) is not None else []
+            v = [join_note(str(x), item_notes[i] if i < len(item_notes) else '') for i, x in enumerate(v)]
+        values[k] = v
+    form['values'] = values
     form['extra'] = [str(k) for k in data if k not in _plugin_config.DEFAULT_CONFIG]
     return form
 
 
 def _yaml_from_values(values: dict, current: str) -> tuple:
-    """可视化保存:按字段类型检查表单值,并入源文件里本插件不读取的字段,按代码顺序渲染。返回 ``(yaml 文本, 类型错误)``。"""
+    """可视化保存:按字段类型检查表单值,并入源文件里本插件不读取的字段,按代码顺序渲染。返回 ``(yaml 文本, 类型错误)``。
+
+    列表字段的每一项是文本框里的一行,拆成值与行尾注释后写成 yaml 列表项的行尾注释。
+    """
     try:
         merged = yaml.safe_load(current) if current.strip() else {}
     except yaml.YAMLError:
         merged = {}
     merged = merged if isinstance(merged, dict) else {}
+    notes = _plugin_config.list_notes(current) if merged else {}
     errors = []
     for key, default in _plugin_config.DEFAULT_CONFIG.items():
         if key not in values:
@@ -576,6 +588,9 @@ def _yaml_from_values(values: dict, current: str) -> tuple:
             ok = isinstance(val, bool)
         elif kind == 'list':
             ok = isinstance(val, list) and all(isinstance(v, str) for v in val)
+            if ok:
+                rows = [r for r in (split_note(v) for v in val) if r[0]]
+                val, notes[key] = [r[0] for r in rows], [r[1] for r in rows]
         elif kind in ('int', 'float'):
             ok = isinstance(val, (int, float)) and not isinstance(val, bool)
             # JSON 分不出 15 与 15.0,按字段类型还原,文件里保持模板的写法
@@ -589,7 +604,7 @@ def _yaml_from_values(values: dict, current: str) -> tuple:
             merged[key] = val
         else:
             errors.append(f'{_plugin_config.CONFIG_LABELS.get(key, key)}（{key}）的值类型不对')
-    return _plugin_config.render_config_yaml(merged), errors
+    return _plugin_config.render_config_yaml(merged, notes), errors
 
 
 def _validate_plain_text(text: str) -> list:

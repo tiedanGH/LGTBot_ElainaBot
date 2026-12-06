@@ -256,6 +256,15 @@ def test_menu_game_buttons_invalid_falls_back_to_defaults():
     assert buttons.MENU_GAMES == list(buttons.DEFAULT_MENU_GAMES)
 
 
+def test_list_fields_drop_trailing_notes_at_runtime():
+    """★ 列表项从「空白 + #」起是注释,运行时只认前面的值;行首的 # 前面没有空白,仍是值的一部分(LGTBot 指令以 # 开头)。"""
+    config._apply_runtime_tunables(_base_cfg(notify_groups=['G1 #主群', 'G1', 'G2\t# 测试群'], sandbox_dm_users=['all #全员'], blocked_commands=['/抽卡 #刷屏', '#新游戏', 'C# #语言'], menu_game_buttons=['五子棋 # 常用', '大富翁']))
+    assert callbacks.NOTIFY_GROUPS == ('G1', 'G2')
+    assert callbacks.DM_PUSH_ALL is True and callbacks.SANDBOX_DM_USERS == frozenset()
+    assert dispatcher.BLOCKED_COMMANDS == ('/抽卡', '#新游戏', 'C#')
+    assert buttons.MENU_GAMES == ['五子棋', '大富翁']
+
+
 def test_sponsor_enabled_accepts_only_real_bool():
     """yaml 里 'true' / 1 这类近似值一律非法并保留现值 —— 赞助入口默认关,不能被一个手滑的字符串意外打开。"""
     config._apply_runtime_tunables(_base_cfg(sponsor_enabled=True))
@@ -290,7 +299,7 @@ class _FakeCtx:
 
 
 def test_load_plugin_config_parses_admins_and_publishes_tuple(monkeypatch):
-    ctx = _FakeCtx(_base_cfg(admin_uids=[' U1 ', 'U2', '', 42]))
+    ctx = _FakeCtx(_base_cfg(admin_uids=[' U1 ', 'U2  # 小号', '', 42]))
     monkeypatch.setattr(config, '_get_ctx', lambda: ctx)
     assert config.load_plugin_config() == 'U1,U2,42'
     assert config.ADMIN_UIDS == ('U1', 'U2', '42')   # dispatcher 的 %中断 代理要读它
@@ -599,11 +608,23 @@ def test_order_moves_whole_blocks_and_keeps_comments():
 
 
 def test_order_falls_back_to_rendering_when_blocks_cannot_be_cut():
-    """带引号的字段名切不准块,整块挪动后顺序仍不对 → 按代码顺序重新渲染,值不变。"""
-    src = '"button_cooldown": 1\nbind_bot_appid: a\nsponsor_enabled: true\n'
+    """带引号的字段名切不准块,整块挪动后顺序仍不对 → 按代码顺序重新渲染,值与列表项的行尾注释不变。"""
+    src = '"button_cooldown": 1\nbind_bot_appid: a\nsponsor_enabled: true\nadmin_uids:\n  - U1  # 铁蛋\n'
     out = config.order_config_yaml(src)
-    assert list(yaml.safe_load(out)) == ['bind_bot_appid', 'button_cooldown', 'sponsor_enabled']
+    assert list(yaml.safe_load(out)) == ['bind_bot_appid', 'button_cooldown', 'admin_uids', 'sponsor_enabled']
     assert yaml.safe_load(out) == yaml.safe_load(src)
+    assert 'admin_uids:\n  - U1 # 铁蛋\n' in out
+
+
+def test_list_notes_follow_items_and_render_back():
+    """★ 列表项的行尾注释按项对应(引号里的 # 是值的一部分,流式列表没有注释);带着注释渲染回去,值与注释都不变。"""
+    src = "admin_uids:\n  - A1  # 铁蛋\n  - 'B2 #引号里' # 小号\n  - C3\nnotify_groups: [G1, G2]  # 流式\nbind_bot_appid: ''  # 绑定\n"
+    notes = config.list_notes(src)
+    assert notes == {'admin_uids': [' 铁蛋', ' 小号', ''], 'notify_groups': ['', '']}
+    text = config.render_config_yaml(yaml.safe_load(src), notes)
+    assert "admin_uids:\n  - A1 # 铁蛋\n  - 'B2 #引号里' # 小号\n  - C3\n" in text
+    assert yaml.safe_load(text)['admin_uids'] == ['A1', 'B2 #引号里', 'C3'] and config.list_notes(text)['admin_uids'] == notes['admin_uids']
+    assert config.list_notes('a: [1,\n') == {} and config.list_notes('- A1  # x\n') == {}
 
 
 def test_top_key_split_is_linear_and_strips_trailing_spaces():
@@ -620,25 +641,38 @@ def test_order_leaves_unparsable_or_non_mapping_text_alone(text):
     assert config.order_config_yaml(text) == text
 
 
-def test_load_puts_appended_fields_back_in_code_order(_cfg_file, monkeypatch):
-    """★ ensure_config 把新增字段补在文件末尾 → 加载时按代码顺序整理落盘,原有注释不丢;已有序就不动文件。"""
+class _RewritingCtx:
+    """ensure_config 替身:读 config.yaml,发现缺字段就按值整份重写(注释全丢),返回完整配置。"""
+
+    def ensure_config(self, defaults, filename='', comments=None):
+        with open(_cfg_path(), encoding='utf-8') as f:
+            cfg = yaml.safe_load(f) or {}
+        if any(k not in cfg for k in defaults):
+            cfg = {**cfg, **{k: v for k, v in defaults.items() if k not in cfg}}
+            with open(_cfg_path(), 'w', encoding='utf-8') as f:
+                f.write(yaml.safe_dump(cfg, allow_unicode=True))
+        return cfg
+
+
+def test_load_fills_missing_fields_first_and_keeps_every_comment(_cfg_file, monkeypatch):
+    """★ 缺字段时加载先把它们带注释补上、按代码顺序整理,赶在 ensure_config 整份重写之前:手写注释与列表项的行尾注释都不丢;齐全且有序时不动文件。"""
     src = ("bind_bot_appid: ''  # 绑定\n"
-           "# 手写说明\n"
            "sponsor_enabled: false\n"
-           "button_cooldown: 3.0  # 新补的字段\n")
+           "# 手写说明\n"
+           "admin_uids:\n  - U1  # 铁蛋\n  - U2\n")
     with open(_cfg_file, 'w', encoding='utf-8') as f:
         f.write(src)
-    monkeypatch.setattr(config, '_get_ctx', lambda: _FakeCtx(_base_cfg()))
-    config.load_plugin_config()
+    monkeypatch.setattr(config, '_get_ctx', lambda: _RewritingCtx())
+    assert config.load_plugin_config() == 'U1,U2'
     text = open(_cfg_file, encoding='utf-8').read()
-    assert text == ("bind_bot_appid: ''  # 绑定\n"
-                    "button_cooldown: 3.0  # 新补的字段\n"
-                    "# 手写说明\n"
-                    "sponsor_enabled: false\n")
+    assert list(yaml.safe_load(text)) == list(config.DEFAULT_CONFIG)
+    assert text.startswith("bind_bot_appid: ''  # 绑定\n")
+    assert "# 手写说明\nadmin_uids:\n  - U1  # 铁蛋\n  - U2\n" in text and "sponsor_enabled: false\n" in text
+    assert f"button_cooldown: 3.0  # {config.CONFIG_COMMENTS['button_cooldown']}\n" in text
     writes = []
     monkeypatch.setattr(config, '_write_atomic', lambda *a: writes.append(a))
     config.load_plugin_config()
-    assert writes == []
+    assert writes == [] and open(_cfg_file, encoding='utf-8').read() == text
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -685,6 +719,13 @@ def test_validator_checks_integer_fields_too():
     assert pc._validate_config_yaml('active_push_daily_limit: 0\n')[0] == []
 
 
+def test_validator_reads_sandbox_entries_without_notes():
+    """校验器与运行时同口径:写进值里的注释去掉再判断,只有 all 一项时不提示混用。"""
+    pc = _pc()
+    assert not any('sandbox_dm_users' in w for w in pc._validate_config_yaml("sandbox_dm_users:\n  - 'all #全员'\n")[1])
+    assert any('sandbox_dm_users' in w for w in pc._validate_config_yaml("sandbox_dm_users:\n  - all\n  - 'U1 #小号'\n")[1])
+
+
 @pytest.fixture
 def yaml_target(tmp_path, monkeypatch):
     """config.yaml 的保存路径指到 tmp,审计记下来;返回 (page_config, 文件路径, 审计记录)。"""
@@ -717,6 +758,26 @@ async def test_visual_save_renders_code_order_and_keeps_extra_fields(yaml_target
     assert 'refresh_wait_timeout: 20.0  #' in text and 'active_push_daily_limit: 50  #' in text
     assert body['form']['values']['sponsor_enabled'] is True
     assert recorded[-1][0][1] == '保存 config.yaml' and recorded[-1][0][2].startswith('可视化')
+
+
+async def test_visual_edit_carries_list_item_notes(yaml_target):
+    """★ 列表项的行尾注释在可视化编辑里是文本框那一行的一部分:表单带着注释显示,保存时拆回 yaml 的行尾注释、值里不含注释;不读取的列表字段注释照留,再换算回文本前后一致。"""
+    pc, path, _ = yaml_target
+    src = "admin_uids:\n  - A1  # 铁蛋\n  - B2\nnotify_groups:\n  - 'G1'  #主群\nold_list:\n  - X  # 旧\n"
+    path.write_text(src, encoding='utf-8')
+    form = pc._config_form(src)
+    assert form['values']['admin_uids'] == ['A1 # 铁蛋', 'B2'] and form['values']['notify_groups'] == ['G1 #主群']
+    values = dict(form['values'], admin_uids=['A1 # 铁蛋', ' B2   #  小号 ', '  '], blocked_commands=['#新游戏 # 关闭开局'])
+    body = _resp_body(await pc.save_config_handler(_FakeSaveReq({'target': 'config_yaml', 'values': values})))
+    text = path.read_text(encoding='utf-8')
+    assert body['success'] is True
+    assert "admin_uids:\n  - A1 # 铁蛋\n  - B2 #  小号\n" in text and "notify_groups:\n  - G1 #主群\n" in text
+    assert "blocked_commands:\n  - '#新游戏' # 关闭开局\n" in text and text.endswith("old_list:\n  - X # 旧\n")
+    data = yaml.safe_load(text)
+    assert (data['admin_uids'], data['notify_groups'], data['blocked_commands'], data['old_list']) == (['A1', 'B2'], ['G1'], ['#新游戏'], ['X'])
+    assert body['form']['values']['admin_uids'] == ['A1 # 铁蛋', 'B2 #  小号']
+    again = _resp_body(await pc.save_config_handler(_FakeSaveReq({'target': 'config_yaml', 'values': body['form']['values'], 'dry_run': True})))
+    assert again['content'] == text
 
 
 @pytest.mark.parametrize('change, error', [

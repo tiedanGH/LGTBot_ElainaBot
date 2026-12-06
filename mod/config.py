@@ -17,6 +17,8 @@
   · sponsor_enabled: bool            赞助功能总开关（默认 False = 完全隐藏赞助入口与「赞助支持」指令）
   · new_at_format: bool              群聊 @ 是否使用官方新版标签（临时开关，默认 False = 沿用 <@openid>）
   · menu_game_buttons: list[str]     欢迎菜单的游戏快捷按钮列表（自动按每行 3 个排版）
+
+列表字段每项行尾可带「空格 + #」注释:yaml 里就是该项的行尾注释,读取时一律去掉,面板可视化编辑时原样带上。
 """
 
 from __future__ import annotations
@@ -109,10 +111,10 @@ def _yaml_scalar(value) -> str:
     return text[:-4].rstrip('\n') if text.endswith('...\n') else text.rstrip('\n')
 
 
-def render_config_yaml(cfg: dict) -> str:
+def render_config_yaml(cfg: dict, notes: dict | None = None) -> str:
     """按 DEFAULT_CONFIG 的字段顺序渲染 config.yaml,注释取 CONFIG_COMMENTS;本插件不读取的字段排在最后。
 
-    版式同 ensure_config 生成的模板:标量的注释跟在行尾,列表的注释单独一行写在上方。
+    版式同 ensure_config 生成的模板:标量的注释跟在行尾,列表的注释单独一行写在上方。``notes`` 是列表字段逐项的行尾注释(见 list_notes)。
     """
     lines: list = []
     for key in _ordered(cfg):
@@ -122,7 +124,8 @@ def render_config_yaml(cfg: dict) -> str:
                 lines.append(f'# {comment}')
             lines.append(f'{name}:')
             if isinstance(value, list):
-                lines.extend(f'  - {_yaml_scalar(v)}' for v in value)
+                item_notes = (notes or {}).get(key) or []
+                lines.extend(f'  - {_yaml_scalar(v)}' + (f' #{item_notes[i]}' if i < len(item_notes) and item_notes[i] else '') for i, v in enumerate(value))
             else:
                 lines.extend(f'  {_yaml_scalar(k)}: {_yaml_scalar(v)}' for k, v in value.items())
         elif isinstance(value, list):
@@ -186,7 +189,38 @@ def order_config_yaml(text: str) -> str:
         again = None
     if isinstance(again, dict) and again == data and list(again) == want:
         return out
-    return render_config_yaml(data)
+    return render_config_yaml(data, list_notes(text))
+
+
+# 列表项的值后面、同一行的 yaml 注释(# 前面至少一个空白)
+_ITEM_NOTE_RE = re.compile(r'\s+#(.*)')
+
+
+def list_notes(text: str) -> dict:
+    """config.yaml 顶层列表字段逐项的行尾注释,与解析出的列表一一对应(没有注释为空串);解析不了返回空 dict。"""
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        return {}
+    if not isinstance(root, yaml.MappingNode):
+        return {}
+    lines = text.splitlines()
+    return {str(key.value): [_item_note(lines, item) for item in node.value] for key, node in root.value if isinstance(node, yaml.SequenceNode)}
+
+
+def _item_note(lines: list, node) -> str:
+    """紧跟在列表项的值后面的注释,保留 # 之后的原样内容;值跨行时看最后一行。"""
+    end = node.end_mark
+    if not isinstance(node, yaml.ScalarNode) or end.line >= len(lines):
+        return ''
+    m = _ITEM_NOTE_RE.match(lines[end.line], end.column)
+    return m.group(1).rstrip() if m else ''
+
+
+def _entries(raw: list) -> list:
+    """列表字段的有效项:转成字符串,去掉行尾注释与首尾空白,丢掉空项。"""
+    from .helpers import split_note
+    return [v for v in (split_note(str(x))[0] for x in raw) if v]
 
 
 def _write_atomic(path: str, text: str) -> None:
@@ -197,16 +231,36 @@ def _write_atomic(path: str, text: str) -> None:
     os.replace(tmp, path)
 
 
+def _with_missing_fields(text: str) -> tuple:
+    """缺的 DEFAULT_CONFIG 字段带注释补到文本末尾,返回 ``(新文本, 补上的字段)``;解析不了或根不是映射时原样返回。"""
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return text, []
+    if not isinstance(data, dict):
+        return text, []
+    missing = [k for k in DEFAULT_CONFIG if k not in data]
+    if not missing:
+        return text, []
+    if text and not text.endswith('\n'):
+        text += '\n'
+    return text + render_config_yaml({k: DEFAULT_CONFIG[k] for k in missing}), missing
+
+
 def _normalize_config_file() -> None:
-    """加载时整理 config.yaml:字段顺序与 DEFAULT_CONFIG 不一致时按代码顺序排(ensure_config 把新增字段补在文件末尾)。"""
+    """加载前整理 config.yaml:缺的字段带注释补上,字段按 DEFAULT_CONFIG 的顺序排,原有内容与注释都保留。
+
+    必须赶在 ensure_config 之前:它发现缺字段会按值整份重写,手写注释(含列表项的行尾注释)全部丢失。
+    """
     path = _config_path()
     try:
         with open(path, 'r', encoding='utf-8') as f:
             text = f.read()
-        new = order_config_yaml(text)
+        filled, missing = _with_missing_fields(text)
+        new = order_config_yaml(filled)
         if new != text:
             _write_atomic(path, new)
-            log.info('config.yaml 字段顺序已按代码顺序整理')
+            log.info(f'config.yaml 已补全字段 {"、".join(missing)}' if missing else 'config.yaml 字段顺序已按代码顺序整理')
     except FileNotFoundError:
         pass
     except OSError as e:
@@ -258,9 +312,9 @@ def load_plugin_config() -> str:
     ctx = _get_ctx()
     try:
         if ctx is not None:
+            _normalize_config_file()
             cfg = ctx.ensure_config(DEFAULT_CONFIG, filename='config.yaml',
                                      comments=CONFIG_COMMENTS)
-            _normalize_config_file()
         else:
             log.warning('PluginContext 完全不可用，使用默认配置（Web UI 将看不到配置文件）')
             cfg = dict(DEFAULT_CONFIG)
@@ -273,7 +327,7 @@ def load_plugin_config() -> str:
     if not isinstance(uids, list):
         log.warning('config.yaml 中 admin_uids 应为列表，已忽略')
         uids = []
-    clean_uids = tuple(str(u).strip() for u in uids if str(u).strip())
+    clean_uids = tuple(_entries(uids))
     ADMIN_UIDS = clean_uids
     admins_str = ','.join(clean_uids)
     if admins_str:
@@ -407,9 +461,8 @@ def _apply_runtime_tunables(cfg: dict):
     groups: list = []
     if isinstance(raw_groups, list):
         seen_g: set = set()
-        for g in raw_groups:
-            gid = str(g).strip()
-            if gid and gid not in seen_g:
+        for gid in _entries(raw_groups):
+            if gid not in seen_g:
                 seen_g.add(gid)
                 groups.append(gid)
     elif raw_groups not in (None, ''):
@@ -426,7 +479,7 @@ def _apply_runtime_tunables(cfg: dict):
     # 混入其他项时按普通白名单处理:字面 'all' 不匹配任何真实 openid,等于无效项。
     raw_sandbox = cfg.get('sandbox_dm_users', None)
     if isinstance(raw_sandbox, list):
-        cleaned = [str(u).strip() for u in raw_sandbox if str(u).strip()]
+        cleaned = _entries(raw_sandbox)
     else:
         if raw_sandbox is not None:
             log.warning(f'sandbox_dm_users 应为字符串列表，已忽略 (got {type(raw_sandbox).__name__})')
@@ -446,9 +499,8 @@ def _apply_runtime_tunables(cfg: dict):
     if isinstance(raw_blocked, list):
         seen: set = set()
         blocked: list = []
-        for c in raw_blocked:
-            cmd = str(c).strip()
-            if cmd and cmd not in seen:
+        for cmd in _entries(raw_blocked):
+            if cmd not in seen:
                 seen.add(cmd)
                 blocked.append(cmd)
         blocked_t = tuple(blocked)
@@ -513,7 +565,7 @@ def _apply_runtime_tunables(cfg: dict):
     if raw_games is None:
         games = list(_buttons.DEFAULT_MENU_GAMES)
     elif isinstance(raw_games, list):
-        games = [str(g).strip() for g in raw_games if str(g).strip()]
+        games = _entries(raw_games)
     else:
         log.warning(f'menu_game_buttons 应为字符串列表，已忽略 (got {type(raw_games).__name__})')
         games = list(_buttons.DEFAULT_MENU_GAMES)

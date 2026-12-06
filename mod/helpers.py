@@ -114,6 +114,24 @@ def valid_openid(openid) -> bool:
     return isinstance(openid, str) and bool(_OPENID_RE.match(openid))
 
 
+# ──── 「每行一项」配置的行尾注释:第一个前面是空白的 # 起到行尾 ─────────────
+_NOTE_RE = re.compile(r'\s#')
+
+
+def split_note(line: str) -> tuple[str, str]:
+    """一行 → ``(值, 注释)``:值去掉首尾空白;注释是 ``#`` 之后的原样内容,只去掉行尾空白。行首的 ``#`` 前面没有空白,算值的一部分。"""
+    text = line.strip()
+    m = _NOTE_RE.search(text)
+    if not m:
+        return text, ''
+    return text[:m.start()].rstrip(), text[m.end():].rstrip()
+
+
+def join_note(value: str, note: str) -> str:
+    """``split_note`` 的逆:有注释时拼成「值 #注释」。"""
+    return f'{value} #{note}' if note else value
+
+
 # ──── 管理员可编辑文本的共用工具(dispatcher 的公告 / 疑难解答 / urgent) ─────
 
 def as_quote(text: str) -> str:

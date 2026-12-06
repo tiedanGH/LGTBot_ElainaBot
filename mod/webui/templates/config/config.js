@@ -208,6 +208,7 @@ function pcfgOptionLabel(o, known) {
 
 function pcfgFieldHtml(f, v) {
   const id = 'pcfg-in-' + f.key;
+  const hint = f.kind === 'list' ? (f.hint ? f.hint + '；' : '') + '行尾可用「空格 + #」添加注释' : f.hint;
   let head = '<label class="pcfg-label" for="' + id + '"><span class="pcfg-label-text">' + escapeHtml(f.label) +
              '</span><code class="pcfg-key">' + escapeHtml(f.key) + '</code></label>';
   let control = '';
@@ -232,7 +233,7 @@ function pcfgFieldHtml(f, v) {
               ' value="' + escapeHtml(v == null ? '' : String(v)) + '">';
   }
   return '<div class="pcfg-field" data-key="' + escapeHtml(f.key) + '"><div class="pcfg-head">' + head + '</div>' +
-         control + (f.hint ? '<p class="pcfg-hint">' + escapeHtml(f.hint) + '</p>' : '') + '</div>';
+         control + (hint ? '<p class="pcfg-hint">' + escapeHtml(hint) + '</p>' : '') + '</div>';
 }
 
 function pcfgRender(values) {

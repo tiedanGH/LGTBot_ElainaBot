@@ -9,7 +9,7 @@
   · ``limited.json``:形状同头衔库,限定库
   · ``titles.json``:``{"<openid>": {"titles": [{"name", "color", "category", "count"?}, ...], "equipped": 头衔名 | null}}``,``count`` 是重复的数量,为 1 时不写
   · ``sets.json``:``[{"name": 名称, "kind": "set" | "series", "titles": [头衔名, ...]}, ...]``,套装 / 系列,成员都是库内头衔且同色同分类
-  · ``draw.json``:头衔抽取配置(每日次数、是否可重复、抽中概率、活动池概率、各颜色概率、抽取群);``draw_counts.json`` 记当天每人已抽次数
+  · ``draw.json``:头衔抽取配置(每日次数、是否可重复、抽中概率、活动池概率、各颜色概率、抽取群及其注释);``draw_counts.json`` 记当天每人已抽次数
 
 名字都唯一并直接按名引用(头衔库、限定库与套装 / 系列之间也不重复):颜色 / 分类改名连同两个库与玩家头衔一起换名,还有头衔在用的不能删除;两个库里改名、改颜色分类同步到持有者。
 玩家头衔与头衔库同名即库内头衔,与限定库同名即限定头衔,颜色分类都跟随所在的库;限定头衔不参与抽取,只在持有者的头衔列表里出现。
@@ -30,7 +30,7 @@ import time
 
 from core.base.logger import get_logger, PLUGIN
 from .. import boot
-from ..helpers import valid_openid
+from ..helpers import split_note, valid_openid
 from . import userinfo
 
 log = get_logger(PLUGIN, 'LGTBot')
@@ -930,25 +930,28 @@ def _draw_config_unlocked() -> dict:
     """读到的抽取配置规整成合法形状:坏的字段用默认值;颜色概率一个可用的都没有时用默认的(其中已删除的颜色去掉)。"""
     raw = _draw.load()
     color_names = {c['name'] for c in _presets_unlocked('color')}
-    limit, groups = raw.get('daily_limit'), raw.get('groups')
+    limit, groups, notes = raw.get('daily_limit'), raw.get('groups'), raw.get('group_notes')
+    groups = list(dict.fromkeys(g for g in groups if valid_openid(g))) if isinstance(groups, list) else []
+    notes = notes if isinstance(notes, dict) else {}
     pct = {k: _percent(raw.get(k)) for k in ('chance', 'event_chance')}
     return {
         'daily_limit': limit if isinstance(limit, int) and not isinstance(limit, bool) and 0 <= limit <= DRAW_LIMIT_MAX else DRAW_DEFAULTS['daily_limit'],
         'repeat': raw['repeat'] if isinstance(raw.get('repeat'), bool) else DRAW_DEFAULTS['repeat'],
         **{k: DRAW_DEFAULTS[k] if v is None else v for k, v in pct.items()},
         'colors': _draw_colors(raw.get('colors'), color_names) or _draw_colors(DRAW_DEFAULTS['colors'], color_names),
-        'groups': list(dict.fromkeys(g for g in groups if valid_openid(g))) if isinstance(groups, list) else [],
+        'groups': groups,
+        'group_notes': {g: notes[g] for g in groups if isinstance(notes.get(g), str) and notes[g].strip()},
     }
 
 
 def draw_config() -> dict:
-    """头衔抽取配置(副本):``daily_limit`` 每日次数上限、``repeat`` 是否可重复、``chance`` 抽中概率、``event_chance`` 活动池概率、``colors`` 各颜色概率(%)、``groups`` 抽取群。"""
+    """头衔抽取配置(副本):``daily_limit`` 每日次数上限、``repeat`` 是否可重复、``chance`` 抽中概率、``event_chance`` 活动池概率、``colors`` 各颜色概率(%)、``groups`` 抽取群、``group_notes`` 抽取群的注释(群 openid → 注释)。"""
     with _lock:
         return _draw_config_unlocked()
 
 
 def set_draw_config(cfg) -> str | None:
-    """面板保存抽取配置,不合法时返回原因(不写盘);各颜色概率之和须为 100%。"""
+    """面板保存抽取配置,不合法时返回原因(不写盘);各颜色概率之和须为 100%。``groups`` 每项是文本框里的一行,行尾「空格 + #」之后是该群的注释。"""
     if not isinstance(cfg, dict):
         return '抽取配置格式错误'
     limit = cfg.get('daily_limit')
@@ -964,10 +967,14 @@ def set_draw_config(cfg) -> str | None:
         return '至少要给一个颜色配置概率'
     if not isinstance(groups, list) or not all(isinstance(g, str) for g in groups):
         return '抽取群聊格式错误'
-    groups = [g.strip() for g in groups if g.strip()]
-    bad = next((i for i, g in enumerate(groups, 1) if not valid_openid(g)), 0)
+    rows = [split_note(g) for g in groups if g.strip()]
+    bad = next((i for i, (g, _note) in enumerate(rows, 1) if not valid_openid(g)), 0)
     if bad:
         return f'抽取群聊第 {bad} 行不是有效的群 OpenID（应为 32 位字母或数字）'
+    groups, notes = list(dict.fromkeys(g for g, _note in rows)), {}
+    for g, note in rows:
+        if note:
+            notes.setdefault(g, note)
     with _lock:
         color_names = {c['name'] for c in _presets_unlocked('color')}
         seen = set()
@@ -982,7 +989,7 @@ def set_draw_config(cfg) -> str | None:
         total = sum(float(c['percent']) for c in colors)
         if abs(total - 100) > 1e-6:
             return f'各颜色概率之和须为 100%，当前为 {round(total, 4):g}%'
-        _draw.save({'daily_limit': limit, 'repeat': cfg['repeat'], 'chance': float(cfg['chance']), 'event_chance': float(cfg['event_chance']), 'colors': _draw_colors(colors, color_names), 'groups': list(dict.fromkeys(groups))})
+        _draw.save({'daily_limit': limit, 'repeat': cfg['repeat'], 'chance': float(cfg['chance']), 'event_chance': float(cfg['event_chance']), 'colors': _draw_colors(colors, color_names), 'groups': groups, 'group_notes': notes})
     return None
 
 

@@ -258,6 +258,17 @@ async def test_draw_handler_saves_and_audits_as_a_config_change(pt, audits):
     assert body['draw']['repeat'] is False and audits[-1][2] == '抽取模式 可重复 → 不重复'
 
 
+async def test_draw_handler_keeps_group_notes_and_audits_them(pt, audits):
+    """抽取群的行尾注释随配置保存;审计里新增 / 移除的群带上注释,只改了注释的群另列。"""
+    cfg = dict(titles.draw_config(), groups=[U1])
+    await pt.draw_handler(_Req(cfg))
+    body = _body(await pt.draw_handler(_Req(dict(cfg, groups=[f'{U1} #主群', f'{U2}  # 测试群']))))
+    assert body['success'] and body['draw']['groups'] == [U1, U2] and body['draw']['group_notes'] == {U1: '主群', U2: ' 测试群'}
+    assert audits[-1][2] == f'新增抽取群 {U2}（测试群）；修改抽取群注释 {U1}（无 → 主群）'
+    await pt.draw_handler(_Req(dict(cfg, groups=[U1])))
+    assert audits[-1][2] == f'移除抽取群 {U2}（测试群）；修改抽取群注释 {U1}（主群 → 无）'
+
+
 def test_get_data_is_safe_to_embed(pt, monkeypatch):
     titles.set_record(U1, [_t('A')], None)
     monkeypatch.setattr(pt.userinfo, 'get_name', lambda uid: '</script><b>')

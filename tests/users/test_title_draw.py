@@ -6,7 +6,7 @@
   · 套装 / 系列:成员至少两个、都在头衔库、同色同分类,一个头衔只属于一个,名称不与头衔重名;头衔库改名同步成员,删成员、改坏颜色分类不放行;
     改套装成员同步给持有整套的玩家(新成员按套数发放,移出的收回),只有部分成员的、系列、改名不动玩家;批量授予整套,已有整套的跳过
   · 头衔数量:1–上限的整数,为 1 时不写进数据,读到不合法的当 1;头衔库改名保留数量
-  · 抽取配置:缺省值(默认可重复);次数为整数、模式为布尔、概率为 0–100 的百分比、颜色存在且不重复、颜色概率合计 100%、群为合法 OpenID;颜色改名同步,保存过的配置里在用的颜色不能删
+  · 抽取配置:缺省值(默认可重复);次数为整数、模式为布尔、概率为 0–100 的百分比、颜色存在且不重复、颜色概率合计 100%、群为合法 OpenID 且可带行尾注释;颜色改名同步,保存过的配置里在用的颜色不能删
   · 抽取:每日次数按胜利计(用完返回 None,次日重算);先按抽中概率,再选池(两池都能抽才按活动池概率)、再按颜色概率选稀有度,抽空的颜色按比例分;
     配置外的颜色抽不到;可重复模式下已获得的照样抽到并加数量(套装先补齐、整套都有才各加一,系列从全部成员里给一个),数量到上限为止;
     不重复模式下已获得的不再抽到,套装给全部未获得的成员,系列给一个,都已获得时标集齐;原本没有头衔的顺带装备
@@ -175,7 +175,7 @@ def test_title_counts_are_validated_and_left_out_of_the_data_when_one():
 
 
 def test_draw_config_defaults_and_validation():
-    assert titles.draw_config() == {'daily_limit': 3, 'repeat': True, 'chance': 2.5, 'event_chance': 60.0, 'groups': [],
+    assert titles.draw_config() == {'daily_limit': 3, 'repeat': True, 'chance': 2.5, 'event_chance': 60.0, 'groups': [], 'group_notes': {},
                                     'colors': [{'color': '蓝', 'percent': 60.0}, {'color': '紫', 'percent': 30.0},
                                                {'color': '粉', 'percent': 7.0}, {'color': '红', 'percent': 3.0}]}
     good = dict(titles.draw_config(), groups=[G1])
@@ -193,6 +193,22 @@ def test_draw_config_defaults_and_validation():
     colors = [{'color': '蓝', 'percent': 33.33}, {'color': '紫', 'percent': 33.33}, {'color': '红', 'percent': 33.34}]
     assert titles.set_draw_config(dict(good, daily_limit=0, repeat=False, chance=0.5, colors=colors, groups=[f' {G1} ', G1, ''])) is None
     assert titles.draw_config() == dict(good, daily_limit=0, repeat=False, chance=0.5, colors=colors, groups=[G1])
+
+
+def test_draw_groups_take_trailing_notes():
+    """★ 抽取群每行「空白 + #」之后是该群的注释:群号照常校验,重复的群取第一个非空注释,移除的群注释一起去掉;draw.json 里不成形的注释读取时丢掉。"""
+    good = dict(titles.draw_config(), groups=[G1])
+    assert '第 2 行' in titles.set_draw_config(dict(good, groups=[f'{G1} #主群', '', 'bad #坏群']))
+    assert titles.set_draw_config(dict(good, groups=[f'{G1} #主群', f' {G2}\t#  测试 群 ', G1, f'{G1} #另一个'])) is None
+    cfg = titles.draw_config()
+    assert cfg['groups'] == [G1, G2] and cfg['group_notes'] == {G1: '主群', G2: '  测试 群'}
+    assert titles.draw_enabled(G1) and titles.draw_enabled(G2)
+    assert titles.set_draw_config(dict(good, groups=[G2])) is None
+    assert titles.draw_config()['group_notes'] == {}
+    titles._draw.save(dict(titles._draw.load(), groups=[G1, G2], group_notes={G1: 5, G2: ' ', U1: '不在抽取群'}))
+    assert titles.draw_config()['groups'] == [G1, G2] and titles.draw_config()['group_notes'] == {}
+    titles._draw.save(dict(titles._draw.load(), group_notes=['x']))
+    assert titles.draw_config()['group_notes'] == {}
 
 
 def test_draw_colors_follow_renames_and_saved_ones_cannot_be_deleted():

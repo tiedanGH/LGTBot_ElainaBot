@@ -674,3 +674,22 @@ async def test_confirmed_group_is_rechecked_rarely(monkeypatch):
     await asyncio.sleep(0)
     await asyncio.sleep(0)
     assert sender.calls == ['GOLD']    # 过了复核窗口才放行一次
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 「每行一项」配置的行尾注释
+# ─────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize('line, want', [
+    ('  A1B2  ', ('A1B2', '')),
+    ('A1B2 #铁蛋', ('A1B2', '铁蛋')),
+    ('A1B2\t  # 铁蛋 的群  ', ('A1B2', ' 铁蛋 的群')),
+    ('C#  #语言 #2', ('C#', '语言 #2')),
+    ('#开头', ('#开头', '')),
+    ('A1B2 #  ', ('A1B2', '')),
+    ('', ('', '')),
+])
+def test_split_note_starts_at_the_first_hash_after_whitespace(line, want):
+    """★ 第一个前面有空白的 # 起是注释:值去掉首尾空白,注释保留 # 后的原样内容、只去行尾空白;行首与紧贴前文的 # 算值;join_note 拼回去再拆结果不变。"""
+    assert helpers.split_note(line) == want
+    assert helpers.split_note(helpers.join_note(*want)) == want

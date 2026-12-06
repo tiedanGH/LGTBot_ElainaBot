@@ -244,7 +244,7 @@ menu_game_buttons:
 **A. Web 面板在线编辑（推荐）**
 
 1. ElainaBot 主面板侧边栏「LGTBot 机器人」→「配置管理」→「插件配置」
-2. 「可视化」逐项填写，或切到「源文件」直接改 yaml；保存前会校验，不通过不落盘
+2. 「可视化」逐项填写，或切到「源文件」直接改 yaml；列表字段每行一项，行尾可用「空格 + #」添加注释；保存前会校验，不通过不落盘
 3. 保存后点「热重载配置」即时下发到运行时（`admin_uids` 需重启 LGTBot 引擎）
 
 **B. 命令行直接编辑**
@@ -254,7 +254,7 @@ menu_game_buttons:
 3. 编辑 `plugins/LGTBot_ElainaBot/data/config.yaml`：
    ```yaml
    admin_uids:
-     - 'AAAA-BBBB-CCCC-DDDD'
+     - 'AAAA-BBBB-CCCC-DDDD'  # 行尾注释不计入 OpenID
      - 'EEEE-FFFF-GGGG-HHHH'
    ```
 4. 重启 ElainaBot 或在 Web 面板禁用→重新启用本插件
