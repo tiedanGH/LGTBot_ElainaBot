@@ -645,6 +645,13 @@ def test_list_notes_follow_items_and_render_back():
     assert config.list_notes('a: [1,\n') == {} and config.list_notes('- A1  # x\n') == {}
 
 
+def test_list_notes_scan_long_trailing_whitespace_linearly():
+    """值后面跟超长空白也是线性扫描:空白后面没有 # 不算注释,有 # 才取出注释。"""
+    t = time.perf_counter()
+    notes = config.list_notes('admin_uids:\n  - A1' + ' ' * 20000 + '\n  - B2' + ' ' * 20000 + '# 小号\n')
+    assert notes == {'admin_uids': ['', ' 小号']} and time.perf_counter() - t < 1
+
+
 def test_top_key_split_is_linear_and_strips_trailing_spaces():
     """超长、不带冒号的顶格行切块不会让正则回溯卡住;字段名去掉冒号前的空白,冒号后不跟空白的行不算字段。"""
     t = time.perf_counter()

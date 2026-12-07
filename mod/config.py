@@ -192,10 +192,6 @@ def order_config_yaml(text: str) -> str:
     return render_config_yaml(data, list_notes(text))
 
 
-# 列表项的值后面、同一行的 yaml 注释(# 前面至少一个空白)
-_ITEM_NOTE_RE = re.compile(r'\s+#(.*)')
-
-
 def list_notes(text: str) -> dict:
     """config.yaml 顶层列表字段逐项的行尾注释,与解析出的列表一一对应(没有注释为空串);解析不了返回空 dict。"""
     try:
@@ -209,12 +205,13 @@ def list_notes(text: str) -> dict:
 
 
 def _item_note(lines: list, node) -> str:
-    """紧跟在列表项的值后面的注释,保留 # 之后的原样内容;值跨行时看最后一行。"""
+    """紧跟在列表项的值后面的注释(# 前面至少一个空白),保留 # 之后的原样内容;值跨行时看最后一行。"""
     end = node.end_mark
     if not isinstance(node, yaml.ScalarNode) or end.line >= len(lines):
         return ''
-    m = _ITEM_NOTE_RE.match(lines[end.line], end.column)
-    return m.group(1).rstrip() if m else ''
+    rest = lines[end.line][end.column:]
+    body = rest.lstrip()
+    return body[1:].rstrip() if body.startswith('#') and len(body) < len(rest) else ''
 
 
 def _entries(raw: list) -> list:
