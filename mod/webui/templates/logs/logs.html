@@ -8,7 +8,7 @@
   <span class="stats" id="logs-stats">—</span>
   <span class="filters-actions">
     <button id="auto-toggle" title="暂停/恢复自动刷新"><svg class="ui-icon btn-icon"><use href="#i-pause"/></svg><span class="btn-label">自动</span></button>
-    <button id="logs-sim-open" class="logs-tool" title="以指定玩家的身份向引擎发送一条消息"><svg class="ui-icon btn-icon"><use href="#i-terminal"/></svg><span class="btn-label">模拟发送</span></button>
+    <button id="logs-sim-open" class="logs-tool logs-tool-warn" title="以指定玩家的身份向引擎发送一条消息"><svg class="ui-icon btn-icon"><use href="#i-terminal"/></svg><span class="btn-label">模拟发送</span></button>
     <button id="logs-api-open" class="logs-tool" title="外部消息 API 的启用开关、接口与用户 Token"><svg class="ui-icon btn-icon"><use href="#i-plug"/></svg><span class="btn-label">API 管理</span></button>
   </span>
 </div>
@@ -91,7 +91,7 @@
       <div class="logs-warn" role="note">
         <div class="logs-warn-title"><svg class="ui-icon"><use href="#i-alert"/></svg>此操作会产生真实影响，请谨慎使用</div>
         <ul>
-          <li>消息以所填玩家的身份真实转给引擎，等同玩家本人发送：会真实建房、加入、开局或提交游戏操作。</li>
+          <li>消息以所填玩家的身份真实转给引擎，等同玩家本人发送：会真实建房、加入、开局或提交游戏操作</li>
           <li>引擎的回复会真实发到对应的群或私信；没有可用的被动回复额度或主动消息权限时，回复会被丢弃</li>
           <li>填写管理员的 openid 时可执行 % 管理指令，包括清除战绩等破坏性操作</li>
           <li>每次发送都会记入操作审计</li>

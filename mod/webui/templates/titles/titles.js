@@ -487,6 +487,7 @@ function titlesRenderLibrary() {
   const lib = titlesData.library || [];
   const lim = titlesData.limited || [];
   document.getElementById('titles-lib-count').textContent = lib.length;
+  document.getElementById('titles-limited-count').textContent = lim.length;
   const toggle = document.getElementById('titles-lib-toggle');
   toggle.setAttribute('aria-expanded', titlesLibOpen ? 'true' : 'false');
   toggle.classList.toggle('open', titlesLibOpen);

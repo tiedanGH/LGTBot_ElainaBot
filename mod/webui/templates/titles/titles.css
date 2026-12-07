@@ -48,6 +48,9 @@
   font-size: 13px; font-weight: 600; color: var(--text);
 }
 .titles-lib-caret { width: 14px; height: 14px; transform: rotate(-90deg); transition: transform .15s; }
+/* 头衔库数量后面跟限定库数量:灰底加虚线框,行高扣掉边框,两个数等高 */
+.titles-lib-toggle .title-count { line-height: 16px; }
+.titles-lib-toggle .titles-limited-count { margin-left: -2px; line-height: 14px; border: 1px dashed color-mix(in srgb, var(--tag-text) 55%, var(--border)); }
 .titles-lib-toggle.open .titles-lib-caret { transform: none; }
 .titles-lib-body {
   display: flex; flex-direction: column; gap: 10px; padding: 10px 12px;

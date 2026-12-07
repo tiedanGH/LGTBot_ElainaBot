@@ -283,6 +283,16 @@ def test_draw_rules_list_chances_colours_and_groups():
     assert titles.draw_rules(G1) == '当前未开启头衔抽取'
 
 
+def test_draw_rules_name_groups_by_their_notes():
+    """★ 抽取群写了注释时列出注释(markdown 字符转义),有群没写补「等 N 个」,都没写只写群数;后面照旧说明本群能不能抽取。"""
+    _config(groups=[f'{G1} #主群', f'{G2}  # 测试*群'])
+    assert titles.draw_rules(G1).split('\n')[-1] == '抽取群：主群、测试\\*群（包括本群）'
+    _config(groups=[G1, f'{G2} #测试群'])
+    assert titles.draw_rules(U1).split('\n')[-1] == '抽取群：测试群 等 2 个（本群不能抽取）'
+    _config(groups=[G1, G2])
+    assert titles.draw_rules('').split('\n')[-1] == '抽取群：2 个（私信不能抽取）'
+
+
 def test_draw_rules_show_the_players_remaining_draws_today(monkeypatch):
     _setup_library()
     _config(daily_limit=2, chance=50)

@@ -192,8 +192,8 @@ function cfgRevert(key) {
  * 字段表 fields 与表单值由服务端从 config.DEFAULT_CONFIG 推导,表单按 config.yaml 的字段顺序。
  * 两种视图是同一份配置:哪边改过(lastEdited)就以哪边为准,切换模式时经保存端点的 dry_run 让服务端互转(yaml 的解析与渲染只在服务端做)。 */
 const PCFG_MODE_KEY = 'lgtbot-cfg-yaml-mode';
-/* 列表框默认至少几行(最多 6 行,再多出滚动条) */
-const PCFG_LIST_MIN_ROWS = {admin_uids: 4, notify_groups: 4};
+/* 列表文本框固定的行数,内容多了滚动查看;没列出的按项数取 2–6 行 */
+const PCFG_LIST_ROWS = {admin_uids: 4, notify_groups: 4};
 const pcfg = {mode: 'visual', fields: [], saved: null, extra: [], errors: [], lastEdited: null, dirtyShown: false};
 
 function pcfgSplitList(text) {
@@ -218,7 +218,7 @@ function pcfgFieldHtml(f, v) {
     const items = (Array.isArray(v) ? v : []).map(x => String(x));
     head += '<span class="pcfg-count" data-count-for="' + escapeHtml(f.key) + '"></span>';
     control = '<textarea id="' + id + '" class="pcfg-input" spellcheck="false" placeholder="每行一项" rows="' +
-              Math.min(Math.max(items.length, PCFG_LIST_MIN_ROWS[f.key] || 2), 6) + '">' +
+              (PCFG_LIST_ROWS[f.key] || Math.min(Math.max(items.length, 2), 6)) + '">' +
               escapeHtml(items.join('\n')) + '</textarea>';
   } else if (f.kind === 'select') {
     const cur = v == null ? '' : String(v);

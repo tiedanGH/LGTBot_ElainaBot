@@ -30,7 +30,7 @@ import time
 
 from core.base.logger import get_logger, PLUGIN
 from .. import boot
-from ..helpers import split_note, valid_openid
+from ..helpers import sanitize_md_name, split_note, valid_openid
 from . import userinfo
 
 log = get_logger(PLUGIN, 'LGTBot')
@@ -1123,7 +1123,7 @@ def draw_notice(res: dict) -> str:
 
 
 def draw_rules(gid: str, openid: str = '') -> str:
-    """「头衔 抽取」的正文:玩家 ``openid`` 今日剩余次数 / 每日上限(不知道发送者时只写上限)、抽取模式、抽取概率、活动池概率、各颜色概率(颜色名 KaTeX 上色)与抽取群数,群数后说明本群能不能抽取(``gid`` 为空是私信,不能抽取);抽取没开时只写一句。"""
+    """「头衔 抽取」的正文:玩家 ``openid`` 今日剩余次数 / 每日上限(不知道发送者时只写上限)、抽取模式、抽取概率、活动池概率、各颜色概率(颜色名 KaTeX 上色)与抽取群(写了注释的列出注释,有群没写时补「等 N 个」,都没写只写群数),后面说明本群能不能抽取(``gid`` 为空是私信,不能抽取);抽取没开时只写一句。"""
     with _lock:
         cfg = _draw_config_unlocked()
         hexes = {c['name']: c['hex'] for c in _presets_unlocked('color')}
@@ -1133,7 +1133,9 @@ def draw_rules(gid: str, openid: str = '') -> str:
     # 公式后留空格:紧跟数字时公式也能闭合
     shades = '、'.join(f'$\\textcolor{{{hexes.get(c["color"], UNKNOWN_COLOR["hex"])}}}{{\\text{{{c["color"]}}}}}$ {c["percent"]:g}%' for c in cfg['colors'])
     mode = '抽取模式：' + ('可重复' if cfg['repeat'] else '不重复')
-    group = f'抽取群：{len(cfg["groups"])} 个' + (('（包括本群）' if gid in cfg['groups'] else '（本群不能抽取）') if gid else '（私信不能抽取）')
+    count, notes = len(cfg['groups']), [cfg['group_notes'][g].strip() for g in cfg['groups'] if g in cfg['group_notes']]
+    groups = ('、'.join(sanitize_md_name(n) for n in notes) + (f' 等 {count} 个' if len(notes) < count else '')) if notes else f'{count} 个'
+    group = f'抽取群：{groups}' + (('（包括本群）' if gid in cfg['groups'] else '（本群不能抽取）') if gid else '（私信不能抽取）')
     limit = cfg['daily_limit']
     times = f'今日剩余：{max(limit - used, 0)} / {limit}' if openid else f'每日上限：{limit}'
     return '\n'.join([f'{times}（仅计分胜利）', mode, f'抽取概率：{cfg["chance"]:g}%', f'活动池概率：{cfg["event_chance"]:g}%', f'颜色概率：{shades}', group])

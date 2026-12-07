@@ -18,6 +18,8 @@
 /* 模拟发送 / API 管理:强调色描边 */
 .filters .logs-tool { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); color: var(--accent); }
 .filters .logs-tool:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+.filters .logs-tool-warn { border-color: color-mix(in srgb, var(--warn) 60%, var(--border)); color: var(--warn); }
+.filters .logs-tool-warn:hover { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--panel)); }
 
 .log-list {
   background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
