@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""本群数据统计与订阅推送 —— 只算本群对局的统计口径、「数据统计群」指令、订阅 / 退订指令的权限与时间、订阅的触发、推送通道与审计。
+"""本群数据统计与订阅推送 —— 只算本群对局的统计口径、「数据统计群」指令、订阅 / 退订指令的权限与时间、订阅的触发、推送通道与审计(同一推送时刻的群合记一条)。
 
 统计查询在 conftest 假 boot 的 tmp ``DB_PATH`` 上建引擎同款 schema(复用 test_metrics 的建库 helper)。
 """
@@ -17,7 +17,7 @@ import pytest
 
 from plugins.LGTBot_ElainaBot.mod import boot, callbacks, dispatcher, helpers
 from plugins.LGTBot_ElainaBot.mod.messaging import buttons
-from plugins.LGTBot_ElainaBot.mod.ops import scheduler
+from plugins.LGTBot_ElainaBot.mod.ops import audit, scheduler
 from plugins.LGTBot_ElainaBot.mod.stats import group_report, metrics, stats_image
 from plugins.LGTBot_ElainaBot.tests.stats.test_metrics import _make_db
 
@@ -28,6 +28,8 @@ GID = 'G_STATS'
 def _clean():
     def _wipe():
         shutil.rmtree(metrics.METRICS_DIR, ignore_errors=True)
+        shutil.rmtree(audit.AUDIT_DIR, ignore_errors=True)
+        scheduler._push_audits.clear()
         for path in (boot.DB_PATH, scheduler.SCHEDULE_PATH):
             if os.path.exists(path):
                 os.remove(path)
@@ -134,6 +136,24 @@ async def test_subscription_push_is_audited_as_automatic(monkeypatch, push, expe
     scheduler.subscribe(GID, '23:00')
     assert await scheduler._execute(f'sub:{GID}') == expected
     assert records == [(('schedule', '推送统计订阅', f'群 {GID}，{expected[1]}'), {'ok': expected[0], 'src': '自动'})]
+
+
+async def test_pushes_at_the_same_time_share_one_audit(monkeypatch):
+    """★ 同一天同一推送时刻的群合记一条审计,每推完一个改写一次:结果相同的群写在一起,失败的排前面,有群失败整条记为失败;别的推送时刻、第二天的同一时刻各记一条。"""
+    results = {'G1': (True, '已推送（主动消息）'), 'G2': (False, 'API 拒绝了这条消息，错误码 40054005'), 'G3': (True, '已推送（主动消息）'), 'G4': (True, '已推送（被动回复）')}
+    monkeypatch.setattr(group_report, 'push', AsyncMock(side_effect=lambda gid: results[gid]))
+    for gid in results:
+        scheduler.subscribe(gid, '23:01' if gid == 'G4' else '23:00')
+    await scheduler._execute('sub:G1')
+    assert [(e['detail'], e['ok']) for e in audit.get_entries()] == [('群 G1，已推送（主动消息）', True)]
+    for gid in ('G2', 'G3', 'G4'):
+        await scheduler._execute(f'sub:{gid}')
+    entries = audit.get_entries()
+    assert [(e['cat'], e['action'], e['src']) for e in entries] == [('schedule', '推送统计订阅', '自动')] * 2
+    assert [(e['detail'], e['ok']) for e in entries] == [('群 G4，已推送（被动回复）', True), ('群 G2，API 拒绝了这条消息，错误码 40054005；群 G1、G3，已推送（主动消息）', False)]
+    monkeypatch.setattr(scheduler, 'time', types.SimpleNamespace(time=lambda: _at('23:00', days=1)))
+    await scheduler._execute('sub:G1')
+    assert [(e['detail'], e['ok']) for e in audit.get_entries()] == [('群 G1，已推送（主动消息）', True)] + [(e['detail'], e['ok']) for e in entries]
 
 
 # ──────── 订阅的触发 ──────────────────────────────────────────────────────

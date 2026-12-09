@@ -428,7 +428,7 @@ async def test_game_over_in_a_draw_group_draws_for_each_winner_after_the_result(
     assert sent[0] == (gid, '游戏结束，公布分数：')                     # 先结算,后抽取
     msgs = [e[1] for e in sent[1:] if e[0] == gid]
     assert msgs == [f'<@{U1}>\n本次胜利未抽中头衔，今日抽取次数已用完', f'<@{U2}>\n🎉 恭喜您抽中头衔：$\\textcolor{{#2980B9}}{{\\text{{A}}}}$']
-    assert ('audit', 'title', '抽取头衔', f'{U2}：「A」') in sent
+    assert ('audit', 'title', '抽中头衔', f'{U2}：「A」') in sent
     sent.clear()
     await _game_over(gid)                                           # 同一局不重复抽
     assert sent == [(gid, '游戏结束，公布分数：')]

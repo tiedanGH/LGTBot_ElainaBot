@@ -9,6 +9,7 @@
   · 每日备份把最新一份备份的时间也算作上次执行,手动备份过就不再补;群订阅从订阅(或改时间)那一刻算起,今天已过的推送时刻不立刻推。
   · 每个任务单独起 task 并兜住异常,一个失败不拖垮其他任务;同一任务上一次还没结束时不重复触发。
   · @全体预约到点发送;错过发送时刻超过 ``AT_ALL_GRACE_S``(机器人当时不在线)不再补发,记为失败,当天的次数随之释放。
+  · 同一天同一推送时刻的群订阅推送合记一条审计,每推完一个群改写一次。
 """
 
 from __future__ import annotations
@@ -55,6 +56,9 @@ _TASK_KEY = 'schedule_task'
 _LOCK_KEY = 'schedule_lock'
 _RUNNING_KEY = 'schedule_running'
 _JOBS_KEY = 'schedule_job_tasks'
+
+# 推送时刻 HH:MM → 最近一批订阅推送合记的审计:{'day', 'id', 'results': [(群, 成败, 说明)]}
+_push_audits: dict[str, dict] = {}
 
 
 def parse_hhmm(text) -> str | None:
@@ -401,15 +405,35 @@ async def _cleanup(jid: str, item: dict) -> tuple[bool, str]:
     return ok, detail
 
 
-async def _push_subscription(gid: str) -> tuple[bool, str]:
+def _push_detail(results: list) -> str:
+    """合记审计的说明:结果相同的群写在一起,失败的排前面。"""
+    groups: dict[str, list] = {}
+    for gid, ok, detail in sorted(results, key=lambda r: r[1]):
+        groups.setdefault(detail, []).append(gid)
+    return '；'.join(f'群 {"、".join(gids)}，{detail}' for detail, gids in groups.items())
+
+
+def _audit_push(day: str, hhmm: str, gid: str, ok: bool, detail: str) -> None:
+    """第一个推完的群新记一条审计,同一天同一推送时刻之后推完的群改写这一条;有群失败整条记为失败。"""
+    batch = _push_audits.get(hhmm)
+    if batch is None or batch['day'] != day:
+        batch = _push_audits[hhmm] = {'day': day, 'id': '', 'results': []}
+    batch['results'].append((gid, ok, detail))
+    all_ok, text = all(r[1] for r in batch['results']), _push_detail(batch['results'])
+    if not batch['id'] or not audit.finish(batch['id'], all_ok, text):
+        batch['id'] = audit.record('schedule', '推送统计订阅', text, ok=all_ok, src=audit.SRC_AUTO)
+
+
+async def _push_subscription(gid: str, hhmm: str) -> tuple[bool, str]:
     """群统计订阅推送,成败都记审计(失败带原因)。"""
     from ..stats import group_report
+    day = day_of(time.time())           # 开推时取日期:跨零点才推完的仍并进当天那条
     try:
         ok, detail = await group_report.push(gid)
     except Exception as e:
         log.warning(f'[定时任务] 群 {gid} 订阅推送异常: {e}')
         ok, detail = False, f'执行异常：{e}'
-    audit.record('schedule', '推送统计订阅', f'群 {gid}，{detail}', ok=ok, src=audit.SRC_AUTO)
+    _audit_push(day, hhmm, gid, ok, detail)
     return ok, detail
 
 
@@ -420,9 +444,10 @@ async def _execute(jid: str) -> tuple[bool, str]:
     if jid in ('cache_cleanup', 'core_cleanup'):
         return await _cleanup(jid, _read()['system'][jid])
     if jid.startswith('sub:'):
-        if subscription(jid[4:]) is None:
+        sub = subscription(jid[4:])
+        if sub is None:
             return False, '已退订'
-        return await _push_subscription(jid[4:])
+        return await _push_subscription(jid[4:], sub['time'])
     if jid.startswith('at:'):
         return await _send_at_all(jid[3:])
     return False, '未知任务'

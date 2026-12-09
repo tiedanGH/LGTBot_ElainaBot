@@ -3,7 +3,7 @@
 """audit 模块测试 —— 落盘 / 排序 / 保留期清理 / 损坏容错 / 静默失败 / 并发。
 
 被测重点:
-  · record() 原子落盘,字段类型正确,detail 截 500 字符
+  · record() 原子落盘,字段类型正确,detail 截 DETAIL_MAX 字符
   · 文件内正序存储,get_entries() 新 → 旧
   · 超过保留期的记录在下次写入时清理,条数本身不设上限
   · 损坏文件(非法 JSON / 根非 list)→ 改名 .corrupt_* 留证 + 从空续记,不抛
@@ -61,9 +61,11 @@ def test_record_creates_valid_file_with_expected_fields():
     assert not os.path.exists(audit.AUDIT_PATH + '.tmp')
 
 
-def test_detail_truncated_to_500_chars():
-    audit.record('config', '保存 config.yaml', 'x' * 600)
-    assert len(_read_file()[0]['detail']) == 500
+def test_detail_truncated_to_max_chars():
+    rid = audit.record('config', '保存 config.yaml', 'x' * (audit.DETAIL_MAX + 100))
+    assert len(_read_file()[0]['detail']) == audit.DETAIL_MAX
+    assert audit.finish(rid, True, 'y' * (audit.DETAIL_MAX + 100)) is True
+    assert _read_file()[0]['detail'] == 'y' * audit.DETAIL_MAX
 
 
 def test_file_stores_oldest_first_and_get_entries_newest_first():

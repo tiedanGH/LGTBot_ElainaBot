@@ -13,7 +13,7 @@
   · 损坏容错:audit.json 解析失败时尽力改名 ``.corrupt_<ts>`` 留证,从空续记。
   · 放 ``data/audit/`` 子目录:框架配置入口看不到;backup 的打包白名单不含此目录,恢复旧备份不会把审计历史一起回滚。
   · **不提供任何清空 API / 端点**(防自毁审计);容量靠保留期到点清理,不限条数。
-  · 结果要过一阵才知道的操作(引擎编译)先记 ``pending``,结果出来后 ``finish()`` 按 id 改写同一条。
+  · 结果要过一阵才知道的操作(引擎编译)先记 ``pending``,结果出来后 ``finish()`` 按 id 改写同一条;分批出结果的(同一时刻的多群订阅推送)也用它逐次改写同一条。
 """
 
 from __future__ import annotations
@@ -33,6 +33,9 @@ log = get_logger(PLUGIN, 'LGTBot')
 # 保留期(固定常量)。不限条数,到点清理
 RETENTION_DAYS = 30
 RETENTION_S = RETENTION_DAYS * 86400
+
+# 说明的长度上限,容得下同一时刻多群订阅推送合记的群列表
+DETAIL_MAX = 2000
 
 AUDIT_DIR = os.path.join(boot.DATA_DIR, 'audit')
 AUDIT_PATH = os.path.join(AUDIT_DIR, 'audit.json')
@@ -121,7 +124,7 @@ def record(cat: str, action: str, detail: str = '',
             'ts': now,
             'cat': str(cat),
             'action': str(action),
-            'detail': str(detail)[:500],
+            'detail': str(detail)[:DETAIL_MAX],
             'ok': bool(ok),
             'src': str(src),
         }
@@ -138,7 +141,7 @@ def record(cat: str, action: str, detail: str = '',
 
 
 def finish(entry_id: str, ok: bool, detail: str) -> bool:
-    """把 ``record(pending=True)`` 那条记录改成最终结果(时间仍是发起时刻)。
+    """按 id 改写 ``record()`` 那条记录的结果与说明(时间仍是发起时刻),``pending`` 的随之落定。
 
     id 为空 / 记录已过保留期 → False,不新增记录。永不抛异常。
     """
@@ -150,7 +153,7 @@ def finish(entry_id: str, ok: bool, detail: str) -> bool:
             for e in entries:
                 if e.get('id') == entry_id:
                     e['ok'] = bool(ok)
-                    e['detail'] = str(detail)[:500]
+                    e['detail'] = str(detail)[:DETAIL_MAX]
                     e.pop('pending', None)
                     _atomic_write(entries)
                     return True

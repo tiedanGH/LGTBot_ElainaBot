@@ -986,7 +986,7 @@ def _draw_one(uid: str):
     res = titles.draw(uid)
     if res and res['titles']:
         got = '、'.join(f'「{t["name"]}」' + (f'×{t["count"]}' if t['count'] > 1 else '') for t in res['titles'])
-        audit.record('title', '抽取头衔', f'{titles.player_label(uid)}：{got}', src=audit.SRC_AUTO)
+        audit.record('title', '抽中头衔', f'{titles.player_label(uid)}：{got}', src=audit.SRC_AUTO)
     return res
 
 
