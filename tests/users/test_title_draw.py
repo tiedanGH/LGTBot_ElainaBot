@@ -116,11 +116,11 @@ def test_library_renames_reach_sets_and_set_members_stay_consistent():
 def test_editing_set_members_syncs_players_holding_the_whole_set():
     _setup_library()
     assert titles.set_sets([_set('星月', ['A', 'B']), _set('浪花', ['E', 'F'], 'series')]) is None
-    titles.set_record(U1, [dict(_t('A'), count=3), dict(_t('B'), count=2)], 'A')       # 整套,套数 2
+    titles.set_record(U1, [dict(_t('A'), count=3), dict(_t('B'), count=2)], ['A', 'B'])     # 整套,套数 2
     titles.set_record(U2, [_t('B')], 'B')                                              # 只有部分成员
     assert titles.set_sets([_set('星月', ['B', 'C'], orig='星月'), _set('浪花', ['E', 'F'], 'series', orig='浪花')]) is None
-    assert titles.get(U1) == {'titles': [dict(_t('B'), count=2), dict(_t('C'), count=2)], 'equipped': None}   # 移出的 A 收回,装备着就卸下
-    assert titles.get(U2) == {'titles': [_t('B')], 'equipped': 'B'}
+    assert titles.get(U1) == {'titles': [dict(_t('B'), count=2), dict(_t('C'), count=2)], 'equipped': ['B']}   # 移出的 A 收回,装备着就卸下
+    assert titles.get(U2) == {'titles': [_t('B')], 'equipped': ['B']}
     before = titles.all_records()
     assert titles.set_sets([_set('星辰', ['B', 'C'], orig='星月'), _set('浪花', ['E', 'F'], 'series', orig='浪花')]) is None    # 只改名
     assert titles.set_sets([_set('星辰', ['B', 'C', 'A'], 'series', orig='星辰'), _set('浪花', ['E', 'F'], 'series', orig='浪花')]) is None   # 改成系列不发放
@@ -135,7 +135,7 @@ def test_grant_gives_whole_sets_and_skips_players_holding_them():
     res, err = titles.grant([U1, U2, U3], {'set': '星月'})
     assert err is None and res['picked'] == [{'title': {'name': '星月', 'color': '蓝', 'category': '长期'}, 'kind': 'set', 'custom': False}]
     assert res['granted'] == [U1, U3] and res['held'] == [U2] and res['equipped'] == [U3]
-    assert titles.get(U1) == {'titles': [_t('A'), _t('B')], 'equipped': 'A'} and titles.get(U3) == {'titles': [_t('A'), _t('B')], 'equipped': 'A'}
+    assert titles.get(U1) == {'titles': [_t('A'), _t('B')], 'equipped': ['A']} and titles.get(U3) == {'titles': [_t('A'), _t('B')], 'equipped': ['A']}
     assert titles.grant([U1], {'set': '浪花'}) == (None, '套装不存在，请刷新后再选')       # 系列的成员各自授予
     assert titles.grant([U1], {'set': '没有'}) == (None, '套装不存在，请刷新后再选')
 
@@ -149,8 +149,8 @@ def test_grant_takes_several_titles_and_sets_at_once():
     res, err = titles.grant([U1, U2, U3], [{'name': 'A'}, {'set': '星月'}, {'name': 'C'}, {'name': 'A'}])
     assert err is None and [(p['title']['name'], p['kind']) for p in res['picked']] == [('A', 'title'), ('星月', 'set'), ('C', 'title')]
     assert res['granted'] == [U1, U3] and res['held'] == [U2] and res['equipped'] == [U3]
-    assert titles.get(U1) == {'titles': [_t('A'), _t('B'), _t('C')], 'equipped': 'A'}
-    assert titles.get(U3) == {'titles': [_t('A'), _t('B'), _t('C')], 'equipped': 'A'}
+    assert titles.get(U1) == {'titles': [_t('A'), _t('B'), _t('C')], 'equipped': ['A']}
+    assert titles.get(U3) == {'titles': [_t('A'), _t('B'), _t('C')], 'equipped': ['A']}
     before = titles.all_records()
     assert titles.grant([U3], [{'name': 'D'}, {'name': '没有'}]) == (None, '头衔不存在，请刷新后再选')
     assert titles.all_records() == before
@@ -325,10 +325,10 @@ def test_draw_awards_titles_without_duplicates_and_equips_the_first_one():
     assert not titles.draw(U1, _Rng(0.5))['hit']                    # 50 ≥ 50:没抽中
     res = titles.draw(U1, _Rng(0.0, 0.99, 0.0))                     # 抽中 → 长期池 → 蓝 → 第一个 A
     assert res['hit'] and res['titles'] == [dict(_t('A'), count=1)] and res['group'] is None and not res['dup']
-    assert titles.get(U1) == {'titles': [_t('A')], 'equipped': 'A'}
+    assert titles.get(U1) == {'titles': [_t('A')], 'equipped': ['A']}
     res = titles.draw(U1, _Rng(0.0, 0.99, 0.0))
     assert res['titles'] == [dict(_t('B'), count=1)]                # A 已获得,不再抽到
-    assert titles.get(U1)['equipped'] == 'A'
+    assert titles.get(U1)['equipped'] == ['A']
 
 
 def test_draw_gives_whole_sets_one_series_member_and_reports_completion():
@@ -338,7 +338,7 @@ def test_draw_gives_whole_sets_one_series_member_and_reports_completion():
     titles.set_record(U1, [_t('B')], None)
     res = titles.draw(U1, _Rng(0.0, 0.99, 0.0))                     # 长期池里蓝色只剩星月套装(成员不再单独抽)
     assert res['titles'] == [dict(_t('A'), count=1), dict(_t('C'), count=1)] and res['group'] == {'name': '星月', 'kind': 'set', 'owned': 3, 'total': 3, 'count': 1}
-    assert titles.get(U1)['equipped'] is None                       # 原本就有头衔,不替他装备
+    assert titles.get(U1)['equipped'] == []                         # 原本就有头衔,不替他装备
     res = titles.draw(U1, _Rng(0.0, 0.0, picks=[0, 1]))            # 只剩活动池 → 浪花系列 → 随机给 F
     assert res['titles'] == [dict(_t('F', category='活动'), count=1)] and res['group'] == {'name': '浪花', 'kind': 'series', 'owned': 1, 'total': 2, 'count': 0}
     titles.draw(U1, _Rng(0.0, 0.0))
@@ -359,7 +359,7 @@ def test_repeat_mode_draws_owned_titles_again_and_counts_them():
     assert res['group'] == {'name': '星月', 'kind': 'set', 'owned': 2, 'total': 2, 'count': 1}
     res = titles.draw(U1, _Rng(0.0, 0.99, 0.0, picks=[1]))          # 整套都有:每个成员各加一
     assert res['dup'] and res['group']['count'] == 2 and titles.draw_notice(res).endswith('（重复，现有 2 套）')
-    assert titles.get(U1) == {'titles': [dict(_t('C'), count=2), dict(_t('A'), count=2), dict(_t('B'), count=2)], 'equipped': 'C'}
+    assert titles.get(U1) == {'titles': [dict(_t('C'), count=2), dict(_t('A'), count=2), dict(_t('B'), count=2)], 'equipped': ['C']}
     res = titles.draw(U1, _Rng(0.0, 0.0, 0.0, picks=[0, 1]))        # 活动池 → 浪花系列 → 从全部成员里给 F
     assert res['titles'] == [dict(_t('F', category='活动'), count=1)] and not res['dup']
     res = titles.draw(U1, _Rng(0.0, 0.0, 0.0, picks=[0, 1]))

@@ -19,6 +19,7 @@ log = get_logger(PLUGIN, 'LGTBot')
 PAD, GAP = 40, 20
 # 每种列数的格宽:三列与五列都让最长的头衔名在最小字号下放得下
 CELL_W = {3: 320, 5: 248}
+CELL_W_LABEL = {3: 320, 5: 280}
 CELL_H, CELL_H_LABEL = 96, 124
 CELL_H_COUNT = 116           # 名字在顶上的标签与下方的数量之间
 EMPTY_H = 150              # 一个格子都没有时正文提示框的高度
@@ -29,8 +30,9 @@ _UNOWNED_ALPHA = 0.29        # 未持有:去色后按这个比例叠在页底上
 _UNOWNED_TEXT = tuple((a + b) // 2 for a, b in zip(si._TEXT_FAINT, si._TEXT_MUTED))
 
 
-def width(cols: int) -> int:
-    return PAD * 2 + CELL_W[cols] * cols + GAP * (cols - 1)
+def width(cols: int, label: bool = False) -> int:
+    """图片宽度;``label`` 是格子里带分类(「我的头衔」)。"""
+    return PAD * 2 + (CELL_W_LABEL if label else CELL_W)[cols] * cols + GAP * (cols - 1)
 
 
 def missing_dependency() -> str:
@@ -151,26 +153,35 @@ def _cell(d, x: int, y: int, w: int, h: int, t: dict) -> None:
         _pill(d, x + w - 8 - _pill_w(d, count), mid - 13, count, fill, t['owned'], dark=True)
 
 
-def render(title: str, sub: str, sections: list, footer: str, cols: int = 3, empty: str = '') -> bytes | None:
+def _badge(d, x: int, cy: int, text: str) -> None:
+    """标题右侧的金色胶囊(与「装备中」同色),``x`` 是左边,``cy`` 是竖直中心。"""
+    f = si._font(22)
+    tw = si._text_w(d, text, f)
+    d.rounded_rectangle((x, cy - 18, x + tw + 28, cy + 18), radius=18, fill=_GOLD)
+    _center(d, x + 14 + tw // 2, cy, text, f, si._TEXT)
+
+
+def render(title: str, sub: str, sections: list, footer: str, cols: int = 3, empty: str = '', badge: str = '') -> bytes | None:
     """``sections`` 是 ``[(小标题, [{'name','hex','owned','equipped','index','label','tag','count'}, ...]), ...]``,空的小节跳过;``label`` 写在头衔名下方,一张图里有一个带就都留出这一行;
-    ``tag`` 是套装 / 系列标签,``count`` 大于 1 时在右下角写数量,一张图里有一个带就都加高。小节全空时把 ``empty`` 写在正文的提示框里。渲染异常返回 None。"""
+    ``tag`` 是套装 / 系列标签,``count`` 大于 1 时在右下角写数量,一张图里有一个带就都加高。小节全空时把 ``empty`` 写在正文的提示框里,``badge`` 非空时写在标题右侧。渲染异常返回 None。"""
     try:
-        return _render(title, sub, [(label, items) for label, items in sections if items], footer, cols, empty)
+        return _render(title, sub, [(label, items) for label, items in sections if items], footer, cols, empty, badge)
     except Exception as e:
         log.warning(f'头衔图片渲染失败: {e}')
         return None
 
 
-def _render(title: str, sub: str, sections: list, footer: str, cols: int, empty: str) -> bytes | None:
+def _render(title: str, sub: str, sections: list, footer: str, cols: int, empty: str, badge: str = '') -> bytes | None:
     from PIL import Image, ImageDraw
     if not si._find_font():
         return None
-    cw = CELL_W[cols]
     cells = [t for _label, items in sections for t in items]
-    ch = CELL_H_LABEL if any(t.get('label') for t in cells) else CELL_H_COUNT if any(t.get('count', 0) > 1 for t in cells) else CELL_H
+    labeled = any(t.get('label') for t in cells)
+    cw = (CELL_W_LABEL if labeled else CELL_W)[cols]
+    ch = CELL_H_LABEL if labeled else CELL_H_COUNT if any(t.get('count', 0) > 1 for t in cells) else CELL_H
     head_h, label_h, footer_h = 124, 58, 56
     rows = [-(-len(items) // cols) for _label, items in sections]
-    total_w = width(cols)
+    total_w = width(cols, labeled)
     empty_h = EMPTY_H if empty and not sections else 0
     height = PAD + head_h + sum(GAP + label_h + n * ch + (n - 1) * GAP for n in rows) + (GAP + empty_h if empty_h else 0) + GAP + footer_h + PAD
     img = Image.new('RGB', (total_w, height), si._BG)
@@ -178,7 +189,11 @@ def _render(title: str, sub: str, sections: list, footer: str, cols: int, empty:
 
     y = PAD
     si._section(d, (PAD, y, total_w - PAD, y + head_h), top_accent=True)
-    si._bold_text(d, (PAD + 28, y + 22), title, si._font(40), si._ACCENT)
+    title_font = si._font(40)
+    si._bold_text(d, (PAD + 28, y + 22), title, title_font, si._ACCENT)
+    if badge:
+        top, bottom = d.textbbox((PAD + 28, y + 22), title, font=title_font)[1::2]
+        _badge(d, PAD + 28 + si._text_w(d, title, title_font) + 18, (top + bottom) // 2, badge)
     if sub:
         d.text((PAD + 28, y + 82), sub, font=si._font(22), fill=si._TEXT_MUTED)
     y += head_h

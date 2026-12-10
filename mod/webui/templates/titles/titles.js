@@ -33,7 +33,7 @@ let titlesData = null;
 const titlesFilter = {color: new Set(), category: new Set()};
 let titlesLibOpen = false;
 let titlesSearchResults = [];
-/* 弹窗里编辑中的玩家:{openid, name, avatar, isNew, rows, eq: 装备的那一行(null 不装备), eqName: 装备的套装成员, sel: 选中的那一行, q: 添加头衔的搜索词, dirty, msg};null = 弹窗关闭。
+/* 弹窗里编辑中的玩家:{openid, name, avatar, isNew, rows, eq: 装备着的头衔名 Set(套装行记成员名,按装备先后), sel: 选中的那一行, q: 添加头衔的搜索词, dirty, msg};null = 弹窗关闭。
  * rows 里头衔行是 {name, color, category, lib, count},整套持有的套装是一行 {set, members: [{name, color, category}], counts: {成员: 数量}, count, count0};数量存输入框原文 */
 let titlesEditing = null;
 /* 编辑中的颜色 / 分类表:{rows: [{orig, name, hex?}], dirty, msg};orig 是原来的名称,为空的行是新增;行序即排序 */
@@ -254,10 +254,10 @@ function titlesPlayerEntries(p) {
     const g = groupOf[t.name];
     const have = g ? g.titles.filter(n => held.has(n)) : [];
     if (!g || (g.kind === 'set' && have.length < g.titles.length)) {
-      out.push({t, count: t.count || 1, equipped: t.name === p.equipped, extra: g ? g.name + ' 缺 ' + (g.titles.length - have.length) + ' 个' : ''});
+      out.push({t, count: t.count || 1, equipped: p.equipped.includes(t.name), extra: g ? g.name + ' 缺 ' + (g.titles.length - have.length) + ' 个' : ''});
     } else if (!done.has(g.name)) {
       done.add(g.name);
-      out.push({group: g, have, count: g.kind === 'set' ? Math.min(...have.map(n => held.get(n).count || 1)) : 0, equipped: have.includes(p.equipped)});
+      out.push({group: g, have, count: g.kind === 'set' ? Math.min(...have.map(n => held.get(n).count || 1)) : 0, equipped: have.some(n => p.equipped.includes(n))});
     }
   }
   return out;
@@ -279,7 +279,7 @@ function titlesShowSetPop(chip) {
   const held = p ? new Map(p.titles.map(t => [t.name, t])) : null;
   const lib = new Map(((titlesData && titlesData.library) || []).map(t => [t.name, t]));
   el.innerHTML = g.titles.filter(n => held ? held.has(n) : lib.has(n)).map(n => held
-    ? titlesChip(held.get(n), {equipped: n === p.equipped, count: held.get(n).count || 1})
+    ? titlesChip(held.get(n), {equipped: p.equipped.includes(n), count: held.get(n).count || 1})
     : titlesChip(lib.get(n))).join('');
   el.hidden = false;
   const r = chip.getBoundingClientRect();
@@ -742,7 +742,7 @@ function titlesPopOpenid(ev, openid) {
 
 function titlesCard(p) {
   /* 没装备头衔时编辑按钮橙色高亮:新建 / 加入房间时不会播报 */
-  const edit = p.equipped ? '<button class="dash-btn dash-btn-small"'
+  const edit = p.equipped.length ? '<button class="dash-btn dash-btn-small"'
                           : '<button class="dash-btn dash-btn-small dash-btn-warn" title="未装备头衔，新建 / 加入房间时不播报"';
   const ops = '<div class="titles-ops">' +
     edit + ' type="button" data-act="edit"><svg class="ui-icon btn-icon"><use href="#i-edit"/></svg><span class="btn-label">编辑</span></button>' +
@@ -811,22 +811,22 @@ function titlesDraftCount(r) {
   return n > 1 ? n : 0;
 }
 
-/* 编辑弹窗里的胶囊:整套持有的套装合成一个,其余头衔各一个;装备着的打勾,选中的描边 */
+/* 编辑弹窗里的胶囊:整套持有的套装合成一个,其余头衔各一个;装备着的打勾(套装装备着任一成员就打勾),选中的描边 */
 function titlesRowChip(r, i, e) {
   if (r.set) {
     const g = (titlesData.sets || []).find(s => s.name === r.set) || {name: r.set, kind: 'set', titles: r.members.map(m => m.name), color: r.members[0].color, category: r.members[0].category};
-    return titlesGroupChip(g, {equipped: e.eq === r, selected: e.sel === r, row: i, count: titlesDraftCount(r)});
+    return titlesGroupChip(g, {equipped: r.members.some(m => e.eq.has(m.name)), selected: e.sel === r, row: i, count: titlesDraftCount(r)});
   }
-  return titlesChip(r, {equipped: e.eq === r, selected: e.sel === r, row: i, custom: !r.lib, count: titlesDraftCount(r)});
+  return titlesChip(r, {equipped: e.eq.has(r.name), selected: e.sel === r, row: i, custom: !r.lib, count: titlesDraftCount(r)});
 }
 
-/* 选中胶囊后上方的操作栏:装备(套装逐个成员)、数量(套装是套数)、删除;再点一下已装备的就是取消装备 */
+/* 选中胶囊后上方的操作栏:装备(套装逐个成员,可以装备多个)、数量(套装是套数)、删除;再点一下已装备的就是取消装备 */
 function titlesRowBar(r, e) {
   const eqBtn = (label, on, value) => '<button class="dash-btn dash-btn-small' + (on ? ' dash-btn-primary' : '') + '" type="button" data-act="row-eq" data-eq="' + value + '"' +
     (on ? ' title="再点一下取消装备"' : '') + '><svg class="ui-icon btn-icon"><use href="#i-check"/></svg><span class="btn-label">' + label + '</span></button>';
   const eq = r.set
-    ? r.members.map((m, j) => eqBtn((e.eq === r && e.eqName === m.name ? '已装备 ' : '装备 ') + escapeHtml(m.name), e.eq === r && e.eqName === m.name, j)).join('')
-    : eqBtn(e.eq === r ? '已装备' : '装备', e.eq === r, -1);
+    ? r.members.map((m, j) => eqBtn((e.eq.has(m.name) ? '已装备 ' : '装备 ') + escapeHtml(m.name), e.eq.has(m.name), j)).join('')
+    : eqBtn(e.eq.has(r.name) ? '已装备' : '装备', e.eq.has(r.name), -1);
   return '<div class="titles-edit-bar">' +
     '<span class="titles-edit-bar-name" style="color:' + escapeHtml(titlesColor(r.set ? r.members[0].color : r.color).hex) + '">' + escapeHtml(r.set || r.name) + '</span>' + eq +
     '<label class="titles-edit-count">' + (r.set ? '套数' : '数量') + ' ×<input type="number" class="titles-edit-num" min="1" max="' + escapeHtml(titlesData.count_max) + '" step="1" value="' + escapeHtml(r.count) + '"></label>' +
@@ -846,9 +846,10 @@ function titlesRenderModal() {
   if (!e.rows.includes(e.sel)) e.sel = null;
   /* 信息栏按已保存的数据显示,编辑中的草稿不算 */
   const saved = e.isNew ? null : titlesFindPlayer(e.openid);
-  const eqTitle = saved && saved.titles.find(t => t.name === saved.equipped);
+  const lib = titlesLibIndex();
+  const eqTitles = saved ? saved.equipped.map(n => saved.titles.find(t => t.name === n)).filter(Boolean) : [];
   const info = saved
-    ? '<span class="titles-info-label">当前装备</span>' + (eqTitle ? titlesChip(eqTitle, {equipped: true, custom: !titlesLibIndex().has(eqTitle.name)}) : '<span class="titles-hint">未装备</span>') +
+    ? '<span class="titles-info-label">当前装备</span>' + (eqTitles.length ? eqTitles.map(t => titlesChip(t, {equipped: true, custom: !lib.has(t.name)})).join('') : '<span class="titles-hint">未装备</span>') +
       '<span class="titles-info-label">持有</span><span>' + saved.titles.length + ' 个</span>'
     : '<span class="titles-hint">新玩家：添加头衔并保存后出现在玩家列表里</span>';
   const close = '<button class="titles-modal-close" type="button" data-act="cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button>';
@@ -944,10 +945,9 @@ function titlesStartEdit(p, isNew) {
       rows.push({name: t.name, color: t.color, category: t.category, lib: idx.has(t.name), count: String(t.count || 1)});
     }
   }
-  const eq = rows.find(r => r.set ? r.members.some(m => m.name === p.equipped) : r.name === p.equipped) || null;
   titlesEditing = {
     openid: p.openid, name: p.name || '', avatar: p.avatar || '', isNew: !!isNew,
-    rows, eq, eqName: eq && eq.set ? p.equipped : null, sel: null, q: '', searching: false, options: [],
+    rows, eq: new Set(p.equipped || []), sel: null, q: '', searching: false, options: [],
     dirty: false, msg: null,
   };
   titlesRenderModal();
@@ -985,7 +985,7 @@ async function titlesSave(btn) {
   }
   setBtnBusy(btn, '保存中……');
   try {
-    const data = await titlesPost(TITLES_SAVE_ROUTE, {openid: e.openid, titles: rows, equipped: e.eq ? (e.eq.set ? e.eqName : e.eq.name) : null});
+    const data = await titlesPost(TITLES_SAVE_ROUTE, {openid: e.openid, titles: rows, equipped: [...e.eq].filter(n => rows.some(r => r.name === n))});
     if (data.success) {
       titlesEditing = null;
       titlesApplyData(data);
@@ -1005,14 +1005,11 @@ function titlesAddRow(row) {
   const e = titlesEditing;
   e.rows.push(row);
   titlesSortRows(e.rows);
-  if (!e.eq && e.rows.length === 1) {
-    e.eq = row;
-    e.eqName = row.set ? row.members[0].name : null;
-  }
+  if (!e.eq.size && e.rows.length === 1) e.eq.add(row.set ? row.members[0].name : row.name);
   e.dirty = true;
 }
 
-/* 加一整套:已单独持有的成员并进这一行并保留各自的数量,装备着其中一个的改为装备套装里的它 */
+/* 加一整套:已单独持有的成员并进这一行并保留各自的数量,装备着的照旧装备 */
 function titlesAddSet(s) {
   const e = titlesEditing;
   const lib = new Map((titlesData.library || []).map(t => [t.name, t]));
@@ -1020,13 +1017,11 @@ function titlesAddSet(s) {
   e.rows = e.rows.filter(r => {
     if (r.set || !s.titles.includes(r.name)) return true;
     counts[r.name] = Math.max(1, parseInt(r.count, 10) || 1);
-    if (e.eq === r) e.eqName = r.name;
     return false;
   });
   for (const m of s.titles) counts[m] = counts[m] || 1;
   const n = String(Math.min(...Object.values(counts)));
   const row = {set: s.name, members: s.titles.map(m => ({name: m, color: lib.get(m).color, category: lib.get(m).category})), counts, count: n, count0: n};
-  if (e.eq && !e.rows.includes(e.eq)) e.eq = row;
   titlesAddRow(row);
 }
 
@@ -1062,10 +1057,9 @@ async function titlesOnModalClick(ev) {
     }
     case 'row-eq': {
       const r = e.sel;
-      const name = r.set ? r.members[+btn.dataset.eq].name : null;
-      const on = e.eq === r && e.eqName === name;
-      e.eq = on ? null : r;
-      e.eqName = on ? null : name;
+      const name = r.set ? r.members[+btn.dataset.eq].name : r.name;
+      if (e.eq.has(name)) e.eq.delete(name);
+      else e.eq.add(name);
       e.dirty = true;
       titlesRenderModal();
       break;
@@ -1073,10 +1067,7 @@ async function titlesOnModalClick(ev) {
     case 'row-del': {
       const r = e.sel;
       e.rows.splice(e.rows.indexOf(r), 1);
-      if (e.eq === r) {
-        e.eq = null;
-        e.eqName = null;
-      }
+      for (const n of r.set ? r.members.map(m => m.name) : [r.name]) e.eq.delete(n);
       e.sel = null;
       e.dirty = true;
       titlesRenderModal();
@@ -1160,7 +1151,7 @@ async function titlesOpenPlayer(openid, name, avatar, exists) {
   titlesShowMsg('');
   if (exists && !titlesFindPlayer(openid)) await titlesRefresh();
   const exist = titlesFindPlayer(openid);
-  titlesStartEdit(exist || {openid, name, avatar, titles: [], equipped: null}, !exist);
+  titlesStartEdit(exist || {openid, name, avatar, titles: [], equipped: []}, !exist);
 }
 
 function titlesRenderResults() {

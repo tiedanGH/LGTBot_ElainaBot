@@ -109,7 +109,7 @@ _P_STATS    = r'^/?数据统计\s*(\S[^\n]*?)?\s*$'
 _P_MATCHLIST = r'^/?赛事列表$'
 _P_ADMIN_INTERRUPT = r'^%中断(?:\s+\S+)?$'
 _P_SPONSOR  = r'^/?赞助支持$'
-_P_TITLE    = r'^/?头衔\s*(\S[^\n]*?)?\s*$'
+_P_TITLE    = r'^/?(?:头衔\s*(\S[^\n]*?)?|(我的)头衔)\s*$'
 _P_SUBSCRIBE   = r'^/?订阅统计\s*(\S[^\n]*?)?\s*$'
 _P_UNSUBSCRIBE = r'^/?取消订阅(?:统计)?$'
 _P_ADMIN_INTERRUPT_AT = r'^(?:@.+?\s*)?%中断(?:\s+\S+)?$'
@@ -1509,13 +1509,14 @@ async def lgtbot_sponsor(event, match):
 
 
 # ──────── 玩家头衔(所有人可用) ─────────────────────────────────────────────
-# 头衔由面板「头衔系统」发放,玩家只能查看与装备;新建 / 加入房间时的播报见 callbacks。
+# 头衔由面板「头衔系统」发放,玩家只能查看、装备与卸下;新建 / 加入房间时的播报见 callbacks。
 
 _TITLE_RE = re.compile(_P_TITLE)
-_TITLE_SUB_RE = re.compile(r'^(我的|列表|抽取|装备)\s*(.*)$')
+_TITLE_SUB_RE = re.compile(r'^(我的|列表|抽取|装备|卸下)\s*(.*)$')
 _NO_TITLES = '您还没有头衔'
-_MY_TITLES_WIDE = 15          # 持有这么多头衔起「头衔 我的」也排五列,防止图片拖得太长
-# 子指令做成点击回填的指令链接;「头衔 装备」末尾留空格,让玩家接着补序号或名称
+_TITLE_MISSING = {'missing': '❌ 您没有这个头衔，发送「头衔 我的」查看序号与名称', 'missing_some': '❌ 其中有您没有的头衔，发送「头衔 我的」查看序号与名称'}
+_MY_TITLES_WIDE = 15          # 已收集(不算限定)这么多个起「头衔 我的」也排五列,防止图片拖得太长
+# 子指令做成点击回填的指令链接;「头衔 装备」「头衔 卸下」末尾留空格,让玩家接着补序号或名称
 _TITLE_HELP_MD = (
     '## 🏅 头衔帮助\n'
     '\n'
@@ -1524,7 +1525,8 @@ _TITLE_HELP_MD = (
     f'{buttons.cmd_input("/头衔 我的", "我的头衔")}：查看持有的头衔\n'
     f'{buttons.cmd_input("/头衔 列表", "头衔列表")}：查看全部头衔\n'
     f'{buttons.cmd_input("/头衔 抽取", "头衔抽取")}：查看头衔抽取规则\n'
-    f'{buttons.cmd_input("/头衔 装备 ", "装备头衔")}：发送「头衔 装备 序号/名称」装备头衔，「头衔 装备 无」取消装备\n'
+    f'{buttons.cmd_input("/头衔 装备 ", "装备头衔")}：发送「头衔 装备 序号/名称」装备头衔，可同时装备多个（空格分隔）\n'
+    f'{buttons.cmd_input("/头衔 卸下 ", "卸下头衔")}：发送「头衔 卸下 序号/名称」卸下头衔，「头衔 卸下 全部」卸下全部头衔\n'
 )
 _TITLE_DRAW_HEAD = '## 🎲 头衔抽取\n\n---\n\n'
 _titles_dep_warned = False
@@ -1535,7 +1537,7 @@ def _title_cells(ts: list, b: dict, owned: dict, first: int = 0, label: bool = F
     cats = set(b['categories'])
     set_of = {t: s['name'] for s in b['sets'] for t in s['titles']}
     return [{'name': t['name'], 'hex': b['colors'].get(t['color'], titles.UNKNOWN_COLOR['hex']), 'owned': t['name'] in owned,
-             'equipped': t['name'] == b['equipped'], 'index': first + i if first else 0,
+             'equipped': t['name'] in b['equipped'], 'index': first + i if first else 0,
              'label': (t['category'] if t['category'] in cats else titles.UNKNOWN_CATEGORY) if label else '', 'tag': set_of.get(t['name'], ''), 'count': owned.get(t['name'], 0)}
             for i, t in enumerate(ts)]
 
@@ -1553,13 +1555,13 @@ def _list_cells(ts: list, b: dict, owned: dict) -> list:
             have = sum(m in owned for m in s['titles'])
             full = s['kind'] == 'set' and have == len(s['titles'])
             cells.append({'name': s['name'], 'hex': b['colors'].get(s['color'], titles.UNKNOWN_COLOR['hex']), 'owned': have > 0,
-                          'equipped': b['equipped'] in s['titles'], 'index': 0, 'label': '', 'count': min(owned[m] for m in s['titles']) if full else 0,
+                          'equipped': any(m in b['equipped'] for m in s['titles']), 'index': 0, 'label': '', 'count': min(owned[m] for m in s['titles']) if full else 0,
                           'tag': f'套装 {len(s["titles"])}个' if s['kind'] == 'set' else f'系列 {have} / {len(s["titles"])}'})
     return cells
 
 
-async def _reply_titles_image(event, title: str, sub: str, sections: list, footer: str, cols: int, empty: str = '') -> None:
-    """头衔图片回执:缺依赖时提示安装,不做文字回退;配了图床走 markdown 内嵌并带 @,否则直接回复图片(媒体消息不解析 @)。``empty`` 是一个格子都没有时图里的提示。"""
+async def _reply_titles_image(event, title: str, sub: str, sections: list, footer: str, cols: int, empty: str = '', badge: str = '') -> None:
+    """头衔图片回执:缺依赖时提示安装,不做文字回退;配了图床走 markdown 内嵌并带 @,否则直接回复图片(媒体消息不解析 @)。``empty`` 是一个格子都没有时图里的提示,``badge`` 写在标题右侧。"""
     global _titles_dep_warned
     missing = titles_image.missing_dependency()
     if missing:
@@ -1569,7 +1571,7 @@ async def _reply_titles_image(event, title: str, sub: str, sections: list, foote
         await event.reply(_with_at(_at(event), f'❌ 头衔图片渲染{missing}，请联系管理员安装'))
         return
     loop = asyncio.get_running_loop()
-    img = await loop.run_in_executor(None, titles_image.render, title, sub, sections, footer, cols, empty)
+    img = await loop.run_in_executor(None, titles_image.render, title, sub, sections, footer, cols, empty, badge)
     if not img:
         await event.reply(_with_at(_at(event), '❌ 头衔图片生成失败，请稍后再试'))
         return
@@ -1592,21 +1594,23 @@ def _whose(uid: str) -> str:
 
 @handler(_P_TITLE,
          name='头衔',
-         desc='查看持有的头衔与全部头衔、装备头衔',
+         desc='查看持有的头衔与全部头衔、装备与卸下头衔',
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
 async def lgtbot_title(event, match):
-    """「头衔」主指令:后面接什么都在这里处理,「我的」「列表」「抽取」「装备 …」以外一律回头衔帮助,不转给引擎;全量群里没叫机器人时只认这四个子指令,其余当闲聊不回。"""
+    """「头衔」主指令:后面接什么都在这里处理,「我的」「列表」「抽取」「装备 …」「卸下 …」以外一律回头衔帮助,不转给引擎;「我的头衔」同「头衔 我的」;全量群里没叫机器人时只认这五个子指令,其余当闲聊不回。"""
     if helpers.is_foreign_event(event):
         return
     if event.is_interaction and not _answer_button(event):
         return
     m = match or _TITLE_RE.match((event.content or '').strip())
-    sub = _TITLE_SUB_RE.match(((m.group(1) if m else '') or '').strip())
+    sub = _TITLE_SUB_RE.match((m.group(1) or m.group(2) or '').strip() if m else '')
     cmd, arg = (sub.group(1), sub.group(2).strip()) if sub else ('', '')
     if cmd == '装备':
         await _title_equip(event, arg)
+    elif cmd == '卸下':
+        await _title_unequip(event, arg)
     elif cmd == '我的' and not arg:
         await _title_mine(event)
     elif cmd == '列表' and not arg:
@@ -1618,11 +1622,13 @@ async def lgtbot_title(event, match):
 
 
 async def _title_mine(event) -> None:
-    """持有的头衔图片:「限定」是不在头衔库里的头衔,「已收集」是库内头衔,格子下方写分类,持有的多时排五列;序号与「头衔 装备 序号」一致。标题下写头衔总数,抽取开着时加上今日还可抽取几次;没有头衔时图里只写提示。"""
+    """持有的头衔图片:「限定」是不在头衔库里的头衔,「已收集」是库内头衔,格子下方写分类,已收集的多时排五列;序号与「头衔 装备 序号」一致。标题下写头衔总数,抽取开着时加上今日还可抽取几次(用完时写已用完);装备着多个时标题右侧写装备了几个;没有头衔时图里只写提示。"""
     uid = event.user_id or ''
     b = titles.board(uid)
     left = titles.draw_remaining(uid)
-    sub = f'{_whose(uid)}共 {len(b["mine"])} 个头衔' + (f' · 今日还可抽取 {left} 次' if left is not None else '')
+    sub = f'{_whose(uid)}共 {len(b["mine"])} 个头衔'
+    if left is not None:
+        sub += f' · 今日还可抽取 {left} 次' if left else ' · 今日抽取次数已用完'
     if not b['mine']:
         await _reply_titles_image(event, '我的头衔', sub, [], '发送「头衔 列表」查看全部头衔', 3, empty=_NO_TITLES)
         return
@@ -1630,8 +1636,9 @@ async def _title_mine(event) -> None:
     collected = b['mine'][len(b['custom']):]
     sections = [('限定', _title_cells(b['custom'], b, owned, 1, label=True)),
                 ('已收集', _title_cells(collected, b, owned, len(b['custom']) + 1, label=True))]
-    cols = 5 if len(b['mine']) >= _MY_TITLES_WIDE else 3
-    await _reply_titles_image(event, '我的头衔', sub, sections, '发送「头衔 装备 序号/名称」更换头衔，「头衔 装备 无」取消装备', cols)
+    cols = 5 if len(collected) >= _MY_TITLES_WIDE else 3
+    badge = f'已装备 {len(b["equipped"])} 个' if len(b['equipped']) > 1 else ''
+    await _reply_titles_image(event, '我的头衔', sub, sections, '发送「头衔 装备 序号/名称」装备头衔，「头衔 卸下 序号/名称」卸下头衔', cols, badge=badge)
 
 
 async def _title_list(event) -> None:
@@ -1647,37 +1654,59 @@ async def _title_list(event) -> None:
     sections += [(cat, _list_cells([t for t in b['library'] if t['category'] == cat], b, owned)) for cat in b['categories']]
     sections.append((titles.UNKNOWN_CATEGORY, _list_cells([t for t in b['library'] if t['category'] not in b['categories']], b, owned)))
     sub = f'{_whose(uid)}已收集 {have} / {len(b["library"])}' + (f' · 限定 {len(b["custom"])}' if b['custom'] else '')
-    await _reply_titles_image(event, '头衔列表', sub, sections, '发送「头衔 我的」查看序号，「头衔 装备 序号/名称」更换头衔', 5)
+    await _reply_titles_image(event, '头衔列表', sub, sections, '发送「头衔 我的」查看序号，「头衔 装备 序号/名称」装备头衔', 5)
+
+
+def _rendered(ts: list) -> str:
+    return '、'.join(titles.render(t) for t in ts)
+
+
+def _equipped_names(names: list) -> str:
+    """审计里装备着的头衔:顿号连起来,没装备写「无」。"""
+    return '、'.join(names) or '无'
+
+
+def _random_tail(n: int) -> str:
+    """装备着多个时补一行说明播报怎么挑。"""
+    return f'\n当前装备 {n} 个头衔，播报时随机选取' if n > 1 else ''
 
 
 async def _title_equip(event, ref: str) -> None:
-    """「头衔 装备 <序号|头衔名|无>」,「无」是卸下头衔;装备前后没变化时只提示,不记审计。回复都挂「我的头衔」,用法提示再加「装备头衔」。"""
+    """「头衔 装备 <序号|头衔名 …>」,可以一次写多个,追加在已装备的后面;「无」同「头衔 卸下 全部」。没装备上新的时只提示,不记审计。回复都挂「我的头衔」,用法提示再加「装备头衔」。"""
+    uid = event.user_id or ''
+    if ref == '无':
+        await _title_unequip(event, '全部')
+        return
+    if not ref:
+        text = '💡 用法：头衔 装备 序号/头衔名，多个用空格隔开，可发送「头衔 我的」查看序号与名称；发送「头衔 卸下 序号/头衔名」卸下头衔'
+    else:
+        res, err = titles.equip(uid, ref)
+        if err:
+            text = _NO_TITLES if err == 'none' else _TITLE_MISSING[err]
+        elif not res['added']:
+            text = f'您已经装备：{_rendered(res["titles"])}'
+        else:
+            text = f'✅ 已装备头衔：{_rendered(res["added"])}' + _random_tail(len(res['after']))
+            audit.record('title', '装备头衔', f'{titles.player_label(uid)}：装备 {_equipped_names(res["before"])} → {_equipped_names(res["after"])}', src=audit.SRC_CMD)
+    await event.reply(_with_at(_at(event), text), buttons=buttons.build_title_equip_buttons(None if ref else buttons.BTN_TITLE_EQUIP))
+
+
+async def _title_unequip(event, ref: str) -> None:
+    """「头衔 卸下 <序号|头衔名 …|全部>」,可以一次写多个;没卸下任何头衔时只提示,不记审计。回复都挂「我的头衔」,用法提示再加「卸下头衔」。"""
     uid = event.user_id or ''
     if not ref:
-        text = '💡 用法：头衔 装备 序号/头衔名，可发送「头衔 我的」查看序号与名称；发送「头衔 装备 无」卸下头衔'
-    elif ref == '无':
-        title, err = titles.unequip(uid)
-        if title:
-            text = '✅ 已取消装备头衔'
-            audit.record('title', '装备头衔', f'{titles.player_label(uid)}：装备 {title["name"]} → 无', src=audit.SRC_CMD)
-        elif err == 'none':
-            text = _NO_TITLES
-        else:
-            text = '您当前没有装备头衔'
+        text = '💡 用法：头衔 卸下 序号/头衔名，多个用空格隔开；发送「头衔 卸下 全部」卸下全部头衔'
     else:
-        before = titles.equipped(uid)
-        title, err = titles.equip(uid, ref)
-        if title and before and before['name'] == title['name']:
-            text = f'您已经装备：{titles.render(title)}'
-        elif title:
-            text = f'✅ 已装备头衔：{titles.render(title)}'
-            old = before['name'] if before else '无'
-            audit.record('title', '装备头衔', f'{titles.player_label(uid)}：装备 {old} → {title["name"]}', src=audit.SRC_CMD)
-        elif err == 'none':
-            text = _NO_TITLES
+        every = ref == '全部'
+        res, err = titles.unequip(uid, None if every else ref)
+        if err:
+            text = _NO_TITLES if err == 'none' else _TITLE_MISSING[err]
+        elif not res['removed']:
+            text = '您当前没有装备头衔' if every else '您没有装备' + ('这个头衔' if len(res['titles']) == 1 else '这些头衔')
         else:
-            text = '❌ 您没有这个头衔，发送「头衔 我的」查看序号与名称'
-    await event.reply(_with_at(_at(event), text), buttons=buttons.build_title_equip_buttons(usage=not ref))
+            text = ('✅ 已卸下全部头衔' if every else f'✅ 已卸下头衔：{_rendered(res["removed"])}') + _random_tail(len(res['after']))
+            audit.record('title', '卸下头衔', f'{titles.player_label(uid)}：装备 {_equipped_names(res["before"])} → {_equipped_names(res["after"])}', src=audit.SRC_CMD)
+    await event.reply(_with_at(_at(event), text), buttons=buttons.build_title_equip_buttons(None if ref else buttons.BTN_TITLE_UNEQUIP))
 
 
 # ──────── /关于 抢占(优于系统插件的同名指令) ───────────────────────────────

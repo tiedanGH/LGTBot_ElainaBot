@@ -69,27 +69,29 @@ async def test_save_validates_audits_and_returns_the_whole_payload(pt, audits, t
     assert resp.status == 400 and '不在头衔库或限定库里' in _body(resp)['message'] and titles.all_records() == {}
     for name, color in (('铁蛋', '蓝'), ('Ace', '粉'), ('Bee', '粉')):
         assert titles.save_title({'orig': '', 'limited': True, 'name': name, 'color': color, 'category': '长期'})[1] is None
+    resp = await pt.save_handler(_Req({'openid': U1, 'titles': [{'name': '铁蛋'}], 'equipped': {'铁蛋': 1}}))
+    assert resp.status == 400 and _body(resp)['message'] == '当前装备的头衔格式错误' and titles.all_records() == {}
 
-    resp = await pt.save_handler(_Req({'openid': U1, 'titles': [{'name': '铁蛋'}], 'equipped': '铁蛋'}))
+    resp = await pt.save_handler(_Req({'openid': U1, 'titles': [{'name': '铁蛋'}], 'equipped': ['铁蛋']}))
     body = _body(resp)
     assert body['success'] and body['message'] == '已保存'
-    assert body['players'] == [{'openid': U1, 'name': '铁蛋', 'avatar': f'https://a/{U1}', 'titles': [_t('铁蛋')], 'equipped': '铁蛋'}]
+    assert body['players'] == [{'openid': U1, 'name': '铁蛋', 'avatar': f'https://a/{U1}', 'titles': [_t('铁蛋')], 'equipped': ['铁蛋']}]
     assert body['colors'] == list(titles.DEFAULT_COLORS) and body['categories'] == list(titles.DEFAULT_CATEGORIES)
     assert body['path'] == str(tmp_path)                                 # 数据有好几份文件,只给目录
     assert audits[-1] == ('title', '编辑头衔', f'铁蛋 ({U1})：新增 「铁蛋」；装备 无 → 铁蛋')
 
-    await pt.save_handler(_Req({'openid': U1, 'titles': [_t('铁蛋', '红'), {'name': 'Ace'}], 'equipped': 'Ace'}))      # 颜色分类跟随限定库
-    assert audits[-1][2] == f'铁蛋 ({U1})：新增 「Ace」；装备 铁蛋 → Ace' and titles.get(U1)['titles'][0] == _t('铁蛋')
-    resp = await pt.save_handler(_Req({'openid': U1, 'titles': [{'name': '铁蛋', 'count': 0}], 'equipped': None}))
+    await pt.save_handler(_Req({'openid': U1, 'titles': [_t('铁蛋', '红'), {'name': 'Ace'}], 'equipped': ['Ace', '铁蛋']}))      # 颜色分类跟随限定库
+    assert audits[-1][2] == f'铁蛋 ({U1})：新增 「Ace」；装备 铁蛋 → Ace、铁蛋' and titles.get(U1)['titles'][0] == _t('铁蛋')
+    resp = await pt.save_handler(_Req({'openid': U1, 'titles': [{'name': '铁蛋', 'count': 0}], 'equipped': []}))
     assert resp.status == 400 and '数量' in _body(resp)['message']
-    body = _body(await pt.save_handler(_Req({'openid': U1, 'titles': [{'name': '铁蛋', 'count': 3}, {'name': 'Ace'}, {'name': 'Bee', 'count': 2}], 'equipped': 'Ace'})))
+    body = _body(await pt.save_handler(_Req({'openid': U1, 'titles': [{'name': '铁蛋', 'count': 3}, {'name': 'Ace'}, {'name': 'Bee', 'count': 2}], 'equipped': ['Ace', '铁蛋']})))
     assert body['players'][0]['titles'] == [dict(_t('铁蛋'), count=3), _t('Ace', '粉'), dict(_t('Bee', '粉'), count=2)]
     assert audits[-1][2] == f'铁蛋 ({U1})：新增 「Bee」 ×2；改数量 「铁蛋」 1 → 3'
     n = len(audits)
-    await pt.save_handler(_Req({'openid': U1, 'titles': titles.get(U1)['titles'], 'equipped': 'Ace'}))
+    await pt.save_handler(_Req({'openid': U1, 'titles': titles.get(U1)['titles'], 'equipped': ['Ace', '铁蛋']}))
     assert len(audits) == n                                      # 没变化不记审计
 
-    body = _body(await pt.save_handler(_Req({'openid': U1, 'titles': [], 'equipped': None})))
+    body = _body(await pt.save_handler(_Req({'openid': U1, 'titles': [], 'equipped': []})))
     assert body['success'] and '已删除' in body['message'] and body['players'] == []
 
 
@@ -170,7 +172,7 @@ async def test_title_handlers_save_move_delete_and_audit(pt, audits):
     titles.set_record(U1, [_t('开发者')], '开发者')
     body = _body(await pt.title_handler(_Req({'orig': '开发者', 'limited': False, 'name': '主创', 'color': '红', 'category': '长期'})))
     assert audits[-1][2] == '修改 「开发者 · 橙 · 长期」 → 「主创 · 红 · 长期」'
-    assert body['players'][0]['titles'] == [_t('主创', '红')] and body['players'][0]['equipped'] == '主创'      # 同步给持有者
+    assert body['players'][0]['titles'] == [_t('主创', '红')] and body['players'][0]['equipped'] == ['主创']      # 同步给持有者
     n = len(audits)
     await pt.title_handler(_Req({'orig': '主创', 'limited': False, 'name': '主创', 'color': '红', 'category': '长期'}))
     assert len(audits) == n                                      # 没变化不记审计

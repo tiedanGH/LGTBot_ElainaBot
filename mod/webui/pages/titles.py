@@ -76,9 +76,9 @@ def _diff(before: dict | None, after: dict | None) -> str:
              _join('移除', [f'「{k}」' for k in b if k not in a]),
              _join('改样式', [f'「{k}」' for k in a if k in b and (a[k]['color'], a[k]['category']) != (b[k]['color'], b[k]['category'])]),
              _join('改数量', [f'「{k}」 {n(b[k])} → {n(a[k])}' for k in a if k in b and n(a[k]) != n(b[k])])]
-    eb, ea = (before or {}).get('equipped'), (after or {}).get('equipped')
+    eb, ea = (before or {}).get('equipped') or [], (after or {}).get('equipped') or []
     if eb != ea:
-        parts.append(f'装备 {eb or "无"} → {ea or "无"}')
+        parts.append(f'装备 {"、".join(eb) or "无"} → {"、".join(ea) or "无"}')
     return '；'.join(p for p in parts if p) or '无变化'
 
 
@@ -169,9 +169,9 @@ async def search_handler(request) -> 'web.Response':
 
 
 async def save_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/titles/save`` body ``{openid, titles: [{name, count?}], equipped}``。
+    """``POST /api/ext/lgtbot/titles/save`` body ``{openid, titles: [{name, count?}], equipped: [头衔名]}``。
 
-    整份覆盖该玩家持有的头衔与当前装备,头衔清空等于删除记录;颜色分类跟随头衔库 / 限定库,头衔须在两个库里(玩家原本就有的除外),限定头衔要先在限定库里新建
+    整份覆盖该玩家持有的头衔与装备着的头衔,头衔清空等于删除记录;颜色分类跟随头衔库 / 限定库,头衔须在两个库里(玩家原本就有的除外),限定头衔要先在限定库里新建
     校验不过时原样回 ``titles.set_record`` 的原因,不写盘;内容没变不记审计。
     """
     body = await _json_body(request)

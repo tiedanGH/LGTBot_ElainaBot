@@ -953,12 +953,12 @@ async def _send_title_notice(target_id: str, is_uid: bool, text: str, log_text: 
 
 
 def _schedule_title_notice(target_id: str, is_uid: bool, uid: str) -> None:
-    """玩家装备着头衔时把播报投到 asyncio loop。
+    """玩家装备着头衔时把播报投到 asyncio loop,装备着多个时随机播报一个。
 
     和提示消息一样走 ``run_coroutine_threadsafe``:几条按调度顺序建 task、按建 task 的顺序排队抢锁;
     直接 ``create_task`` 会先于提示建好 task,抢到锁跑到提示前面。
     """
-    title = titles.equipped(uid)
+    title = titles.pick_equipped(uid)
     if not title:
         return
     loop = state.event_loop

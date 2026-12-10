@@ -16,7 +16,7 @@ __plugin_meta__ = {
     'name': 'LGTBot 机器人',
     'author': '铁蛋',
     'description': '基于 C++ 的 LGTBot 游戏裁判机器人',
-    'version': '2.17.12',
+    'version': '2.17.13',
     'github': 'https://github.com/tiedanGH/LGTBot_ElainaBot',
 }
 
@@ -46,6 +46,7 @@ from plugins.LGTBot_ElainaBot.mod import callbacks         # C++ 回调（被 LG
 from plugins.LGTBot_ElainaBot.mod import config as _config
 from plugins.LGTBot_ElainaBot.mod.ops import scheduler as _scheduler  # 定时任务:每日备份 / 定期清理
 from plugins.LGTBot_ElainaBot.mod import game_switch as _game_switch  # 游戏开关:启动前跳过停用的游戏
+from plugins.LGTBot_ElainaBot.mod.users import titles as _titles        # 玩家头衔:启动前转换旧格式数据
 from plugins.LGTBot_ElainaBot.mod.messaging import log_attribution as _log_attribution  # noqa: F401
 
 log = get_logger(PLUGIN, 'LGTBot')
@@ -140,6 +141,12 @@ async def _setup():
         log.error('请检查 build.sh 是否带 --no-games 关闭了游戏编译')
         log.error('=' * 60)
         return
+
+    # 引擎要用本轮的回调重新启动,旧回调不会再读写头衔数据,这时才把旧格式的装备转成列表
+    try:
+        _titles.migrate_equipped()
+    except Exception as e:
+        log.warning(f'头衔装备格式转换失败: {e}')
 
     log.info(f'初始化 LGTBot 引擎: 游戏数={game_count}, db={boot.DB_PATH}, conf={boot.CONF_PATH}')
     ok = boot.LGTBot_ElainaBot.start(

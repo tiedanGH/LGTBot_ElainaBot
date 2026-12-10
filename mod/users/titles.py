@@ -1,13 +1,13 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""头衔系统 —— 颜色与分类 + 头衔库与限定库 + 每人持有的头衔与当前装备。
+"""头衔系统 —— 颜色与分类 + 头衔库与限定库 + 每人持有的头衔与装备的头衔(可装备多个)。
 
 数据在 ``data/titles/`` 下:
   · ``colors.json``:``[{"name": 颜色名, "hex": "#RRGGBB"}, ...]``
   · ``categories.json``:``[{"name": 分类名}, ...]``;顺序即排序,文件不存在时用默认预设
   · ``library.json``:``[{"name": 头衔名, "color": 颜色名, "category": 分类名}, ...]``,头衔库
   · ``limited.json``:形状同头衔库,限定库
-  · ``titles.json``:``{"<openid>": {"titles": [{"name", "color", "category", "count"?}, ...], "equipped": 头衔名 | null}}``,``count`` 是重复的数量,为 1 时不写
+  · ``titles.json``:``{"<openid>": {"titles": [{"name", "color", "category", "count"?}, ...], "equipped": [头衔名, ...]}}``,``count`` 是重复的数量,为 1 时不写;``equipped`` 按装备先后,旧版本单个头衔名或 null 也识别,引擎重新启动时转成列表
   · ``sets.json``:``[{"name": 名称, "kind": "set" | "series", "titles": [头衔名, ...]}, ...]``,套装 / 系列,成员都是库内头衔且同色同分类
   · ``draw.json``:头衔抽取配置(每日次数、是否可重复、抽中概率、活动池概率、各颜色概率、抽取群及其注释);``draw_counts.json`` 记当天每人已抽次数
 
@@ -380,7 +380,7 @@ def _sync_players_unlocked(renames: dict[str, str], lib: dict[str, dict]) -> Non
                 if name not in seen:
                     seen.add(name)
                     ts.append(_counted(lib[name], _count(t)) if name in lib else dict(t, name=name))
-            new = {'titles': ts, 'equipped': renames.get(rec['equipped'], rec['equipped'])}
+            new = {'titles': ts, 'equipped': list(dict.fromkeys(renames.get(n, n) for n in rec['equipped']))}
             if new != rec:
                 raw, changed = new, True
         data[uid] = raw
@@ -578,7 +578,7 @@ def delete_title(name) -> tuple[dict | None, str | None]:
                     ts = [t for t in rec['titles'] if t['name'] != name]
                     if not ts:
                         continue                    # 头衔清空等于删除记录
-                    raw = {'titles': ts, 'equipped': None if rec['equipped'] == name else rec['equipped']}
+                    raw = {'titles': ts, 'equipped': [n for n in rec['equipped'] if n != name]}
                 data[uid] = raw
             _players.save(data)
         _limited.save([t for n, t in lim.items() if n != name])
@@ -674,7 +674,8 @@ def _sync_set_members_unlocked(edits: list, lib: dict) -> None:
                 if all(m in have for m in old):
                     n = min(_count(have[m]) for m in old)
                     ts = [t for t in ts if t['name'] in new or t['name'] not in old] + [_counted(lib[m], n) for m in new if m not in have]
-            new_rec = {'titles': ts, 'equipped': rec['equipped'] if any(t['name'] == rec['equipped'] for t in ts) else None}
+            held = {t['name'] for t in ts}
+            new_rec = {'titles': ts, 'equipped': [n for n in rec['equipped'] if n in held]}
             if new_rec != rec:
                 raw, changed = new_rec, True
         data[uid] = raw
@@ -685,12 +686,25 @@ def _sync_set_members_unlocked(edits: list, lib: dict) -> None:
 # ──────── 玩家头衔 ────────────────────────────────────────────────────────
 
 def _clean_record(raw) -> dict | None:
-    """把读到的记录规整成合法形状;装备的头衔不在持有的头衔里时视为没装备。"""
+    """把读到的记录规整成 ``{titles, equipped}``,``equipped`` 是装备着的头衔名(按装备先后,旧格式的单个头衔名也认),不在持有的头衔里的丢掉。"""
     if not isinstance(raw, dict):
         return None
     out = _clean_titles(raw.get('titles'))
-    equipped = raw.get('equipped')
-    return {'titles': out, 'equipped': equipped if any(t['name'] == equipped for t in out) else None}
+    held = {t['name'] for t in out}
+    eq = raw.get('equipped')
+    return {'titles': out, 'equipped': list(dict.fromkeys(n for n in (eq if isinstance(eq, list) else [eq]) if isinstance(n, str) and n in held))}
+
+
+def migrate_equipped() -> int:
+    """把旧格式(单个头衔名或 null)的 ``equipped`` 转成列表,头衔原样不动,返回转了几条;没有旧格式时不写盘。"""
+    with _lock:
+        data = _players.load()
+        fixed = {uid: dict(raw, equipped=_clean_record(raw)['equipped']) for uid, raw in data.items() if isinstance(raw, dict) and not isinstance(raw.get('equipped'), list)}
+        if fixed:
+            _players.save({**data, **fixed})
+    if fixed:
+        log.info(f'头衔装备已转为列表: {len(fixed)} 位玩家')
+    return len(fixed)
 
 
 def _display_order(titles: list[dict], lib_sorted: list[dict], key) -> list[dict]:
@@ -715,72 +729,117 @@ def all_records() -> dict:
     return {uid: rec for uid, rec in ((u, _clean_record(r)) for u, r in data.items()) if rec}
 
 
-def equipped(openid: str) -> dict | None:
-    """玩家当前装备的头衔 ``{name, color, category}``;没装备返回 None。"""
+def equipped(openid: str) -> list[dict]:
+    """玩家装备着的头衔 ``[{name, color, category}]``,按装备先后;没装备返回空列表。"""
     rec = get(openid)
-    if not rec or not rec['equipped']:
-        return None
-    return next((t for t in rec['titles'] if t['name'] == rec['equipped']), None)
+    if not rec:
+        return []
+    by_name = {t['name']: t for t in rec['titles']}
+    return [by_name[n] for n in rec['equipped']]
+
+
+def pick_equipped(openid: str, rng=None) -> dict | None:
+    """新建 / 加入游戏时播报的头衔:装备着多个时随机挑一个;没装备返回 None。"""
+    ts = equipped(openid)
+    return (rng or _rng).choice(ts) if ts else None
 
 
 def board(openid: str) -> dict:
-    """头衔图片用的数据:``library`` 头衔库(已排序),``custom`` 玩家的限定头衔与 ``mine`` 持有的头衔(都按展示顺序),``equipped`` 装备的头衔名,``colors`` 颜色名 → HEX,``categories`` 分类名(按顺序),``sets`` 套装 / 系列。"""
+    """头衔图片用的数据:``library`` 头衔库(已排序),``custom`` 玩家的限定头衔与 ``mine`` 持有的头衔(都按展示顺序),``equipped`` 装备着的头衔名,``colors`` 颜色名 → HEX,``categories`` 分类名(按顺序),``sets`` 套装 / 系列。"""
     with _lock:
         color_list, category_list = _presets_unlocked('color'), _presets_unlocked('category')
         key = _sorter(color_list, category_list)
         lib = sorted(_library_unlocked(), key=key)
         sets_ = _sets_unlocked({t['name']: t for t in lib})
-        rec = _clean_record(_players.load().get(openid)) or {'titles': [], 'equipped': None}
+        rec = _clean_record(_players.load().get(openid)) or {'titles': [], 'equipped': []}
     names = {t['name'] for t in lib}
     mine = _display_order(rec['titles'], lib, key)
     return {'library': lib, 'custom': [t for t in mine if t['name'] not in names], 'mine': mine, 'equipped': rec['equipped'],
             'colors': {c['name']: c['hex'] for c in color_list}, 'categories': [c['name'] for c in category_list], 'sets': sets_}
 
 
-def equip(openid: str, ref: str) -> tuple[dict | None, str]:
-    """按序号(从 1 起,展示顺序)或头衔名装备,返回 ``(头衔, '')``;失败返回 ``(None, 'none' 没有头衔 | 'missing' 找不到)``。"""
-    ref = (ref or '').strip()
+def _mine_unlocked(rec: dict) -> list[dict]:
+    """持有的头衔按展示顺序排,序号按这个顺序数。"""
+    key = _sorter(_presets_unlocked('color'), _presets_unlocked('category'))
+    return _display_order(rec['titles'], sorted(_library_unlocked(), key=key), key)
+
+
+def _find(titles: list[dict], ref: str) -> dict | None:
+    """按序号(从 1 起)或头衔名找一个头衔,序号越界再按名字找。"""
+    if ref.isdecimal() and len(ref) <= len(str(len(titles))) and 1 <= int(ref) <= len(titles):
+        return titles[int(ref) - 1]
+    return next((t for t in titles if t['name'] == ref), None)
+
+
+def _resolve(titles: list[dict], text: str) -> tuple[list[dict] | None, str]:
+    """按序号或头衔名找头衔,多个用空格隔开;整串正好是一个序号或头衔名时按一个算(头衔名可以带空格)。
+
+    返回 ``(头衔, '')``,按书写顺序去重;有找不到的返回 ``(None, 'missing' | 'missing_some')``,后者是写了多个。
+    """
+    one = _find(titles, text)
+    if one is not None:
+        return [one], ''
+    parts = text.split()
+    found = [_find(titles, p) for p in parts]
+    if len(parts) < 2 or None in found:
+        return None, 'missing_some' if len(parts) > 1 else 'missing'
+    return list({t['name']: t for t in found}.values()), ''
+
+
+def equip(openid: str, refs: str) -> tuple[dict | None, str]:
+    """按序号(从 1 起,展示顺序)或头衔名装备,可以一次写多个,已装备的保持不动。
+
+    返回 ``({titles, added, before, after}, '')``:``titles`` 写到的头衔,``added`` 其中新装备的,``before`` / ``after`` 前后装备着的头衔名;
+    失败返回 ``(None, 'none' 没有头衔 | 'missing' / 'missing_some' 有找不到的)``,不写盘。
+    """
     with _lock:
         data = _players.load()
         rec = _clean_record(data.get(openid))
         if not rec or not rec['titles']:
             return None, 'none'
-        key = _sorter(_presets_unlocked('color'), _presets_unlocked('category'))
-        titles = _display_order(rec['titles'], sorted(_library_unlocked(), key=key), key)
-        title = None
-        # 位数超过头衔总数的位数就不当序号,超长数字串也不会进 int()
-        if ref.isdecimal() and len(ref) <= len(str(len(titles))) and 1 <= int(ref) <= len(titles):
-            title = titles[int(ref) - 1]
-        if title is None:
-            title = next((t for t in titles if t['name'] == ref), None)
-        if title is None:
-            return None, 'missing'
-        rec['equipped'] = title['name']
-        data = dict(data)
-        data[openid] = rec
-        _players.save(data)
-    return title, ''
+        found, err = _resolve(_mine_unlocked(rec), (refs or '').strip())
+        if err:
+            return None, err
+        before = rec['equipped']
+        added = [t for t in found if t['name'] not in before]
+        res = {'titles': found, 'added': added, 'before': before, 'after': before + [t['name'] for t in added]}
+        if added:
+            data = dict(data)
+            data[openid] = {'titles': rec['titles'], 'equipped': res['after']}
+            _players.save(data)
+    return res, ''
 
 
-def unequip(openid: str) -> tuple[dict | None, str]:
-    """取消装备,返回 ``(卸下的头衔, '')``;失败返回 ``(None, 'none' 没有头衔 | 'already' 本来就没装备)``。"""
+def unequip(openid: str, refs: str | None = None) -> tuple[dict | None, str]:
+    """卸下按序号或头衔名写到的头衔(写法同 ``equip``),``refs`` 为 None 时全部卸下。
+
+    返回 ``({titles, removed, before, after}, '')``:``titles`` 写到的头衔(全部卸下时是原来装备着的),``removed`` 其中原本装备着的,``before`` / ``after`` 同 ``equip``;
+    失败返回 ``(None, 'none' 没有头衔 | 'missing' / 'missing_some' 有找不到的)``,不写盘。
+    """
     with _lock:
         data = _players.load()
         rec = _clean_record(data.get(openid))
         if not rec or not rec['titles']:
             return None, 'none'
-        title = next((t for t in rec['titles'] if t['name'] == rec['equipped']), None)
-        if title is None:
-            return None, 'already'
-        rec['equipped'] = None
-        data = dict(data)
-        data[openid] = rec
-        _players.save(data)
-    return title, ''
+        if refs is None:
+            by_name = {t['name']: t for t in rec['titles']}
+            found = [by_name[n] for n in rec['equipped']]
+        else:
+            found, err = _resolve(_mine_unlocked(rec), refs.strip())
+            if err:
+                return None, err
+        before = rec['equipped']
+        gone = {t['name'] for t in found}
+        res = {'titles': found, 'removed': [t for t in found if t['name'] in before], 'before': before, 'after': [n for n in before if n not in gone]}
+        if res['removed']:
+            data = dict(data)
+            data[openid] = {'titles': rec['titles'], 'equipped': res['after']}
+            _players.save(data)
+    return res, ''
 
 
-def set_record(openid: str, titles, equipped_name) -> str | None:
-    """面板保存:整份覆盖玩家持有的头衔(可带数量)与当前装备,不合法时返回原因(不写盘);头衔清空等于删除记录。
+def set_record(openid: str, titles, equipped) -> str | None:
+    """面板保存:整份覆盖玩家持有的头衔(可带数量)与装备着的头衔(头衔名列表,单个头衔名或 None 也认),不合法时返回原因(不写盘);头衔清空等于删除记录。
 
     头衔库 / 限定库里有的颜色分类以库里为准,两个库里都没有的按传入的颜色分类记进限定库。
     """
@@ -813,11 +872,19 @@ def set_record(openid: str, titles, equipped_name) -> str | None:
             if name not in lib and name not in lim:
                 added.append(item)
             clean.append(_counted(item, t.get('count', 1)))
-        if equipped_name not in (None, '') and equipped_name not in seen:
+        if equipped in (None, ''):
+            names = []
+        elif isinstance(equipped, str):
+            names = [equipped]
+        elif isinstance(equipped, list) and all(isinstance(n, str) for n in equipped):
+            names = list(dict.fromkeys(equipped))
+        else:
+            return '当前装备的头衔格式错误'
+        if any(n not in seen for n in names):
             return '当前装备的头衔不在玩家持有的头衔里'
         data = dict(_players.load())
         if clean:
-            data[openid] = {'titles': clean, 'equipped': equipped_name or None}
+            data[openid] = {'titles': clean, 'equipped': names}
         else:
             data.pop(openid, None)
         if added:
@@ -871,7 +938,7 @@ def grant(openids, picks) -> tuple[dict | None, str | None]:
         out = {'picked': picked, 'granted': [], 'equipped': [], 'held': []}
         data = dict(_players.load())
         for uid in dict.fromkeys(openids):
-            rec = _clean_record(data.get(uid)) or {'titles': [], 'equipped': None}
+            rec = _clean_record(data.get(uid)) or {'titles': [], 'equipped': []}
             have = {t['name'] for t in rec['titles']}
             missing = [i for i in items if i['name'] not in have]
             if not missing:
@@ -880,7 +947,7 @@ def grant(openids, picks) -> tuple[dict | None, str | None]:
             first = not rec['titles']
             if first:
                 out['equipped'].append(uid)
-            data[uid] = {'titles': rec['titles'] + missing, 'equipped': items[0]['name'] if first else rec['equipped']}
+            data[uid] = {'titles': rec['titles'] + missing, 'equipped': [items[0]['name']] if first else rec['equipped']}
             out['granted'].append(uid)
         if out['granted']:
             _players.save(data)
@@ -1071,7 +1138,7 @@ def draw(openid: str, rng=None) -> dict | None:
         lib = _library_unlocked()
         by_name = {t['name']: t for t in lib}
         data = dict(_players.load())
-        rec = _clean_record(data.get(openid)) or {'titles': [], 'equipped': None}
+        rec = _clean_record(data.get(openid)) or {'titles': [], 'equipped': []}
         counts = {t['name']: _count(t) for t in rec['titles']}
         unit = _pick_unit(_draw_units(lib, _sets_unlocked(by_name)), set(counts), cfg, rng)
         if unit is None:
@@ -1090,7 +1157,7 @@ def draw(openid: str, rng=None) -> dict | None:
         if unit['kind'] != 'title':
             res['group'] = {'name': unit['name'], 'kind': unit['kind'], 'owned': sum(1 for t in members if t in counts), 'total': len(members), 'count': min(counts.get(t, 0) for t in members)}
         data[openid] = {'titles': [_counted(t, counts[t['name']]) for t in rec['titles']] + [_counted(by_name[t], 1) for t in got if t not in had],
-                        'equipped': rec['equipped'] if rec['titles'] else got[0]}
+                        'equipped': rec['equipped'] if rec['titles'] else [got[0]]}
         _players.save(data)
     return res
 
