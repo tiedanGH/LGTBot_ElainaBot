@@ -446,6 +446,28 @@ def test_main_js_uses_the_restart_route():
     assert wm._RESTART_PANEL_ROUTE in html
 
 
+def test_panel_html_does_not_query_the_user_list(monkeypatch):
+    """★ 整页 HTML 由框架在事件循环里同步生成:用户列表要合并主框架几个库,用户多时会卡住事件循环,只能由「用户数据」标签经路由在线程池里取。"""
+    wm = _main()
+    from plugins.LGTBot_ElainaBot.mod.users import userinfo
+    monkeypatch.setattr(userinfo, 'list_users', lambda *a, **k: pytest.fail('整页渲染查了用户列表'))
+    assert '__USER_DATA__' not in wm._render_html()
+
+
+async def test_logs_auto_refresh_route_returns_only_the_log_buffer(_clean_registry, _logs):
+    """消息日志自动刷新走 _LOGS_DATA_ROUTE,只回日志缓冲(不重新生成整页);路由要注册上,logs.js 里的占位要换成真路径。"""
+    wm = _main()
+    wm.register()
+    assert ('GET', wm._LOGS_DATA_ROUTE) in _clean_registry._routes
+    html = wm._render_html()
+    assert '__LOGS_DATA_ROUTE__' not in html and wm._LOGS_DATA_ROUTE in html
+    _logs.log_incoming('U1', 'G1', 'pwn </script>')
+    resp = await wm.logs_data_handler(None)
+    assert resp.content_type == 'application/json'
+    assert [e['content'] for e in json.loads(resp.text)] == ['pwn </script>']
+    wm.unregister()
+
+
 async def test_panel_restart_handler_forwards_query_reason(monkeypatch):
     """★ handler 要把 ``?reason=`` 交下去 —— 丢了的话面板输入框填了也白填。"""
     wm = _main()

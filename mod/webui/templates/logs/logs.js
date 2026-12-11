@@ -1,6 +1,8 @@
 let logsFilter = 'all';
 let logsAutoRefresh = true;
 let logsCache = [];
+/* 自动刷新只取日志缓冲,不重新生成整页 */
+const LOGS_DATA_ROUTE = '__LOGS_DATA_ROUTE__';
 
 function logsFmtTime(ts) {
   const d = new Date(ts * 1000);
@@ -62,14 +64,10 @@ function logsRender() {
 async function logsRefresh() {
   if (!logsAutoRefresh) return;
   try {
-    const r = await fetch(apiUrl(PAGE_KEY), { cache: 'no-store' });
+    const r = await fetch(LOGS_DATA_ROUTE + TOKEN_QS, { cache: 'no-store' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    const text = await r.text();
-    const m = text.match(/<script id="log-data"[^>]*>([\s\S]*?)<\/script>/);
-    if (m) {
-      logsCache = JSON.parse(m[1]);
-      logsRender();
-    }
+    logsCache = await r.json();
+    logsRender();
   } catch (e) {
     console.warn('[logs] refresh failed:', e);
   }

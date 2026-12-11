@@ -156,8 +156,10 @@ _CRASH_DELETE_ROUTE   = '/api/ext/lgtbot/crash/delete'
 # 游戏子进程 core 文件(落在编译产物目录,见 page_crash._CORE_DIRS)
 _CORE_DOWNLOAD_ROUTE  = '/api/ext/lgtbot/crash/core-download'
 _CORE_DELETE_ROUTE    = '/api/ext/lgtbot/crash/core-delete'
-# 用户数据懒加载(?offset=,首屏只内嵌前 1000 条,深翻页/搜索时一次取剩余全部)
+# 用户数据(?offset=&limit=,首次切到标签时取前 1000 条,深翻页/搜索时一次取剩余全部)
 _USERS_PAGE_ROUTE     = '/api/ext/lgtbot/users/page'
+# 消息日志自动刷新只取日志缓冲,不重新生成整页
+_LOGS_DATA_ROUTE      = '/api/ext/lgtbot/logs/data'
 # 昵称审核单条处置(要接 ?key= 与 ?op=,隐藏 action 的 provider 不接参数)
 _REVIEW_VERDICT_ROUTE = '/api/ext/lgtbot/review/verdict'
 _REVIEW_SETTINGS_ROUTE = '/api/ext/lgtbot/review/settings'
@@ -291,7 +293,7 @@ _LOGO_DATA_URI = _logo_data_uri()
 
 
 def _render_html() -> str:
-    """每次访问页面调用，生成最新 HTML(含所有标签的内容和数据)。"""
+    """每次访问页面调用，生成最新 HTML(含各标签的内容和数据)。框架在事件循环里同步调用这里,不能放慢查询:用户数据由标签自己经路由在线程池里取。"""
     return (_MAIN_HTML
             .replace('__ICON_SPRITE__', _ICON_SPRITE)
             .replace('__LOGO_DATA_URI__', _LOGO_DATA_URI)
@@ -327,7 +329,6 @@ def _render_html() -> str:
             .replace('__CONFIG_DATA__', page_config.get_data())
             .replace('__BUILD_DATA__', page_build.get_data())
             .replace('__LOG_DATA__', page_logs.get_data())
-            .replace('__USER_DATA__', page_users.get_data())
             .replace('__BACKUP_DATA__', page_backup.get_data())
             .replace('__AUDIT_DATA__', page_audit.get_data())
             .replace('__REVIEW_DATA__', page_review.get_data())
@@ -341,6 +342,7 @@ def _render_html() -> str:
             .replace('__CONFIG_JS__', page_config.render_tab_js())
             .replace('__BUILD_JS__', page_build.TAB_JS)
             .replace('__LOGS_JS__', page_logs.TAB_JS
+                     .replace('__LOGS_DATA_ROUTE__', _LOGS_DATA_ROUTE)
                      .replace('__MSGAPI_ROUTE__', _MSG_API_ROUTE)
                      .replace('__MSGAPI_SETTINGS_ROUTE__', _MSG_API_SETTINGS_ROUTE)
                      .replace('__MSGAPI_SIMULATE_ROUTE__', _MSG_API_SIMULATE_ROUTE))
@@ -415,6 +417,11 @@ async def restart_panel_handler(request: 'web.Request') -> 'web.Response':
     """
     reason = (request.query.get('reason') or '').strip()[:_RESTART_REASON_MAX]
     return web.Response(text=await _render_restart(reason), content_type='text/html')
+
+
+async def logs_data_handler(request: 'web.Request') -> 'web.Response':
+    """``GET /api/ext/lgtbot/logs/data`` —— 消息日志自动刷新,只返回日志缓冲的 JSON。"""
+    return web.Response(text=page_logs.get_data(), content_type='application/json')
 
 
 def _toggle_planned_restart_fragment(reason: str = '', auto: bool = False) -> str:
@@ -605,6 +612,7 @@ def register():
     web_pages.register_route('GET', _CORE_DOWNLOAD_ROUTE, page_crash.core_download_handler, auth=True)
     web_pages.register_route('GET', _CORE_DELETE_ROUTE, page_crash.core_delete_handler, auth=True)
     web_pages.register_route('GET', _USERS_PAGE_ROUTE, page_users.page_handler, auth=True)
+    web_pages.register_route('GET', _LOGS_DATA_ROUTE, logs_data_handler, auth=True)
     web_pages.register_route('GET', _REVIEW_VERDICT_ROUTE, page_review.verdict_handler, auth=True)
     web_pages.register_route('GET', _REVIEW_SETTINGS_ROUTE, page_review.settings_handler, auth=True)
     web_pages.register_route('POST', _CONFIG_SAVE_ROUTE, page_config.save_config_handler, auth=True)
@@ -663,6 +671,7 @@ def unregister():
     web_pages.unregister_route('GET', _CORE_DOWNLOAD_ROUTE)
     web_pages.unregister_route('GET', _CORE_DELETE_ROUTE)
     web_pages.unregister_route('GET', _USERS_PAGE_ROUTE)
+    web_pages.unregister_route('GET', _LOGS_DATA_ROUTE)
     web_pages.unregister_route('GET', _REVIEW_VERDICT_ROUTE)
     web_pages.unregister_route('GET', _REVIEW_SETTINGS_ROUTE)
     web_pages.unregister_route('POST', _CONFIG_SAVE_ROUTE)

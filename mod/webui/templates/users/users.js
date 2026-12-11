@@ -1,12 +1,15 @@
 /* ──── 用户数据标签:两段式懒加载 ────
- * 首屏 payload 只带前 1000 条(head)+ 真实 total;页数按 total 完整展示。
+ * 首次切到本标签时取前 1000 条(head)+ 真实 total;页数按 total 完整展示。
  * 翻/跳到 head 之外、或发起搜索时,一次拉取剩余全部(/api/ext/lgtbot/users/page
  * ?offset=head),此后本会话数据齐备:任意翻页零请求、搜索全量覆盖。
- * escapeHtml / apiUrl / PAGE_KEY / TOKEN_QS 由 main.js 提供(全局)。 */
+ * escapeHtml / TOKEN_QS 由 main.js 提供(全局)。 */
 
 const USERS_PAGE_ROUTE = '/api/ext/lgtbot/users/page';
+const USERS_HEAD = 1000;
 
-let usersHead = [];        // 首屏内嵌的前 head 条
+let usersHead = [];        // 前 head 条
+let usersHeadState = null; // null=未加载 | 'loading' | 'failed' | 'ok'(取到过,之后刷新失败保留旧数据)
+let usersHeadBusy = false; // 首段请求进行中
 let usersRest = null;      // null=未加载 | 'loading' | 'failed' | 行数组(剩余全部)
 let usersQueryTs = 0;
 let usersTotal = 0;        // 框架 users 表全量总数(页数依据)
@@ -76,19 +79,36 @@ function usersRowHtml(u, serial) {
   '</div>';
 }
 
-function usersLoadInline() {
+function usersUrl(qs) {
+  return USERS_PAGE_ROUTE + TOKEN_QS + (TOKEN_QS ? '&' : '?') + qs;
+}
+
+/* 取首段:首次切到本标签、失败重试与「刷新数据」都走这里,请求进行中不重复发;取到后回到第 1 页 */
+async function usersLoadHead() {
+  if (usersHeadBusy) return;
+  usersHeadBusy = true;
+  const btn = document.getElementById('users-refresh');
+  btn.disabled = true;
+  if (usersHeadState !== 'ok') { usersHeadState = 'loading'; usersRender(); }
   try {
-    const data = JSON.parse(document.getElementById('user-data').textContent);
+    const r = await fetch(usersUrl('offset=0&limit=' + USERS_HEAD), { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    if (!data.success) throw new Error(data.message || '拉取失败');
     usersHead = data.users || [];
     usersRest = null;
     usersQueryTs = data.query_time || 0;
     usersTotal = data.total || 0;
     usersPage = 1;
-    usersRender();
+    usersHeadState = 'ok';
   } catch (e) {
-    document.getElementById('users-list-1').innerHTML =
-      '<div class="user-row empty">用户数据解析失败: ' + escapeHtml(e.message) + '</div>';
+    console.warn('[users] 用户数据加载失败:', e);
+    if (usersHeadState !== 'ok') usersHeadState = 'failed';
+  } finally {
+    usersHeadBusy = false;
+    btn.disabled = false;
   }
+  usersRender();
 }
 
 /* 一次拉取剩余全部(带 token;并发去重靠 'loading' 状态);完成后重渲染 */
@@ -96,9 +116,7 @@ async function usersEnsureRest() {
   if (usersFullyLoaded() || usersRest === 'loading') return;
   usersRest = 'loading';
   try {
-    const url = USERS_PAGE_ROUTE + TOKEN_QS + (TOKEN_QS ? '&' : '?') +
-                'offset=' + usersHead.length;
-    const r = await fetch(url, { cache: 'no-store' });
+    const r = await fetch(usersUrl('offset=' + usersHead.length), { cache: 'no-store' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const data = await r.json();
     if (!data.success) throw new Error(data.message || '拉取失败');
@@ -117,9 +135,10 @@ function usersRetryRest() {          // 失败提示里的「点此重试」入�
 }
 
 function usersRender() {
-  /* 顶部汇总:查询时间 + 总用户数(页数按 total 完整计算,数据两段式懒加载) */
-  document.getElementById('users-query-time').textContent = usersFmtDateTime(usersQueryTs);
-  document.getElementById('users-total').textContent = usersTotal;
+  /* 顶部汇总:查询时间 + 总用户数(页数按 total 完整计算,数据两段式懒加载);首段还没取到时都写 — */
+  const loaded = usersHeadState === 'ok';
+  document.getElementById('users-query-time').textContent = usersFmtDateTime(loaded ? usersQueryTs : 0);
+  document.getElementById('users-total').textContent = loaded ? usersTotal : '—';
 
   const searching = !!usersSearchQuery();
   const pageSize = usersPageSize();
@@ -134,6 +153,14 @@ function usersRender() {
   const list1 = document.getElementById('users-list-1');
   const list2 = document.getElementById('users-list-2');
   const start = (usersPage - 1) * pageSize;
+
+  if (!loaded) {
+    list1.innerHTML = usersHeadState === 'failed'
+      ? '<div class="user-row empty">❌ 用户数据加载失败，<a href="javascript:void(0)" onclick="usersLoadHead()">点此重试</a></div>'
+      : '<div class="user-row empty">⏳ 正在加载用户数据……</div>';
+    list2.innerHTML = '';
+    return;
+  }
 
   /* 需要 head 之外的数据(深翻页 / 搜索需全量)而尚未齐备 → 占位 + 触发拉取 */
   const needRest = (searching || start + pageSize > usersHead.length) && !usersFullyLoaded();
@@ -183,31 +210,6 @@ function usersRender() {
   }
 }
 
-async function usersRefresh() {
-  const btn = document.getElementById('users-refresh');
-  btn.disabled = true;
-  try {
-    const r = await fetch(apiUrl(PAGE_KEY), { cache: 'no-store' });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const text = await r.text();
-    const m = text.match(/<script id="user-data"[^>]*>([\s\S]*?)<\/script>/);
-    if (m) {
-      const data = JSON.parse(m[1]);
-      usersHead = data.users || [];   // 刷新丢弃旧数据,回到首段
-      usersRest = null;
-      usersQueryTs = data.query_time || 0;
-      usersTotal = data.total || 0;
-      /* 刷新数据后回到第 1 页,语义上「重新查询」就应该看到最新顶部 */
-      usersPage = 1;
-      usersRender();
-    }
-  } catch (e) {
-    console.warn('[users] refresh failed:', e);
-  } finally {
-    btn.disabled = false;
-  }
-}
-
 window.addEventListener('DOMContentLoaded', () => {
   /* 分页事件 */
   document.getElementById('users-prev').addEventListener('click', () => {
@@ -220,7 +222,11 @@ window.addEventListener('DOMContentLoaded', () => {
     const v = parseInt(e.target.value, 10);
     if (!isNaN(v)) { usersPage = v; usersRender(); }
   });
-  document.getElementById('users-refresh').addEventListener('click', usersRefresh);
+  document.getElementById('users-refresh').addEventListener('click', usersLoadHead);
+
+  /* 首次切到本标签时才查询:要合并主框架的几个库,用户多时较慢 */
+  const tabBtn = document.querySelector('.tabs .tab[data-tab="users"]');
+  if (tabBtn) tabBtn.addEventListener('click', () => { if (usersHeadState === null) usersLoadHead(); });
 
   /* 搜索:每次按键直接全量过滤(Array.filter 足够快);首次搜索会触发剩余数据补全(usersRender 内),每次输入回到第 1 页。 */
   document.getElementById('users-search').addEventListener('input', () => {

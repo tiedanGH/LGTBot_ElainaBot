@@ -389,7 +389,6 @@ window.addEventListener('DOMContentLoaded', () => {
   applyPlannedRestartUI(PLANNED_RESTART_ON);
   _dashBindModalEvents();
   logsLoadInline();
-  usersLoadInline();
   setInterval(logsRefresh, REFRESH_MS);
   setInterval(dashMatchesRefresh, REFRESH_MS);
 });
