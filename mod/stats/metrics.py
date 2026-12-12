@@ -1301,35 +1301,35 @@ _MATCH_SCORES_SQL = 'SELECT user_id, rank_score FROM user_with_match WHERE match
 
 
 def latest_match_winners(gid: str, now: datetime | None = None) -> tuple:
-    """群里刚结束的计分对局 ``(match_id, 第一名的 uid 列表)``,并列第一都算;两人及以上全员同分(含双人平局)时列表为空,不抽。
-    最近一局不是刚结束的、或查不到时返回 ``(None, [])``。
+    """群里刚结束的计分对局 ``(match_id, 第一名的 uid 列表, 参与人数)``,并列第一都算;两人及以上全员同分(含双人平局)时列表为空,不获取。
+    最近一局不是刚结束的、或查不到时返回 ``(None, [], 0)``。
 
     只开一次只读连接、两条短查询查完就关:读库期间引擎写不进去(见 _uwm_in 一节)。
     """
     if not gid or not os.path.isfile(boot.DB_PATH):
-        return None, []
+        return None, [], 0
     conn = None
     try:
         conn = sqlite3.connect(f'file:{boot.DB_PATH}?mode=ro', uri=True, timeout=2.0)
         row = conn.execute(_LATEST_GROUP_MATCH_SQL, (gid,)).fetchone()
         if not row:
-            return None, []
+            return None, [], 0
         mid, finish = row
         try:
             age = ((now or datetime.now()) - datetime.strptime(str(finish), '%Y-%m-%d %H:%M:%S')).total_seconds()
         except ValueError:
-            return None, []
+            return None, [], 0
         if abs(age) > LATEST_MATCH_WITHIN:
-            return None, []
+            return None, [], 0
         # rank_score 由 game_score 换算,同分同 rank_score;单人局没有平局一说,照常算第一
         scores = conn.execute(_MATCH_SCORES_SQL, (mid,)).fetchall()
         top = max((s for _, s in scores), default=None)
         if len(scores) >= 2 and all(s == top for _, s in scores):
-            return int(mid), []
-        return int(mid), sorted(str(u) for u, s in scores if s == top)
+            return int(mid), [], len(scores)
+        return int(mid), sorted(str(u) for u, s in scores if s == top), len(scores)
     except sqlite3.Error as e:
         log.warning(f'读取对局结果失败(头衔获取): {e}')
-        return None, []
+        return None, [], 0
     finally:
         if conn is not None:
             conn.close()

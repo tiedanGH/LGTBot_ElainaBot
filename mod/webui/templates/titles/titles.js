@@ -1779,13 +1779,13 @@ function titlesRenderDraw() {
       '<button class="titles-modal-close" type="button" data-act="draw-cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button></div>' +
     '<div class="titles-modal-body">' +
       '<div class="pcfg-form">' +
-        field('每日获取次数上限', '每天前几次计分胜利有机会获得头衔；设为 0 关闭获取', num('daily_limit', 1, titlesData.draw_limit_max, '次')) +
+        field('每日获取次数上限', '每人每天前几次计分胜利可以获取，按人数获取 1～3 次', num('daily_limit', 1, titlesData.draw_limit_max, '次')) +
         field('是否可重复', '开启后已获得的头衔累计数量；关闭后只获得还没有的头衔',
           '<div class="pcfg-mode titles-draw-mode" role="group" aria-label="是否可重复">' +
             '<button type="button" class="pcfg-mode-btn' + (e.repeat ? ' active' : '') + '" data-act="draw-repeat" data-repeat="1">可重复</button>' +
             '<button type="button" class="pcfg-mode-btn' + (e.repeat ? '' : ' active') + '" data-act="draw-repeat" data-repeat="0">不重复</button>' +
           '</div>') +
-        field('头衔获取概率', '每次计分胜利获得头衔的概率；设为 0 关闭获取', num('chance', 0.1, 100, '%')) +
+        field('头衔获取概率', '每次获取得到头衔的概率；设为 0 关闭获取', num('chance', 0.1, 100, '%')) +
         field('活动头衔概率', '获得头衔时从非长期分类中选取的概率，限定头衔不参与', num('event_chance', 1, 100, '%')) +
         field('颜色概率', '获得头衔时按颜色决定稀有度；不重复模式全部都已获得的颜色概率按比例分给其他颜色。合计须为 100%',
           '<div class="titles-draw-colors">' + rows + '</div>' +

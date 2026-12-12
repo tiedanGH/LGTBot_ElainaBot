@@ -15,7 +15,8 @@
 玩家头衔与头衔库同名即库内头衔,与限定库同名即限定头衔,颜色分类都跟随所在的库;限定头衔不会通过胜利获得,只在持有者的头衔列表里出现。
 排序一律先分类、再颜色;序号按展示顺序(限定在前、库内在后)计。展示时用 KaTeX 行内上色。
 套装按整套持有:持有全部成员就算持有这套,套数取成员里最小的数量;系列的成员各自持有。
-获取:开放群聊里计分对局的第一名每次胜利有一定概率获得头衔(每日有上限,全员同分的平局不算),获得时先在活动头衔 / 长期头衔中选、再按颜色概率选稀有度;套装 / 系列整体算一个头衔。
+获取:开放群聊里计分对局的第一名按人数获取,2 人 1 次、3~7 人 2 次、8 人及以上 3 次,多人局并列第一各 1 次,全员同分的平局不获取;每人每天前几次计分胜利才获取,一局只算一次。
+每次按获取概率决定能否获得头衔,获得时先在活动头衔 / 长期头衔中选、再按颜色概率选稀有度;套装 / 系列整体算一个头衔。
 可重复模式下已获得的也会再次获得并加数量,不重复模式只给还没获得的。
 """
 
@@ -1115,11 +1116,11 @@ def _pick_unit(units: list[dict], owned: set, cfg: dict, rng) -> dict | None:
     return rng.choice([u for u in pool if u['color'] == color])
 
 
-def draw(openid: str, rng=None) -> dict | None:
-    """计分胜利后给玩家抽一次头衔;今日次数已用完返回 None(不抽、不提示)。
+def draw_win(openid: str, times: int = 1, rng=None) -> list | None:
+    """一局计分胜利给玩家获取 ``times`` 次头衔,只占今日次数一次;今日次数已用完返回 None(不获取、不提示)。
 
-    结果 ``{remaining, hit, titles, dup, group, complete}``:``remaining`` 今日剩余次数,``hit`` 是否抽中,``titles`` 获得的头衔(带抽完后的数量),
-    ``dup`` 抽到的是不是已有的,``group`` 来自套装 / 系列时为 ``{name, kind, owned, total, count}``,``complete`` 不重复模式下抽中了但都已获得。
+    返回各次的结果 ``{remaining, hit, titles, dup, group, complete}``:``remaining`` 今日剩余次数,``hit`` 是否获得,``titles`` 获得的头衔(带获得后的数量),
+    ``dup`` 获得的是不是已有的,``group`` 来自套装 / 系列时为 ``{name, kind, owned, total, count}``,``complete`` 不重复模式下该获得了但都已获得。
     套装给出缺的成员,整套都有时(只在可重复模式)每个成员各加一;系列随机给一个成员,不重复模式只在没获得的里挑;玩家原本没有头衔时顺带装备。
     """
     rng = rng or _rng
@@ -1131,34 +1132,45 @@ def draw(openid: str, rng=None) -> dict | None:
             return None
         day[openid] = used + 1
         _draw_counts.save({'date': today, 'counts': day})
-        res = {'remaining': cfg['daily_limit'] - used - 1, 'hit': False, 'titles': [], 'dup': False, 'group': None, 'complete': False}
-        if rng.random() * 100 >= cfg['chance']:
-            return res
-        res['hit'] = True
-        lib = _library_unlocked()
-        by_name = {t['name']: t for t in lib}
-        data = dict(_players.load())
-        rec = _clean_record(data.get(openid)) or {'titles': [], 'equipped': []}
-        counts = {t['name']: _count(t) for t in rec['titles']}
-        unit = _pick_unit(_draw_units(lib, _sets_unlocked(by_name)), set(counts), cfg, rng)
-        if unit is None:
-            res['complete'] = True
-            return res
-        members = unit['titles']
-        if unit['kind'] == 'series':
-            got = [rng.choice(members if cfg['repeat'] else [t for t in members if t not in counts])]
-        else:
-            got = [t for t in members if t not in counts] or members
-        res['dup'] = all(t in counts for t in got)
-        had = dict(counts)
-        for t in got:
-            counts[t] = min(counts.get(t, 0) + 1, COUNT_MAX)
-        res['titles'] = [dict(by_name[t], count=counts[t]) for t in got]
-        if unit['kind'] != 'title':
-            res['group'] = {'name': unit['name'], 'kind': unit['kind'], 'owned': sum(1 for t in members if t in counts), 'total': len(members), 'count': min(counts.get(t, 0) for t in members)}
-        data[openid] = {'titles': [_counted(t, counts[t['name']]) for t in rec['titles']] + [_counted(by_name[t], 1) for t in got if t not in had],
-                        'equipped': rec['equipped'] if rec['titles'] else [got[0]]}
-        _players.save(data)
+        return [_draw_once_unlocked(openid, cfg, rng, cfg['daily_limit'] - used - 1) for _ in range(max(times, 1))]
+
+
+def draw(openid: str, rng=None) -> dict | None:
+    """计分胜利后给玩家获取一次头衔,结果同 ``draw_win`` 的一次;今日次数已用完返回 None。"""
+    res = draw_win(openid, 1, rng)
+    return res[0] if res else None
+
+
+def _draw_once_unlocked(openid: str, cfg: dict, rng, remaining: int) -> dict:
+    """获取一次(调用方持锁、已占好今日次数),``remaining`` 是这一局之后的今日剩余次数。"""
+    res = {'remaining': remaining, 'hit': False, 'titles': [], 'dup': False, 'group': None, 'complete': False}
+    if rng.random() * 100 >= cfg['chance']:
+        return res
+    res['hit'] = True
+    lib = _library_unlocked()
+    by_name = {t['name']: t for t in lib}
+    data = dict(_players.load())
+    rec = _clean_record(data.get(openid)) or {'titles': [], 'equipped': []}
+    counts = {t['name']: _count(t) for t in rec['titles']}
+    unit = _pick_unit(_draw_units(lib, _sets_unlocked(by_name)), set(counts), cfg, rng)
+    if unit is None:
+        res['complete'] = True
+        return res
+    members = unit['titles']
+    if unit['kind'] == 'series':
+        got = [rng.choice(members if cfg['repeat'] else [t for t in members if t not in counts])]
+    else:
+        got = [t for t in members if t not in counts] or members
+    res['dup'] = all(t in counts for t in got)
+    had = dict(counts)
+    for t in got:
+        counts[t] = min(counts.get(t, 0) + 1, COUNT_MAX)
+    res['titles'] = [dict(by_name[t], count=counts[t]) for t in got]
+    if unit['kind'] != 'title':
+        res['group'] = {'name': unit['name'], 'kind': unit['kind'], 'owned': sum(1 for t in members if t in counts), 'total': len(members), 'count': min(counts.get(t, 0) for t in members)}
+    data[openid] = {'titles': [_counted(t, counts[t['name']]) for t in rec['titles']] + [_counted(by_name[t], 1) for t in got if t not in had],
+                    'equipped': rec['equipped'] if rec['titles'] else [got[0]]}
+    _players.save(data)
     return res
 
 
@@ -1174,8 +1186,15 @@ def join_notice(title: dict, player: str) -> str:
     return f'$\\textcolor{{{color_of(title)["hex"]}}}{{\\textbf{{【{title["name"]}】}}}}$ {player} 加入游戏'
 
 
+def draws_per_win(players: int, winners: int) -> int:
+    """一局胜利获取几次:2 人及以下 1 次,3~7 人 2 次,8 人及以上 3 次;多人局(3 人及以上)并列第一时各 1 次。"""
+    if players >= 3 and winners > 1:
+        return 1
+    return 3 if players >= 8 else 2 if players >= 3 else 1
+
+
 def draw_notice(res: dict) -> str:
-    """获取提示正文(@ 玩家那一行由调用方加):没获得写今日剩余次数;获得写获得的头衔,已有的写现有数量,来自套装 / 系列时带上名称,系列另写收集进度。"""
+    """获取提示正文(@ 玩家那一行由调用方加):没获得写今日剩余次数;获得写获得的头衔,已有的标重复,来自套装 / 系列时带上名称,系列另写收集进度。"""
     if not res['hit']:
         return '本次胜利未获得头衔，' + (f'今日还可获取 {res["remaining"]} 次' if res['remaining'] else '今日获取次数已用完')
     if res['complete']:
@@ -1183,14 +1202,29 @@ def draw_notice(res: dict) -> str:
     names = '、'.join(render(t) for t in res['titles'])
     g, dup = res['group'], res['dup']
     if not g:
-        return f'🎉 恭喜您获得头衔：{names}' + (f'（重复，现有 {res["titles"][0]["count"]} 个）' if dup else '')
+        return f'🎉 恭喜您获得头衔：{names}' + ('（重复）' if dup else '')
     if g['kind'] == 'set':
-        return f'🎉 恭喜您获得套装「{g["name"]}」：{names}' + (f'（重复，现有 {g["count"]} 套）' if dup else '')
-    return f'🎉 恭喜您获得系列「{g["name"]}」的头衔：{names}（' + (f'重复，现有 {res["titles"][0]["count"]} 个，' if dup else '') + f'已收集 {g["owned"]} / {g["total"]}）'
+        return f'🎉 恭喜您获得套装「{g["name"]}」：{names}' + ('（重复）' if dup else '')
+    return f'🎉 恭喜您获得系列「{g["name"]}」的头衔：{names}（' + ('重复，' if dup else '') + f'已收集 {g["owned"]} / {g["total"]}）'
+
+
+def draw_notices(results: list) -> str:
+    """一局胜利的获取提示(@ 玩家那一行由调用方加):获得了头衔时逐次列出(只获取一次就只有那一行),再另起一行写今日剩余次数;一次都没获得时合成一句。"""
+    left = results[-1]['remaining']
+    rest = f'今日还可获取 {left} 次' if left else '今日获取次数已用完'
+    if not any(r['hit'] for r in results):
+        return ('本次胜利未获得头衔' if len(results) == 1 else f'本次胜利 {len(results)} 次均未获得头衔') + f'，{rest}'
+    lines = [draw_notice(r) if r['hit'] else '未获得头衔' for r in results]
+    head = [f'本次胜利获取 {len(results)} 次：'] if len(results) > 1 else []
+    return '\n'.join(head + lines + [rest])
+
+
+# 「头衔 获取」里写的每局次数,与 draws_per_win 一致
+PER_WIN_RULE = '每局次数：2人 1 次，3-7人 2 次，8人及以上 3 次（多人局并列第一各 1 次，全员平局不获取）'
 
 
 def draw_rules(gid: str, openid: str = '') -> str:
-    """「头衔 获取」的正文:玩家 ``openid`` 今日剩余次数 / 每日上限(不知道发送者时只写上限)、获取模式、获取概率、活动头衔概率、各颜色概率(颜色名 KaTeX 上色)与开放群聊(写了注释的列出注释,有群没写时补「等 N 个」,都没写只写群数),后面说明包不包括本群(``gid`` 为空是私信,不能获取);没开启时只写一句。"""
+    """「头衔 获取」的正文:玩家 ``openid`` 今日剩余次数 / 每日上限(不知道发送者时只写上限)、每局次数、获取模式、获取概率、活动头衔概率、各颜色概率(颜色名 KaTeX 上色)与开放群聊(写了注释的列出注释,有群没写时补「等 N 个」,都没写只写群数),后面说明包不包括本群(``gid`` 为空是私信,不能获取);没开启时只写一句。"""
     with _lock:
         cfg = _draw_config_unlocked()
         hexes = {c['name']: c['hex'] for c in _presets_unlocked('color')}
@@ -1205,7 +1239,7 @@ def draw_rules(gid: str, openid: str = '') -> str:
     group = f'开放群聊：{groups}' + (('（包括本群）' if gid in cfg['groups'] else '（不包括本群）') if gid else '（私信不能获取）')
     limit = cfg['daily_limit']
     times = f'今日剩余：{max(limit - used, 0)} / {limit}' if openid else f'每日上限：{limit}'
-    return '\n'.join([f'{times}（仅计分胜利）', mode, f'获取概率：{cfg["chance"]:g}%', f'活动头衔概率：{cfg["event_chance"]:g}%', f'颜色概率：{shades}', group])
+    return '\n'.join([f'{times}（仅计分胜利）', PER_WIN_RULE, mode, f'获取概率：{cfg["chance"]:g}%', f'活动头衔概率：{cfg["event_chance"]:g}%', f'颜色概率：{shades}', group])
 
 
 def player_label(openid: str) -> str:

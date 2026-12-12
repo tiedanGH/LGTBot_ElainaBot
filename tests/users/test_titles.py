@@ -703,7 +703,7 @@ async def test_title_main_command_routes_subcommands_and_answers_the_rest_with_h
     assert await _call('头衔获取') == dispatcher._TITLE_DRAW_HEAD + '当前未开启头衔获取'
     assert titles.set_draw_config(dict(titles.draw_config(), groups=[HOST])) is None
     md = await _call('/头衔 获取')
-    assert md.startswith(dispatcher._TITLE_DRAW_HEAD + '今日剩余：3 / 3（仅计分胜利）\n获取模式：') and md.endswith('开放群聊：1 个（不包括本群）')
+    assert md.startswith(dispatcher._TITLE_DRAW_HEAD + '今日剩余：3 / 3（仅计分胜利）\n' + titles.PER_WIN_RULE + '\n获取模式：') and md.endswith('开放群聊：1 个（不包括本群）')
     assert '抽' not in md
     assert (await _call('头衔 获取', group=False)).endswith('开放群聊：1 个（私信不能获取）')
     assert renders == []

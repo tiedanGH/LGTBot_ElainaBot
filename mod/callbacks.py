@@ -981,32 +981,43 @@ def _consume_pending_draw(key: str, target_id: str) -> None:
         asyncio.get_running_loop().create_task(_run_title_draws(target_id))
 
 
-def _draw_one(uid: str):
-    """抽一次并给抽中的记审计(重复的写上抽完后的数量),返回 ``titles.draw`` 的结果(在线程池里跑:读写头衔文件、查昵称都是阻塞 I/O)。"""
-    res = titles.draw(uid)
-    if res and res['titles']:
-        got = '、'.join(f'「{t["name"]}」' + (f'×{t["count"]}' if t['count'] > 1 else '') for t in res['titles'])
-        audit.record('title', '获得头衔', f'{titles.player_label(uid)}：{got}', src=audit.SRC_AUTO)
-    return res
+def _round_titles(results: list) -> dict:
+    """一局里获得的头衔 → 获得后的数量:同一个头衔获得多次时取最后的数量,按第一次获得的先后。"""
+    got = {}
+    for r in results:
+        for t in r['titles']:
+            got[t['name']] = t['count']
+    return got
+
+
+def _draw_round(uid: str, times: int) -> list | None:
+    """给玩家获取一局的 ``times`` 次,获得的头衔合记一条审计(重复的写上获得后的数量);返回 ``titles.draw_win`` 的结果(在线程池里跑:读写头衔文件、查昵称都是阻塞 I/O)。"""
+    results = titles.draw_win(uid, times)
+    got = _round_titles(results or [])
+    if got:
+        audit.record('title', '获得头衔', f'{titles.player_label(uid)}：' + '、'.join(f'「{n}」' + (f'×{c}' if c > 1 else '') for n, c in got.items()), src=audit.SRC_AUTO)
+    return results
 
 
 async def _run_title_draws(gid: str) -> None:
-    """给这局的第一名(并列都算)各抽一次头衔,每人一条 @ 提示;全员同分的平局与今日次数用完的不抽也不提示。"""
+    """给这局的第一名(并列都算)按人数各获取 1~3 次(见 ``titles.draws_per_win``),每人一条 @ 提示;全员同分的平局与今日次数用完的不获取也不提示。"""
     loop = asyncio.get_running_loop()
     key = helpers.target_key(gid, False)
     try:
-        mid, winners = await loop.run_in_executor(None, metrics.latest_match_winners, gid)
+        mid, winners, players = await loop.run_in_executor(None, metrics.latest_match_winners, gid)
         if mid is None or mid in _drawn_matches:
             return
         _drawn_matches.append(mid)
+        times = titles.draws_per_win(players, len(winners))
         for uid in winners:
-            res = await loop.run_in_executor(None, _draw_one, uid)
-            if res is None:
+            results = await loop.run_in_executor(None, _draw_round, uid, times)
+            if not results:
                 continue
-            got = '、'.join(t['name'] for t in res['titles'])
+            got = '、'.join(_round_titles(results))
+            hit = any(r['hit'] for r in results)
             async with _get_send_lock(key):
-                page_logs.log_outgoing(gid, False, f'[头衔获取] {uid} ' + (f'获得 {got}' if got else '已集齐' if res['hit'] else '未获得'))
-                await _send_text_quota_managed(gid, False, f'<@{uid}>\n{titles.draw_notice(res)}', None)
+                page_logs.log_outgoing(gid, False, f'[头衔获取] {uid} ' + (f'获得 {got}' if got else '已集齐' if hit else '未获得'))
+                await _send_text_quota_managed(gid, False, f'<@{uid}>\n{titles.draw_notices(results)}', None)
     except Exception as e:
         log.warning(f'头衔获取失败 ({gid}): {e}')
 

@@ -274,11 +274,11 @@ def test_draw_remaining_counts_down_and_is_none_while_draws_are_off(monkeypatch)
 def test_draw_rules_list_chances_colours_and_groups():
     assert titles.draw_rules(G1) == '当前未开启头衔获取'                  # 默认没有抽取群
     _config(groups=[G1, G2], colors=[{'color': '蓝', 'percent': 90}, {'color': '紫', 'percent': 10}])
-    assert titles.draw_rules(G1).split('\n') == ['每日上限：3（仅计分胜利）', '获取模式：可重复', '获取概率：2.5%', '活动头衔概率：60%',
+    assert titles.draw_rules(G1).split('\n') == ['每日上限：3（仅计分胜利）', titles.PER_WIN_RULE, '获取模式：可重复', '获取概率：2.5%', '活动头衔概率：60%',
                                                  '颜色概率：$\\textcolor{#2980B9}{\\text{蓝}}$ 90%、$\\textcolor{#8E44AD}{\\text{紫}}$ 10%', '开放群聊：2 个（包括本群）']
     assert titles.draw_rules(U1).endswith('开放群聊：2 个（不包括本群）') and titles.draw_rules('').endswith('开放群聊：2 个（私信不能获取）')
     _config(groups=[G1, G2], repeat=False)
-    assert titles.draw_rules(G1).split('\n')[1] == '获取模式：不重复'
+    assert titles.draw_rules(G1).split('\n')[2] == '获取模式：不重复'
     _config(groups=[G1, G2], chance=0)
     assert titles.draw_rules(G1) == '当前未开启头衔获取'
 
@@ -296,7 +296,7 @@ def test_draw_rules_name_groups_by_their_notes():
 def test_draw_rules_show_the_players_remaining_draws_today(monkeypatch):
     _setup_library()
     _config(daily_limit=2, chance=50)
-    assert titles.draw_rules(G1, U1).split('\n')[:2] == ['今日剩余：2 / 2（仅计分胜利）', '获取模式：可重复']
+    assert titles.draw_rules(G1, U1).split('\n')[:3] == ['今日剩余：2 / 2（仅计分胜利）', titles.PER_WIN_RULE, '获取模式：可重复']
     titles.draw(U1, _Rng(0.9))
     assert titles.draw_rules(G1, U1).split('\n')[0] == '今日剩余：1 / 2（仅计分胜利）' and titles.draw_rules('', U2).split('\n')[0] == '今日剩余：2 / 2（仅计分胜利）'
     titles.draw(U1, _Rng(0.9))
@@ -353,20 +353,47 @@ def test_repeat_mode_draws_owned_titles_again_and_counts_them():
     titles.set_record(U1, [_t('C')], 'C')
     res = titles.draw(U1, _Rng(0.0, 0.99, 0.0))                     # 长期池蓝色:C 与星月套装 → 已有的 C 照样抽到
     assert res['titles'] == [dict(_t('C'), count=2)] and res['dup'] and res['group'] is None
-    assert titles.draw_notice(res).endswith('（重复，现有 2 个）')
+    assert titles.draw_notice(res).endswith('（重复）')
     res = titles.draw(U1, _Rng(0.0, 0.99, 0.0, picks=[1]))          # 星月套装:先补齐缺的成员,不算重复
     assert res['titles'] == [dict(_t('A'), count=1), dict(_t('B'), count=1)] and not res['dup']
     assert res['group'] == {'name': '星月', 'kind': 'set', 'owned': 2, 'total': 2, 'count': 1}
     res = titles.draw(U1, _Rng(0.0, 0.99, 0.0, picks=[1]))          # 整套都有:每个成员各加一
-    assert res['dup'] and res['group']['count'] == 2 and titles.draw_notice(res).endswith('（重复，现有 2 套）')
+    assert res['dup'] and res['group']['count'] == 2 and titles.draw_notice(res).endswith('（重复）')
     assert titles.get(U1) == {'titles': [dict(_t('C'), count=2), dict(_t('A'), count=2), dict(_t('B'), count=2)], 'equipped': ['C']}
     res = titles.draw(U1, _Rng(0.0, 0.0, 0.0, picks=[0, 1]))        # 活动池 → 浪花系列 → 从全部成员里给 F
     assert res['titles'] == [dict(_t('F', category='活动'), count=1)] and not res['dup']
     res = titles.draw(U1, _Rng(0.0, 0.0, 0.0, picks=[0, 1]))
     assert res['dup'] and res['group'] == {'name': '浪花', 'kind': 'series', 'owned': 1, 'total': 2, 'count': 0}
-    assert titles.draw_notice(res).endswith('（重复，现有 2 个，已收集 1 / 2）')
+    assert titles.draw_notice(res).endswith('（重复，已收集 1 / 2）')
     titles.set_record(U1, [dict(_t('C'), count=titles.COUNT_MAX)], 'C')
     assert titles.draw(U1, _Rng(0.0, 0.99, 0.0))['titles'] == [dict(_t('C'), count=titles.COUNT_MAX)]     # 到上限不再加
+
+
+def test_draws_per_win_follow_the_player_count_and_ties():
+    """★ 2 人及以下 1 次、3~7 人 2 次、8 人及以上 3 次;多人局并列第一各 1 次。"""
+    assert [titles.draws_per_win(n, 1) for n in (1, 2, 3, 7, 8, 12)] == [1, 1, 2, 2, 3, 3]
+    assert titles.draws_per_win(3, 2) == titles.draws_per_win(8, 4) == 1
+
+
+def test_draw_notices_add_the_remaining_count_and_merge_all_misses():
+    """一局的获取提示:获得了头衔时逐次列出,再另起一行写今日剩余;一次都没获得时合成一句,不逐次列出。"""
+    hit = {'remaining': 1, 'hit': True, 'titles': [dict(_t('A'), count=1)], 'dup': False, 'group': None, 'complete': False}
+    miss = dict(hit, hit=False, titles=[])
+    a = '🎉 恭喜您获得头衔：$\\textcolor{#2980B9}{\\text{A}}$'
+    assert titles.draw_notices([hit]) == f'{a}\n今日还可获取 1 次'
+    assert titles.draw_notices([hit, miss]) == f'本次胜利获取 2 次：\n{a}\n未获得头衔\n今日还可获取 1 次'
+    assert titles.draw_notices([miss]) == '本次胜利未获得头衔，今日还可获取 1 次'
+    assert titles.draw_notices([dict(miss, remaining=0)] * 3) == '本次胜利 3 次均未获得头衔，今日获取次数已用完'
+
+
+def test_draw_win_takes_one_daily_slot_for_all_its_draws():
+    """★ 每日上限按胜利计:一局不论获取几次只占一次。"""
+    _setup_library()
+    _config(daily_limit=2)
+    res = titles.draw_win(U1, 3, _Rng(0.9, 0.9, 0.9))
+    assert len(res) == 3 and all(not r['hit'] and r['remaining'] == 1 for r in res)
+    assert titles.draw_remaining(U1) == 1
+    assert titles.draw_win(U1, 2, _Rng(0.9, 0.9)) and titles.draw_win(U1, 1, _Rng(0.9)) is None
 
 
 def test_draw_notices_say_what_happened():
@@ -421,13 +448,13 @@ async def test_game_over_in_a_draw_group_draws_for_each_winner_after_the_result(
     _setup_library()
     _config(groups=[G1], daily_limit=1)
     gid = G1
-    monkeypatch.setattr(callbacks.metrics, 'latest_match_winners', lambda g: (7, [U1, U2]) if g == gid else (None, []))
+    monkeypatch.setattr(callbacks.metrics, 'latest_match_winners', lambda g: (7, [U1, U2], 3) if g == gid else (None, [], 0))   # 三人局 U1、U2 并列第一:各获取 1 次
     monkeypatch.setattr(titles, '_rng', _Rng(0.5, 0.0, 0.99, 0.0))   # U1 没抽中;U2 抽中 A
     monkeypatch.setattr(callbacks.titles, 'player_label', lambda uid: uid)
     await _game_over(gid)
     assert sent[0] == (gid, '游戏结束，公布分数：')                     # 先结算,后抽取
     msgs = [e[1] for e in sent[1:] if e[0] == gid]
-    assert msgs == [f'<@{U1}>\n本次胜利未获得头衔，今日获取次数已用完', f'<@{U2}>\n🎉 恭喜您获得头衔：$\\textcolor{{#2980B9}}{{\\text{{A}}}}$']
+    assert msgs == [f'<@{U1}>\n本次胜利未获得头衔，今日获取次数已用完', f'<@{U2}>\n🎉 恭喜您获得头衔：$\\textcolor{{#2980B9}}{{\\text{{A}}}}$\n今日获取次数已用完']
     assert ('audit', 'title', '获得头衔', f'{U2}：「A」') in sent
     sent.clear()
     await _game_over(gid)                                           # 同一局不重复抽
@@ -435,6 +462,31 @@ async def test_game_over_in_a_draw_group_draws_for_each_winner_after_the_result(
     callbacks._drawn_matches.clear()
     await _game_over(gid)                                           # 换一局:两人今天都用完了,不抽也不提示
     assert sent[1:] == [(gid, '游戏结束，公布分数：')]
+
+
+async def test_bigger_games_give_the_winner_more_draws_in_one_notice(monkeypatch, sent):
+    """★ 8 人局的唯一第一名获取 3 次,只占一次每日次数;一次都没获得时合成一句提示。"""
+    _setup_library()
+    _config(groups=[G1], daily_limit=2)
+    monkeypatch.setattr(callbacks.metrics, 'latest_match_winners', lambda g: (9, [U1], 8))
+    monkeypatch.setattr(titles, '_rng', _Rng(0.5, 0.5, 0.5))
+    await _game_over(G1)
+    msgs = [e[1] for e in sent[1:] if e[0] == G1]
+    assert msgs == [f'<@{U1}>\n本次胜利 3 次均未获得头衔，今日还可获取 1 次']
+
+
+async def test_titles_won_in_one_round_are_audited_once(monkeypatch, sent):
+    """★ 一局获得多个头衔合记一条审计,同一头衔获得多次写最终数量;提示逐次列出后写今日剩余。"""
+    _setup_library()
+    _config(groups=[G1], daily_limit=1)
+    monkeypatch.setattr(callbacks.metrics, 'latest_match_winners', lambda g: (9, [U1], 8))
+    monkeypatch.setattr(titles, '_rng', _Rng(0.0, 0.99, 0.0, 0.0, 0.99, 0.0, 0.5))   # 获得 A → 再获得 A → 没获得
+    monkeypatch.setattr(callbacks.titles, 'player_label', lambda uid: uid)
+    await _game_over(G1)
+    assert [e for e in sent if e[0] == 'audit'] == [('audit', 'title', '获得头衔', f'{U1}：「A」×2')]
+    a = '🎉 恭喜您获得头衔：$\\textcolor{#2980B9}{\\text{A}}$'
+    msgs = [e[1] for e in sent[1:] if e[0] == G1]
+    assert msgs == [f'<@{U1}>\n本次胜利获取 3 次：\n{a}\n{a}（重复）\n未获得头衔\n今日获取次数已用完']
 
 
 @pytest.mark.parametrize('target_id, is_uid, kind', [
@@ -446,6 +498,6 @@ async def test_no_draw_outside_scored_games_in_draw_groups(monkeypatch, sent, ta
     _setup_library()
     _config(groups=[G1])
     calls = []
-    monkeypatch.setattr(callbacks.metrics, 'latest_match_winners', lambda g: calls.append(g) or (7, [U1]))
+    monkeypatch.setattr(callbacks.metrics, 'latest_match_winners', lambda g: calls.append(g) or (7, [U1], 2))
     await _game_over(target_id, is_uid, kind)
     assert calls == [] and [e[1] for e in sent] == ['游戏结束，公布分数：']

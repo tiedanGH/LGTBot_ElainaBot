@@ -1148,7 +1148,7 @@ def test_game_detail_player_side_failure_keeps_the_match_side():
 
 
 def test_latest_match_winners_takes_the_group_last_fresh_match_and_ties():
-    """★ 头衔抽取:群里刚结束的那局,rank_score 最大的都算第一(并列都算);太久以前的、别的群的、私信的都不认。"""
+    """★ 头衔获取:群里刚结束的那局,rank_score 最大的都算第一(并列都算),同时带回参与人数;太久以前的、别的群的、私信的都不认。"""
     now = datetime.now()
     fresh = now.strftime('%Y-%m-%d %H:%M:%S')
     _make_db([
@@ -1157,16 +1157,16 @@ def test_latest_match_winners_takes_the_group_last_fresh_match_and_ties():
         ('五子棋', fresh, 'G2', [('E', 3), ('F', 1)]),
         ('五子棋', fresh, '', [('P', 3), ('Q', 1)]),
     ])
-    assert metrics.latest_match_winners('G1') == (2, ['A', 'C'])
-    assert metrics.latest_match_winners('G2') == (3, ['E'])
-    assert metrics.latest_match_winners('G9') == (None, [])
-    assert metrics.latest_match_winners('') == (None, [])
+    assert metrics.latest_match_winners('G1') == (2, ['A', 'C'], 3)
+    assert metrics.latest_match_winners('G2') == (3, ['E'], 2)
+    assert metrics.latest_match_winners('G9') == (None, [], 0)
+    assert metrics.latest_match_winners('') == (None, [], 0)
     later = now + timedelta(seconds=metrics.LATEST_MATCH_WITHIN + 5)
-    assert metrics.latest_match_winners('G1', now=later) == (None, [])
+    assert metrics.latest_match_winners('G1', now=later) == (None, [], 0)
 
 
 def test_latest_match_winners_skips_matches_where_everyone_ties():
-    """★ 两人及以上全员同分(含双人平局)不抽;有人分数不同时并列第一照常都算(四人第一一人垫底也抽);单人局照常算第一。"""
+    """★ 两人及以上全员同分(含双人平局)不获取;有人分数不同时并列第一照常都算(四人第一一人垫底也算);单人局照常算第一。"""
     fresh = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     _make_db([
         ('五子棋', fresh, 'G1', ['A', 'B', 'C']),
@@ -1174,7 +1174,7 @@ def test_latest_match_winners_skips_matches_where_everyone_ties():
         ('五子棋', fresh, 'G3', [('F', 9), ('G', 9), ('H', 9), ('I', 9), ('J', 1)]),
         ('五子棋', fresh, 'G4', ['K']),
     ])
-    assert metrics.latest_match_winners('G1') == (1, [])
-    assert metrics.latest_match_winners('G2') == (2, [])
-    assert metrics.latest_match_winners('G3') == (3, ['F', 'G', 'H', 'I'])
-    assert metrics.latest_match_winners('G4') == (4, ['K'])
+    assert metrics.latest_match_winners('G1') == (1, [], 3)
+    assert metrics.latest_match_winners('G2') == (2, [], 2)
+    assert metrics.latest_match_winners('G3') == (3, ['F', 'G', 'H', 'I'], 5)
+    assert metrics.latest_match_winners('G4') == (4, ['K'], 1)
