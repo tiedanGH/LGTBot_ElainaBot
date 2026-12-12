@@ -396,6 +396,9 @@ BUILTIN_BLOCKED_COMMANDS: tuple[str, ...] = (
 # 与内置表共同组成屏蔽表;匹配语义比内置表严格(斜杠按配置原样)。
 BLOCKED_COMMANDS: tuple[str, ...] = ()
 
+# 引擎把「荣誉列表」的关键词直接拼进 SQL 字符串,带单引号的能改写查询,按屏蔽指令拦下
+_HONOR_INJECTION_RE = re.compile(r"^[/#]?荣誉列表\s.*'", re.S)
+
 # 复制粘贴出来的 @ 只是一段「@机器人名称」纯文本,payload 里没有 mentions,is_at_self 为假 —— 但用户就是在 @ 机器人。
 # 开启后把这类消息也当作 @,剥掉前缀再往下走;关闭则只认真实 @。由 config.text_at_as_mention 下发。
 TEXT_AT_AS_MENTION: bool = True
@@ -449,9 +452,12 @@ def _is_blocked_command(text: str) -> bool:
     内置项:斜杠不敏感;完整匹配,或后跟空白 / 数字的前缀匹配。
     配置项:斜杠**严格匹配** —— 配置带 ``/`` 只挡带 ``/`` 的消息,两种写法互不通配;
     完整匹配,或「指令 + 空白 + 参数」前缀匹配。
+    另拦下关键词带单引号的「荣誉列表」(见 ``_HONOR_INJECTION_RE``)。
     """
     if not text:
         return False
+    if _HONOR_INJECTION_RE.match(text):
+        return True
     bare = text[1:] if text.startswith('/') else text
     for cmd in BUILTIN_BLOCKED_COMMANDS:
         if bare == cmd:

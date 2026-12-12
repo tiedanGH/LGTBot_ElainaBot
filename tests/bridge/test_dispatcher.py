@@ -462,6 +462,14 @@ def test_builtin_blocked_commands_cover_all_plugin_forms():
         assert not dispatcher._is_blocked_command(text), f'不应命中却挡了: {text!r}'
 
 
+def test_honor_list_keywords_with_quotes_never_reach_the_engine():
+    """★ 引擎把「荣誉列表」的关键词直接拼进 SQL 字符串:带单引号的关键词按屏蔽指令拦下,外部 API 也转不进去;普通关键词照常转给引擎。"""
+    for text in ("/荣誉列表 a'b", "荣誉列表 '--", "/荣誉列表 x' UNION"):
+        assert dispatcher._is_blocked_command(text) and dispatcher._answered_by_plugin(text), text
+    for text in ('/荣誉列表', '/荣誉列表 冠军', "荣誉列表a'b", '/新游戏 a\'b'):
+        assert not dispatcher._is_blocked_command(text), text
+
+
 def test_config_blocked_commands_keep_strict_slash(monkeypatch):
     """配置追加项是严格语义:斜杠按配置原样匹配,不做互换;
     「指令 + 空白 + 参数」命中,数字连写**不**命中(与内置项的宽松规则区分)。"""
