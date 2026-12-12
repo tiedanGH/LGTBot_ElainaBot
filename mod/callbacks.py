@@ -1145,6 +1145,9 @@ def cb_match_event(target_id: str, is_uid: bool, kind: str, game_name: str):
         state.pending_buttons[key] = buttons.build_game_help_buttons()
 
 
+_ANGLE_TO_FULLWIDTH = str.maketrans({'<': '＜', '>': '＞'})
+
+
 def cb_get_user_name(uid: str) -> str:
     """C++ → Python：返回用户昵称(主框架 data.db users 表;未命中返回 uid 兜底)
 
@@ -1155,8 +1158,9 @@ def cb_get_user_name(uid: str) -> str:
     非 markdown 出站路径(媒体兜底 msg_type=7 / WebUI 消息日志)在各自出口
     用 ``helpers.strip_md_escapes`` 还原,不会露出反斜杠。已知残留:引擎自渲
     的对局图片(HTML)里带特殊字符的昵称会显示 ``\\`` 前缀。
+    引擎把昵称原样拼进对局图片的 HTML(浏览器内核渲染),反斜杠拦不住标签,尖括号先换成全角。
     """
-    return helpers.sanitize_md_name(userinfo.display_name(uid) or uid)
+    return helpers.sanitize_md_name((userinfo.display_name(uid) or uid).translate(_ANGLE_TO_FULLWIDTH))
 
 
 def cb_get_user_avatar_url(uid: str) -> str:

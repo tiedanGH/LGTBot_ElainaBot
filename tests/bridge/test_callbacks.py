@@ -1494,3 +1494,14 @@ def test_engine_crash_restart_is_audited(tmp_path, monkeypatch):
     assert 'SIGSEGV' in e['detail']
     # 用户原文只进本地 log,不能随审计进面板
     assert '触发崩溃的原文' not in e['detail']
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 引擎拿到的昵称拼不出 HTML 标签
+# ─────────────────────────────────────────────────────────────────────────
+
+def test_engine_names_cannot_form_html_tags(monkeypatch):
+    """★ 引擎把昵称原样拼进对局图片的 HTML(浏览器内核渲染),markdown 反斜杠拦不住标签:尖括号换成全角。"""
+    monkeypatch.setattr(callbacks.userinfo, 'display_name', lambda uid: '<img src=//x.cn/a.png>坏')
+    out = callbacks.cb_get_user_name('U1')
+    assert '<' not in out and '>' not in out and out == '＜img src=//x.cn/a.png＞坏'
