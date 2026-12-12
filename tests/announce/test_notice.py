@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""更新公告的分段与三种回执 —— 默认只发最新、历史更新公告列表、按日期区间查询。
+"""更新公告的分段与四种回执 —— 默认只发最新、历史更新公告列表、按日期区间查询、按关键词搜索。
 
 分段只认 ``----- YYYY年M月D日 -----`` 日期行,任何截断都落在日期行上:同一日期永远整段出现。
 """
@@ -233,8 +233,72 @@ async def test_empty_or_invalid_range_does_not_echo_the_input(content):
 @pytest.mark.parametrize('text, hit', [
     ('更新公告', True), ('/更新公告', True), ('更新公告 20261006-20261004', True),
     ('更新公告20260813', True), ('更新公告 20261006 ~ 20261004', True), ('历史更新公告', True),
-    ('/历史更新公告', True), ('更新公告 abc', False), ('更新公告 2026', False),
+    ('/历史更新公告', True), ('更新公告 abc', True), ('更新公告 2026', True), ('历史更新公告 头衔', True),
+    ('更新公告abc', False), ('更新公告 abc\n第二行', False),
 ])
 def test_notice_commands_never_reach_the_engine(text, hit):
     """新的几种写法同样是专属指令,不会再漏给引擎当未知指令。"""
     assert dispatcher._is_exclusive_command(text) is hit
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 关键词搜索
+# ─────────────────────────────────────────────────────────────────────────
+
+def test_search_returns_whole_sections_case_insensitively():
+    s = notice.split_sections('----- 2026年10月12日 -----\n修复 Bug\n其他\n----- 2026年10月6日 -----\n新增功能\n----- 2026年8月27日 -----\n修复 bug 二')
+    found = notice.search(s, 'BUG')
+    assert [x.day for x in found] == [D1, D3] and found[0].lines == ['----- 2026年10月12日 -----', '修复 Bug', '其他']
+    assert notice.search(s, '没有的词') == [] and notice.search(s, '') == []
+
+
+def test_pick_newest_takes_whole_sections_from_both_kinds_within_the_budget():
+    """两类合成一条时间线,从最新起取整段;至少留一段,超长的那段也照留。"""
+    d1, d2, d3 = (notice.Section(d, ['x'] * n) for d, n in ((D1, 3), (D2, 2), (D3, 2)))
+    assert notice.pick_newest([d2], [d1, d3], max_lines=5) == ([d2], [d1])
+    assert notice.pick_newest([d2], [d1, d3], max_lines=7) == ([d2], [d1, d3])
+    big = notice.Section(D3, ['x'] * 50)
+    assert notice.pick_newest([], [big], max_lines=30) == ([], [big])
+
+
+async def test_search_lists_matching_sections_by_kind_without_echoing_the_query(notices):
+    """★ 后面跟的不是日期就搜索:匹配到的整个日期段分重要更新 / 公告详情两块,只有一块匹配就只列一块;关键词不出现在标题与提示里。"""
+    notices['important'] = _doc((date(2026, 9, 14), 1))
+    md, kb = await _say('更新公告 1006')
+    head = md.split('```')[0]
+    assert head.startswith('## 🔍 更新公告搜索\n') and '1006' not in head and '共匹配 1 段' in head
+    assert '```重要更新' not in md and '1006-0' in md and '1006-1' in md and '1012-0' not in md
+    assert kb == [[buttons.BTN_NOTICE_OLDER]]
+    md, _kb = await _say('/历史更新公告 0914')
+    assert '```公告详情' not in md and '0914-0' in md
+    notices['important'] = _doc((D2, 1))
+    md, _kb = await _say('更新公告 1006')
+    assert md.index('```重要更新') < md.index('```公告详情') and '共匹配 2 段' in md
+
+
+@pytest.mark.usefixtures('notices')
+async def test_search_without_matches_says_so_without_echoing():
+    md, kb = await _say('更新公告 不存在的关键词')
+    assert md == '## 🔍 更新公告搜索\n\n未搜索到相关更新公告' and kb == [[buttons.BTN_NOTICE_OLDER]]
+
+
+async def test_search_with_many_matches_shows_the_newest_within_the_line_limit(notices):
+    notices['notice'] = _doc((D1, 20), (D2, 20), (D3, 20))      # 每段 22 行,两段就超出搜索的行数上限
+    md, _kb = await _say('更新公告 -1')
+    assert '共匹配 3 段，只显示最近的 1 段' in md and '1012-19' in md and '1006-1' not in md
+
+
+@pytest.mark.usefixtures('notices')
+async def test_date_after_history_still_queries_the_range():
+    md, _kb = await _say('历史更新公告 20260827')
+    assert md.split('\n')[:2] == ['## 📜 历史更新公告', '> 📅 2026年8月27日']
+
+
+async def test_search_in_a_full_group_answers_without_calling_the_bot(notices, monkeypatch):
+    """全量群里没叫机器人时,「更新公告 <关键词>」同样搜索并回复。"""
+    monkeypatch.setattr(dispatcher, 'TEXT_AT_AS_MENTION', False)
+    ev = _ev('更新公告 1006')
+    ev.event_type, ev.is_at_self, ev.message_id = dispatcher.GROUP_MESSAGE_CREATE, False, ''
+    await dispatcher.lgtbot_update_notice(ev, None)
+    ev.reply.assert_awaited_once()
+    assert '1006-0' in ev.reply.await_args.args[0]

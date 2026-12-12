@@ -100,7 +100,7 @@ _LGT_MSG_EVENTS = frozenset({
 _P_QUERY_ID = r'^(?i:查询id)\s+(\S+)$'
 _P_MENU     = r'^/?菜单$'
 _P_MORE     = r'^/?更多功能$'
-_P_NOTICE   = r'^/?(?:更新公告(?:\s*(\d{8})(?:\s*[-~～]\s*(\d{8}))?)?|(历史更新公告))$'
+_P_NOTICE   = r'^/?(历史)?更新公告(?:\s*(\d{8})(?:\s*[-~～]\s*(\d{8}))?|\s+(\S[^\n]*?))?\s*$'
 _P_TROUBLE  = r'^/?疑难解答$'
 _P_ABOUT    = r'^/?关于$'
 _P_RESTART  = r'^重启(?:\s+(.+))?$'
@@ -733,30 +733,33 @@ _NOTICE_RE = re.compile(_P_NOTICE)
 
 @handler(_P_NOTICE,
          name='更新公告',
-         desc='实时读取公告数据文件：「历史更新公告」列出更早的日期区间，「更新公告 日期」按时间查看',
+         desc='实时读取公告数据文件：「历史更新公告」列出更早的日期区间，「更新公告 日期」按时间查看，「更新公告 关键词」搜索',
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
 async def lgtbot_update_notice(event, match):
-    """收到「更新公告」/「历史更新公告」/「更新公告 <日期区间>」(文本或按钮)。
+    """收到「更新公告」/「历史更新公告」/「更新公告 <日期区间>」/「更新公告 <关键词>」(文本或按钮)。
 
     · 更新公告:重要更新最近几段 + 公告详情最新一个日期段,底部一个「历史更新公告」回调按钮
     · 历史更新公告:新发一条日期区间列表,每行是回填指令(不占键盘行;cmd-input 回填后由用户发出)
     · 更新公告 <日期区间>:发这段时间的重要更新与公告详情
-    两份 txt 每次现读,分段规则见 notice 模块。
+    · 更新公告 <关键词>:后面跟的不是日期就按关键词搜索
+    日期区间与关键词前面带「历史」也认。两份 txt 每次现读,分段规则见 notice 模块。
     """
     if helpers.is_foreign_event(event):
         return
     if event.is_interaction and not _answer_button(event):
         return
     m = match or _NOTICE_RE.match((event.content or '').strip())
-    start, end, older = m.groups() if m else (None, None, None)
+    older, start, end, query = m.groups() if m else (None, None, None, None)
     details = notice.split_sections(_read_update_notice())
     important = notice.split_sections(_read_important_update())
-    if older:
-        await _reply_notice_ranges(event, details, important)
+    if query:
+        await _reply_notice_search(event, details, important, query)
     elif start:
         await _reply_notice_range(event, details, important, start, end or start)
+    elif older:
+        await _reply_notice_ranges(event, details, important)
     else:
         await _reply_notice_latest(event, details, important)
 
@@ -786,7 +789,26 @@ async def _reply_notice_ranges(event, details: list, important: list) -> None:
                   for a, b in ranges]
     else:
         lines.append('暂无历史更新公告')
+    lines += ['', '> 🔍 发送「更新公告 关键词」进行搜索']
     await event.reply('\n'.join(lines))
+
+
+async def _reply_notice_search(event, details: list, important: list, query: str) -> None:
+    """「更新公告 <关键词>」:正文含关键词的整段,重要更新与公告详情分两块,只有一块有就只列那一块,都没有回未搜索到;匹配多时从最新起取到行数上限。"""
+    imp, det = notice.search(important, query), notice.search(details, query)
+    total = len(imp) + len(det)
+    if total:
+        imp, det = notice.pick_newest(imp, det)
+        shown = len(imp) + len(det)
+        parts = ['## 🔍 更新公告搜索', f'> 共匹配 {total} 段' + (f'，只显示最近的 {shown} 段' if shown < total else ''), '']
+        if imp:
+            parts += [f'```重要更新\n{notice.render(imp)}\n```', '']
+        if det:
+            parts += [f'```公告详情\n{notice.render(det)}\n```', '']
+        md = '\n'.join(parts).rstrip()
+    else:
+        md = '## 🔍 更新公告搜索\n\n未搜索到相关更新公告'
+    await event.reply(md, buttons=buttons.build_notice_buttons(older=True, sponsor=False))
 
 
 async def _reply_notice_range(event, details: list, important: list, a: str, b: str) -> None:

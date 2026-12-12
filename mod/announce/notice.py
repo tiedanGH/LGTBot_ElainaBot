@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""更新公告的分段 —— 按日期行切开:默认只给最新一段,更早的(连同同期的重要更新)按日期区间列出与查询。
+"""更新公告的分段 —— 按日期行切开:默认只给最新一段,更早的(连同同期的重要更新)按日期区间列出与查询,也能按关键词搜出整段。
 
 ``update_notice.txt``(更新公告)与 ``important_update.txt``(重要更新)都是最新写在最上面,
 每段以 ``----- YYYY年M月D日 -----`` 日期行开头。只在日期行处切,同一日期永远整段出现。
@@ -20,6 +20,8 @@ _DATE_LINE = re.compile(r'^-{3,}\s*(\d{4})年(\d{1,2})月(\d{1,2})日\s*-{3,}$')
 IMPORTANT_LINES = 10
 # 「历史更新公告」里一个日期区间的行数上限(两份合计);超长的单个日期独占一个区间
 RANGE_LINES = 30
+# 「更新公告 关键词」搜索结果的行数上限(两份合计);超出时从最新起取整段
+SEARCH_LINES = RANGE_LINES
 
 
 class Section(NamedTuple):
@@ -100,6 +102,25 @@ def in_range(sections: list, a: date, b: date) -> list:
     """日期落在 ``a``、``b`` 之间(含两端,先后不限)的段。"""
     lo, hi = min(a, b), max(a, b)
     return [s for s in sections if s.day is not None and lo <= s.day <= hi]
+
+
+def search(sections: list, query: str) -> list:
+    """正文含 ``query`` 的整段(不分大小写,日期行也算),保持文件顺序。"""
+    q = (query or '').casefold()
+    return [s for s in sections if q and any(q in line.casefold() for line in s.lines)]
+
+
+def pick_newest(important: list, details: list, max_lines: int = SEARCH_LINES) -> tuple:
+    """两份段按日期合成一条时间线,从最新起取整段,累计不超过 ``max_lines`` 行(至少一段);返回 ``(重要更新, 公告详情)`` 各自留下的段,顺序不变。"""
+    both = [*important, *details]
+    keep, used = set(), 0
+    for i in sorted(range(len(both)), key=lambda i: both[i].day or date.min, reverse=True):
+        if keep and used + len(both[i].lines) > max_lines:
+            break
+        keep.add(i)
+        used += len(both[i].lines)
+    n = len(important)
+    return [s for i, s in enumerate(important) if i in keep], [s for i, s in enumerate(details) if n + i in keep]
 
 
 def _cn(d: date, year: bool = True) -> str:
