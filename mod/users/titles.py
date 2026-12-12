@@ -9,14 +9,14 @@
   · ``limited.json``:形状同头衔库,限定库
   · ``titles.json``:``{"<openid>": {"titles": [{"name", "color", "category", "count"?}, ...], "equipped": [头衔名, ...]}}``,``count`` 是重复的数量,为 1 时不写;``equipped`` 按装备先后,旧版本单个头衔名或 null 也识别,引擎重新启动时转成列表
   · ``sets.json``:``[{"name": 名称, "kind": "set" | "series", "titles": [头衔名, ...]}, ...]``,套装 / 系列,成员都是库内头衔且同色同分类
-  · ``draw.json``:头衔抽取配置(每日次数、是否可重复、抽中概率、活动池概率、各颜色概率、抽取群及其注释);``draw_counts.json`` 记当天每人已抽次数
+  · ``draw.json``:头衔获取配置(每日次数、是否可重复、获取概率、活动头衔概率、各颜色概率、开放群聊及其注释);``draw_counts.json`` 记当天每人已获取次数
 
 名字都唯一并直接按名引用(头衔库、限定库与套装 / 系列之间也不重复):颜色 / 分类改名连同两个库与玩家头衔一起换名,还有头衔在用的不能删除;两个库里改名、改颜色分类同步到持有者。
-玩家头衔与头衔库同名即库内头衔,与限定库同名即限定头衔,颜色分类都跟随所在的库;限定头衔不参与抽取,只在持有者的头衔列表里出现。
+玩家头衔与头衔库同名即库内头衔,与限定库同名即限定头衔,颜色分类都跟随所在的库;限定头衔不会通过胜利获得,只在持有者的头衔列表里出现。
 排序一律先分类、再颜色;序号按展示顺序(限定在前、库内在后)计。展示时用 KaTeX 行内上色。
 套装按整套持有:持有全部成员就算持有这套,套数取成员里最小的数量;系列的成员各自持有。
-抽取:抽取群里计分对局的第一名每次胜利抽一次(每日有上限,全员同分的平局不抽),抽中后先选活动池 / 长期池、再按颜色概率选稀有度;套装 / 系列整体算一个头衔。
-可重复模式下已获得的也会抽到并加数量,不重复模式只抽还没获得的。
+获取:开放群聊里计分对局的第一名每次胜利有一定概率获得头衔(每日有上限,全员同分的平局不算),获得时先在活动头衔 / 长期头衔中选、再按颜色概率选稀有度;套装 / 系列整体算一个头衔。
+可重复模式下已获得的也会再次获得并加数量,不重复模式只给还没获得的。
 """
 
 from __future__ import annotations
@@ -302,11 +302,11 @@ def _set_presets(kind: str, rows) -> str | None:
             if name in current and renames.get(name, name) not in names:
                 return f'{label}「{name}」还有 {n} 个头衔在用，先给这些头衔换一个再删除'
         if kind == 'color':
-            # 只认保存过的抽取配置;没保存过时默认配置里删掉的颜色读取时直接去掉
+            # 只认保存过的获取配置;没保存过时默认配置里删掉的颜色读取时直接去掉
             for c in _draw.load().get('colors') or []:
                 name = c.get('color') if isinstance(c, dict) else None
                 if name in current and renames.get(name, name) not in names:
-                    return f'颜色「{name}」在头衔抽取配置里有概率，先在抽取配置里移除再删除'
+                    return f'颜色「{name}」在头衔获取配置里有概率，先在获取配置里移除再删除'
         moved = {o: n for o, n in renames.items() if o != n}
         if moved:
             _rename_unlocked(kind, moved)
@@ -966,7 +966,7 @@ def delete(openid: str) -> bool:
     return True
 
 
-# ──────── 头衔抽取 ────────────────────────────────────────────────────────
+# ──────── 头衔获取 ────────────────────────────────────────────────────────
 
 _rng = random.SystemRandom()
 
@@ -994,7 +994,7 @@ def _draw_colors(items, color_names: set) -> list[dict]:
 
 
 def _draw_config_unlocked() -> dict:
-    """读到的抽取配置规整成合法形状:坏的字段用默认值;颜色概率一个可用的都没有时用默认的(其中已删除的颜色去掉)。"""
+    """读到的获取配置规整成合法形状:坏的字段用默认值;颜色概率一个可用的都没有时用默认的(其中已删除的颜色去掉)。"""
     raw = _draw.load()
     color_names = {c['name'] for c in _presets_unlocked('color')}
     limit, groups, notes = raw.get('daily_limit'), raw.get('groups'), raw.get('group_notes')
@@ -1012,32 +1012,32 @@ def _draw_config_unlocked() -> dict:
 
 
 def draw_config() -> dict:
-    """头衔抽取配置(副本):``daily_limit`` 每日次数上限、``repeat`` 是否可重复、``chance`` 抽中概率、``event_chance`` 活动池概率、``colors`` 各颜色概率(%)、``groups`` 抽取群、``group_notes`` 抽取群的注释(群 openid → 注释)。"""
+    """头衔获取配置(副本):``daily_limit`` 每日次数上限、``repeat`` 是否可重复、``chance`` 获取概率、``event_chance`` 活动头衔概率、``colors`` 各颜色概率(%)、``groups`` 开放群聊、``group_notes`` 开放群聊的注释(群 openid → 注释)。"""
     with _lock:
         return _draw_config_unlocked()
 
 
 def set_draw_config(cfg) -> str | None:
-    """面板保存抽取配置,不合法时返回原因(不写盘);各颜色概率之和须为 100%。``groups`` 每项是文本框里的一行,行尾「空格 + #」之后是该群的注释。"""
+    """面板保存获取配置,不合法时返回原因(不写盘);各颜色概率之和须为 100%。``groups`` 每项是文本框里的一行,行尾「空格 + #」之后是该群的注释。"""
     if not isinstance(cfg, dict):
-        return '抽取配置格式错误'
+        return '获取配置格式错误'
     limit = cfg.get('daily_limit')
     if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= DRAW_LIMIT_MAX:
-        return f'每日抽取次数上限应为 0–{DRAW_LIMIT_MAX} 的整数'
+        return f'每日获取次数上限应为 0–{DRAW_LIMIT_MAX} 的整数'
     if not isinstance(cfg.get('repeat'), bool):
-        return '抽取模式格式错误'
-    for k, label in (('chance', '头衔抽取概率'), ('event_chance', '活动池概率')):
+        return '获取模式格式错误'
+    for k, label in (('chance', '头衔获取概率'), ('event_chance', '活动头衔概率')):
         if _percent(cfg.get(k)) is None:
             return f'{label}应为 0–100 的百分比'
     colors, groups = cfg.get('colors'), cfg.get('groups')
     if not isinstance(colors, list) or not colors:
         return '至少要给一个颜色配置概率'
     if not isinstance(groups, list) or not all(isinstance(g, str) for g in groups):
-        return '抽取群聊格式错误'
+        return '开放群聊格式错误'
     rows = [split_note(g) for g in groups if g.strip()]
     bad = next((i for i, (g, _note) in enumerate(rows, 1) if not valid_openid(g)), 0)
     if bad:
-        return f'抽取群聊第 {bad} 行不是有效的群 OpenID（应为 32 位字母或数字）'
+        return f'开放群聊第 {bad} 行不是有效的群 OpenID（应为 32 位字母或数字）'
     groups, notes = list(dict.fromkeys(g for g, _note in rows)), {}
     for g, note in rows:
         if note:
@@ -1061,12 +1061,12 @@ def set_draw_config(cfg) -> str | None:
 
 
 def _draw_on(cfg: dict) -> bool:
-    """抽取开着:有抽取群,次数上限与抽中概率都不为 0。"""
+    """获取开着:有开放群聊,次数上限与获取概率都不为 0。"""
     return bool(cfg['groups']) and cfg['daily_limit'] > 0 and cfg['chance'] > 0
 
 
 def draw_enabled(gid: str) -> bool:
-    """这个群的计分胜利要不要抽取:抽取开着且在抽取群里(次数上限或抽中概率为 0 时不抽也不提示)。"""
+    """这个群的计分胜利能不能获得头衔:获取开着且是开放群聊(次数上限或获取概率为 0 时不算也不提示)。"""
     cfg = draw_config()
     return bool(gid) and _draw_on(cfg) and gid in cfg['groups']
 
@@ -1079,7 +1079,7 @@ def _draw_used_unlocked(openid: str, today: str) -> tuple[dict, int]:
 
 
 def draw_remaining(openid: str) -> int | None:
-    """玩家今日还可抽取几次;没有抽取群、次数上限或抽中概率为 0 时返回 None。"""
+    """玩家今日还可获取几次;没有开放群聊、次数上限或获取概率为 0 时返回 None。"""
     with _lock:
         cfg = _draw_config_unlocked()
         if not _draw_on(cfg):
@@ -1096,7 +1096,7 @@ def _draw_units(lib: list[dict], sets_: list[dict]) -> list[dict]:
 def _pick_unit(units: list[dict], owned: set, cfg: dict, rng) -> dict | None:
     """抽中后选出一个抽取单位;没有能抽的返回 None。
 
-    配置外的颜色不参与;不重复模式下还有没获得的头衔才算能抽。两个池都能抽时按活动池概率选池,只剩一个就直接用它;
+    配置外的颜色不参与;不重复模式下还有没获得的头衔才算能抽。两个池都能抽时按活动头衔概率选池,只剩一个就直接用它;
     再在池里能抽的颜色之间按配置的概率选,池里没有可抽的颜色,它的概率按比例分给其余颜色。
     """
     weight = {c['color']: c['percent'] for c in cfg['colors']}
@@ -1175,37 +1175,37 @@ def join_notice(title: dict, player: str) -> str:
 
 
 def draw_notice(res: dict) -> str:
-    """抽取提示正文(@ 玩家那一行由调用方加):未抽中写今日剩余次数;抽中写获得的头衔,抽到已有的写现有数量,来自套装 / 系列时带上名称,系列另写收集进度。"""
+    """获取提示正文(@ 玩家那一行由调用方加):没获得写今日剩余次数;获得写获得的头衔,已有的写现有数量,来自套装 / 系列时带上名称,系列另写收集进度。"""
     if not res['hit']:
-        return '本次胜利未抽中头衔，' + (f'今日还可抽取 {res["remaining"]} 次' if res['remaining'] else '今日抽取次数已用完')
+        return '本次胜利未获得头衔，' + (f'今日还可获取 {res["remaining"]} 次' if res['remaining'] else '今日获取次数已用完')
     if res['complete']:
-        return '🎉 恭喜您抽中头衔，您已获得全部头衔'
+        return '🎉 本次胜利可获得头衔，但您已集齐全部头衔'
     names = '、'.join(render(t) for t in res['titles'])
     g, dup = res['group'], res['dup']
     if not g:
-        return f'🎉 恭喜您抽中头衔：{names}' + (f'（重复，现有 {res["titles"][0]["count"]} 个）' if dup else '')
+        return f'🎉 恭喜您获得头衔：{names}' + (f'（重复，现有 {res["titles"][0]["count"]} 个）' if dup else '')
     if g['kind'] == 'set':
-        return f'🎉 恭喜您抽中套装「{g["name"]}」，获得头衔：{names}' + (f'（重复，现有 {g["count"]} 套）' if dup else '')
-    return f'🎉 恭喜您抽中系列「{g["name"]}」的头衔：{names}（' + (f'重复，现有 {res["titles"][0]["count"]} 个，' if dup else '') + f'已收集 {g["owned"]} / {g["total"]}）'
+        return f'🎉 恭喜您获得套装「{g["name"]}」：{names}' + (f'（重复，现有 {g["count"]} 套）' if dup else '')
+    return f'🎉 恭喜您获得系列「{g["name"]}」的头衔：{names}（' + (f'重复，现有 {res["titles"][0]["count"]} 个，' if dup else '') + f'已收集 {g["owned"]} / {g["total"]}）'
 
 
 def draw_rules(gid: str, openid: str = '') -> str:
-    """「头衔 抽取」的正文:玩家 ``openid`` 今日剩余次数 / 每日上限(不知道发送者时只写上限)、抽取模式、抽取概率、活动池概率、各颜色概率(颜色名 KaTeX 上色)与抽取群(写了注释的列出注释,有群没写时补「等 N 个」,都没写只写群数),后面说明本群能不能抽取(``gid`` 为空是私信,不能抽取);抽取没开时只写一句。"""
+    """「头衔 获取」的正文:玩家 ``openid`` 今日剩余次数 / 每日上限(不知道发送者时只写上限)、获取模式、获取概率、活动头衔概率、各颜色概率(颜色名 KaTeX 上色)与开放群聊(写了注释的列出注释,有群没写时补「等 N 个」,都没写只写群数),后面说明包不包括本群(``gid`` 为空是私信,不能获取);没开启时只写一句。"""
     with _lock:
         cfg = _draw_config_unlocked()
         hexes = {c['name']: c['hex'] for c in _presets_unlocked('color')}
         used = _draw_used_unlocked(openid, _today())[1] if openid else 0
     if not _draw_on(cfg):
-        return '当前未开启头衔抽取'
+        return '当前未开启头衔获取'
     # 公式后留空格:紧跟数字时公式也能闭合
     shades = '、'.join(f'$\\textcolor{{{hexes.get(c["color"], UNKNOWN_COLOR["hex"])}}}{{\\text{{{c["color"]}}}}}$ {c["percent"]:g}%' for c in cfg['colors'])
-    mode = '抽取模式：' + ('可重复' if cfg['repeat'] else '不重复')
+    mode = '获取模式：' + ('可重复' if cfg['repeat'] else '不重复')
     count, notes = len(cfg['groups']), [cfg['group_notes'][g].strip() for g in cfg['groups'] if g in cfg['group_notes']]
     groups = ('、'.join(sanitize_md_name(n) for n in notes) + (f' 等 {count} 个' if len(notes) < count else '')) if notes else f'{count} 个'
-    group = f'抽取群：{groups}' + (('（包括本群）' if gid in cfg['groups'] else '（本群不能抽取）') if gid else '（私信不能抽取）')
+    group = f'开放群聊：{groups}' + (('（包括本群）' if gid in cfg['groups'] else '（不包括本群）') if gid else '（私信不能获取）')
     limit = cfg['daily_limit']
     times = f'今日剩余：{max(limit - used, 0)} / {limit}' if openid else f'每日上限：{limit}'
-    return '\n'.join([f'{times}（仅计分胜利）', mode, f'抽取概率：{cfg["chance"]:g}%', f'活动池概率：{cfg["event_chance"]:g}%', f'颜色概率：{shades}', group])
+    return '\n'.join([f'{times}（仅计分胜利）', mode, f'获取概率：{cfg["chance"]:g}%', f'活动头衔概率：{cfg["event_chance"]:g}%', f'颜色概率：{shades}', group])
 
 
 def player_label(openid: str) -> str:

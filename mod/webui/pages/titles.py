@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""「头衔系统」标签 —— 颜色、分类的新增 / 编辑 / 排序,头衔库与限定库的头衔新增 / 编辑 / 删除,套装与系列,头衔抽取配置,全部玩家持有的头衔与当前装备的查看、编辑、装备与删除,头衔批量授予。
+"""「头衔系统」标签 —— 颜色、分类的新增 / 编辑 / 排序,头衔库与限定库的头衔新增 / 编辑 / 删除,套装与系列,头衔获取配置,全部玩家持有的头衔与当前装备的查看、编辑、装备与删除,头衔批量授予。
 
 Python 侧职责:
   · ``TAB_HTML`` / ``TAB_CSS`` / ``TAB_JS`` 从 ``templates/titles/`` 加载
@@ -118,16 +118,16 @@ def _sets_diff(before: list, rows: list) -> str:
 
 
 def _draw_diff(before: dict, after: dict) -> str:
-    """抽取配置审计详情:改了的项写「旧 → 新」,抽取群写新增 / 移除了哪些(带注释),注释改了的群另列。"""
+    """获取配置审计详情:改了的项写「旧 → 新」,开放群聊写新增 / 移除了哪些(带注释),注释改了的群另列。"""
     colors = lambda cs: ' / '.join(f'{c["color"]} {c["percent"]:g}%' for c in cs)
-    items = (('daily_limit', '每日上限', lambda v: f'{v} 次'), ('repeat', '抽取模式', lambda v: '可重复' if v else '不重复'), ('chance', '抽取概率', lambda v: f'{v:g}%'),
-             ('event_chance', '活动池概率', lambda v: f'{v:g}%'), ('colors', '颜色概率', colors))
+    items = (('daily_limit', '每日上限', lambda v: f'{v} 次'), ('repeat', '获取模式', lambda v: '可重复' if v else '不重复'), ('chance', '获取概率', lambda v: f'{v:g}%'),
+             ('event_chance', '活动头衔概率', lambda v: f'{v:g}%'), ('colors', '颜色概率', colors))
     parts = [f'{label} {fmt(before[k])} → {fmt(after[k])}' for k, label, fmt in items if before[k] != after[k]]
     note = lambda cfg, g: cfg['group_notes'].get(g, '').strip()
     group = lambda cfg, g: f'{g}（{note(cfg, g)}）' if note(cfg, g) else g
-    parts += [_join('新增抽取群', [group(after, g) for g in after['groups'] if g not in before['groups']]),
-              _join('移除抽取群', [group(before, g) for g in before['groups'] if g not in after['groups']]),
-              _join('修改抽取群注释', [f'{g}（{note(before, g) or "无"} → {note(after, g) or "无"}）' for g in after['groups'] if g in before['groups'] and note(before, g) != note(after, g)])]
+    parts += [_join('新增开放群聊', [group(after, g) for g in after['groups'] if g not in before['groups']]),
+              _join('移除开放群聊', [group(before, g) for g in before['groups'] if g not in after['groups']]),
+              _join('修改开放群聊注释', [f'{g}（{note(before, g) or "无"} → {note(after, g) or "无"}）' for g in after['groups'] if g in before['groups'] and note(before, g) != note(after, g)])]
     return '；'.join(p for p in parts if p) or '无变化'
 
 
@@ -293,7 +293,7 @@ async def sets_handler(request) -> 'web.Response':
 
 
 async def draw_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/titles/draw`` body ``{daily_limit, repeat, chance, event_chance, colors: [{color, percent}], groups}`` —— 保存头衔抽取配置,``groups`` 每项一行、可带行尾注释;改动记入审计的配置变更。"""
+    """``POST /api/ext/lgtbot/titles/draw`` body ``{daily_limit, repeat, chance, event_chance, colors: [{color, percent}], groups}`` —— 保存头衔获取配置,``groups`` 每项一行、可带行尾注释;改动记入审计的配置变更。"""
     body = await _json_body(request)
     if body is None:
         return _fail('请求体不是 JSON 对象')
@@ -303,8 +303,8 @@ async def draw_handler(request) -> 'web.Response':
         return _fail(err)
     diff = _draw_diff(before, titles.draw_config())
     if diff != '无变化':
-        audit.record('config', '编辑头衔抽取配置', diff)
-    return web.json_response({'success': True, 'message': '抽取配置已保存', **_payload()})
+        audit.record('config', '编辑头衔获取配置', diff)
+    return web.json_response({'success': True, 'message': '获取配置已保存', **_payload()})
 
 
 async def grant_handler(request) -> 'web.Response':

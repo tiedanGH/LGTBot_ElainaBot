@@ -1512,7 +1512,7 @@ async def lgtbot_sponsor(event, match):
 # 头衔由面板「头衔系统」发放,玩家只能查看、装备与卸下;新建 / 加入房间时的播报见 callbacks。
 
 _TITLE_RE = re.compile(_P_TITLE)
-_TITLE_SUB_RE = re.compile(r'^(我的|列表|抽取|装备|卸下)\s*(.*)$')
+_TITLE_SUB_RE = re.compile(r'^(我的|列表|获取|装备|卸下)\s*(.*)$')
 _NO_TITLES = '您还没有头衔'
 _TITLE_MISSING = {'missing': '❌ 您没有这个头衔，发送「头衔 我的」查看序号与名称', 'missing_some': '❌ 其中有您没有的头衔，发送「头衔 我的」查看序号与名称'}
 _MY_TITLES_WIDE = 15          # 已收集(不算限定)这么多个起「头衔 我的」也排五列,防止图片拖得太长
@@ -1524,11 +1524,11 @@ _TITLE_HELP_MD = (
     '\n'
     f'{buttons.cmd_input("/头衔 我的", "我的头衔")}：查看持有的头衔\n'
     f'{buttons.cmd_input("/头衔 列表", "头衔列表")}：查看全部头衔\n'
-    f'{buttons.cmd_input("/头衔 抽取", "头衔抽取")}：查看头衔抽取规则\n'
+    f'{buttons.cmd_input("/头衔 获取", "头衔获取")}：查看头衔获取规则\n'
     f'{buttons.cmd_input("/头衔 装备 ", "装备头衔")}：发送「头衔 装备 序号/名称」装备头衔，可同时装备多个（空格分隔）\n'
     f'{buttons.cmd_input("/头衔 卸下 ", "卸下头衔")}：发送「头衔 卸下 序号/名称」卸下头衔，「头衔 卸下 全部」卸下全部头衔\n'
 )
-_TITLE_DRAW_HEAD = '## 🎲 头衔抽取\n\n---\n\n'
+_TITLE_DRAW_HEAD = '## 🏆 头衔获取\n\n---\n\n'
 _titles_dep_warned = False
 
 
@@ -1599,7 +1599,7 @@ def _whose(uid: str) -> str:
          block=True,
          event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
 async def lgtbot_title(event, match):
-    """「头衔」主指令:后面接什么都在这里处理,「我的」「列表」「抽取」「装备 …」「卸下 …」以外一律回头衔帮助,不转给引擎;「我的头衔」同「头衔 我的」;全量群里没叫机器人时只认这五个子指令,其余当闲聊不回。"""
+    """「头衔」主指令:后面接什么都在这里处理,「我的」「列表」「获取」「装备 …」「卸下 …」以外一律回头衔帮助,不转给引擎;「我的头衔」同「头衔 我的」;全量群里没叫机器人时只认这五个子指令,其余当闲聊不回。"""
     if helpers.is_foreign_event(event):
         return
     if event.is_interaction and not _answer_button(event):
@@ -1615,20 +1615,20 @@ async def lgtbot_title(event, match):
         await _title_mine(event)
     elif cmd == '列表' and not arg:
         await _title_list(event)
-    elif cmd == '抽取' and not arg:
+    elif cmd == '获取' and not arg:
         await event.reply(_TITLE_DRAW_HEAD + titles.draw_rules(event.group_id if event.is_group else '', event.user_id or ''))
     elif not _is_chatter(event):
         await event.reply(_TITLE_HELP_MD)
 
 
 async def _title_mine(event) -> None:
-    """持有的头衔图片:「限定」是不在头衔库里的头衔,「已收集」是库内头衔,格子下方写分类,已收集的多时排五列;序号与「头衔 装备 序号」一致。标题下写头衔总数,抽取开着时加上今日还可抽取几次(用完时写已用完);装备着多个时标题右侧写装备了几个;没有头衔时图里只写提示。"""
+    """持有的头衔图片:「限定」是不在头衔库里的头衔,「已收集」是库内头衔,格子下方写分类,已收集的多时排五列;序号与「头衔 装备 序号」一致。标题下写头衔总数,获取开着时加上今日还可获取几次(用完时写已用完);装备着多个时标题右侧写装备了几个;没有头衔时图里只写提示。"""
     uid = event.user_id or ''
     b = titles.board(uid)
     left = titles.draw_remaining(uid)
     sub = f'{_whose(uid)}共 {len(b["mine"])} 个头衔'
     if left is not None:
-        sub += f' · 今日还可抽取 {left} 次' if left else ' · 今日抽取次数已用完'
+        sub += f' · 今日还可获取 {left} 次' if left else ' · 今日获取次数已用完'
     if not b['mine']:
         await _reply_titles_image(event, '我的头衔', sub, [], '发送「头衔 列表」查看全部头衔', 3, empty=_NO_TITLES)
         return

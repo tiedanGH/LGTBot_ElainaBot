@@ -7,7 +7,7 @@
 .titles-level-bar[hidden], .titles-level-editor[hidden], .titles-level-actions[hidden],
 .titles-lib-body[hidden], .titles-add-results[hidden], .titles-edit-results[hidden] { display: none; }
 
-/* ── 标题栏:标题 + 抽取配置按钮 + 常驻摘要 ── */
+/* ── 标题栏:标题 + 获取配置按钮 + 常驻摘要 ── */
 .titles-head-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .titles-draw-open { padding: 4px 12px; border: 2px solid var(--accent); color: var(--accent); }
 .titles-draw-open:hover:not(:disabled) {
@@ -393,7 +393,7 @@ select.titles-level-select option { font-weight: 400; }
 /* 不能选的(在别的套装 / 系列里,或与已选的不同色不同分类)变灰 */
 .titles-pick[disabled] { filter: grayscale(1); opacity: .45; cursor: not-allowed; }
 
-/* ── 抽取配置弹窗:表单沿用配置管理面板的 pcfg 样式 ── */
+/* ── 获取配置弹窗:表单沿用配置管理面板的 pcfg 样式 ── */
 .titles-draw { max-width: 720px; }
 .titles-draw-wide { grid-column: 1 / -1; }
 /* 是否可重复:切换按钮,放在标题下方 */

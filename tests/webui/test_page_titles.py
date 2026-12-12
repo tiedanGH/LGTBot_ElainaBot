@@ -246,18 +246,18 @@ async def test_draw_handler_saves_and_audits_as_a_config_change(pt, audits):
     resp = await pt.draw_handler(_Req(cfg))
     assert resp.status == 400 and '100%' in _body(resp)['message'] and audits == []
     resp = await pt.draw_handler(_Req({k: v for k, v in body['draw'].items() if k != 'repeat'}))
-    assert resp.status == 400 and _body(resp)['message'] == '抽取模式格式错误' and audits == []
+    assert resp.status == 400 and _body(resp)['message'] == '获取模式格式错误' and audits == []
     cfg = dict(body['draw'], daily_limit=5, chance=3, colors=[{'color': '蓝', 'percent': 90}, {'color': '紫', 'percent': 10}], groups=[U1])
     body = _body(await pt.draw_handler(_Req(cfg)))
     assert body['success'] and body['draw']['groups'] == [U1] and body['draw']['daily_limit'] == 5
-    assert audits[-1] == ('config', '编辑头衔抽取配置', f'每日上限 3 次 → 5 次；抽取概率 2.5% → 3%；颜色概率 蓝 60% / 紫 30% / 粉 7% / 红 3% → 蓝 90% / 紫 10%；新增抽取群 {U1}')
+    assert audits[-1] == ('config', '编辑头衔获取配置', f'每日上限 3 次 → 5 次；获取概率 2.5% → 3%；颜色概率 蓝 60% / 紫 30% / 粉 7% / 红 3% → 蓝 90% / 紫 10%；新增开放群聊 {U1}')
     n = len(audits)
     await pt.draw_handler(_Req(dict(cfg, groups=[U2])))
-    assert len(audits) == n + 1 and audits[-1][2] == f'新增抽取群 {U2}；移除抽取群 {U1}'
+    assert len(audits) == n + 1 and audits[-1][2] == f'新增开放群聊 {U2}；移除开放群聊 {U1}'
     await pt.draw_handler(_Req(dict(cfg, groups=[U2])))
     assert len(audits) == n + 1                                  # 没变化不记审计
     body = _body(await pt.draw_handler(_Req(dict(cfg, groups=[U2], repeat=False))))
-    assert body['draw']['repeat'] is False and audits[-1][2] == '抽取模式 可重复 → 不重复'
+    assert body['draw']['repeat'] is False and audits[-1][2] == '获取模式 可重复 → 不重复'
 
 
 async def test_draw_handler_keeps_group_notes_and_audits_them(pt, audits):
@@ -266,9 +266,9 @@ async def test_draw_handler_keeps_group_notes_and_audits_them(pt, audits):
     await pt.draw_handler(_Req(cfg))
     body = _body(await pt.draw_handler(_Req(dict(cfg, groups=[f'{U1} #主群', f'{U2}  # 测试群']))))
     assert body['success'] and body['draw']['groups'] == [U1, U2] and body['draw']['group_notes'] == {U1: '主群', U2: ' 测试群'}
-    assert audits[-1][2] == f'新增抽取群 {U2}（测试群）；修改抽取群注释 {U1}（无 → 主群）'
+    assert audits[-1][2] == f'新增开放群聊 {U2}（测试群）；修改开放群聊注释 {U1}（无 → 主群）'
     await pt.draw_handler(_Req(dict(cfg, groups=[U1])))
-    assert audits[-1][2] == f'移除抽取群 {U2}（测试群）；修改抽取群注释 {U1}（主群 → 无）'
+    assert audits[-1][2] == f'移除开放群聊 {U2}（测试群）；修改开放群聊注释 {U1}（主群 → 无）'
 
 
 def test_get_data_is_safe_to_embed(pt, monkeypatch):

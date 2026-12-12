@@ -1,6 +1,6 @@
 /* ──── 头衔系统 tab ────
  * 读写都走真路由:保存 / 删除 / 刷新都回完整 payload,整块重绘。
- * 颜色、分类在顶部编辑框里改;头衔库与限定库的头衔、玩家、批量授予、套装与系列、抽取配置各有弹窗,草稿在 titlesPresetEdit / titlesTitleEdit / titlesEditing / titlesGrant / titlesSetEdit / titlesDrawEdit 里,重绘不丢。
+ * 颜色、分类在顶部编辑框里改;头衔库与限定库的头衔、玩家、批量授予、套装与系列、获取配置各有弹窗,草稿在 titlesPresetEdit / titlesTitleEdit / titlesEditing / titlesGrant / titlesSetEdit / titlesDrawEdit 里,重绘不丢。
  * 筛选同操作审计:titlesFilter.color / .category 各是一个 Set<名字>,空集 = 不限;两者同时生效,作用于头衔库、限定库与玩家(拥有任一符合的头衔)。
  * 与头衔库同名的玩家头衔是库内头衔,与限定库同名的是限定头衔(虚线框,只在持有者的头衔列表里出现);限定头衔要先在限定库里新建才能发给玩家。排序一律先分类再颜色。
  * 套装 / 系列在头衔库与玩家卡片里各合成一个胶囊,悬停浮出成员;套装整套增删,系列成员各自持有。重复的头衔写数量。点头衔胶囊打开头衔弹窗,点套装 / 系列胶囊打开套装弹窗。
@@ -44,7 +44,7 @@ let titlesTitleEdit = null;
 let titlesGrant = null;
 /* 套装 / 系列编辑弹窗:{orig, kind, name, titles: [头衔名], dirty, msg};orig 为空是新建;null = 弹窗关闭 */
 let titlesSetEdit = null;
-/* 抽取配置弹窗:{daily_limit, repeat, chance, event_chance, colors: [{color, percent}], groups, dirty, msg};数值与群列表存输入框原文,保存时再转;null = 弹窗关闭 */
+/* 获取配置弹窗:{daily_limit, repeat, chance, event_chance, colors: [{color, percent}], groups, dirty, msg};数值与群列表存输入框原文,保存时再转;null = 弹窗关闭 */
 let titlesDrawEdit = null;
 
 function titlesColor(name) {
@@ -230,7 +230,7 @@ function titlesChip(t, opts) {
   const o = opts || {};
   return '<span class="titles-chip' + (o.equipped ? ' equipped' : '') + (o.custom ? ' custom' : '') + (o.click ? ' clickable' : '') + (o.selected ? ' selected' : '') + '" style="--c:' + escapeHtml(titlesColor(t.color).hex) + '"' +
     (o.click ? ' data-title="' + escapeHtml(t.name) + '"' : '') + (o.row !== undefined ? ' data-row="' + o.row + '"' : '') +
-    (o.custom ? ' title="限定头衔，只在持有者的头衔列表里出现，不参与抽取"' : '') + '>' +
+    (o.custom ? ' title="限定头衔，只在持有者的头衔列表里出现，不会通过胜利获得"' : '') + '>' +
     (o.equipped ? '<svg class="ui-icon titles-chip-icon"><use href="#i-check"/></svg>' : '') +
     escapeHtml(t.name) + '<span class="titles-rarity">' + escapeHtml(titlesCategory(t.category) + (o.extra ? ' · ' + o.extra : '')) + '</span>' + titlesCount(o.count) + '</span>';
 }
@@ -569,7 +569,7 @@ function titlesRenderTitle() {
       '<button class="titles-modal-close" type="button" data-act="title-cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button></div>' +
     '<div class="titles-modal-body">' +
       '<div class="titles-title-kindrow"><div class="pcfg-mode" role="group" aria-label="所在的库">' + kind(false, '头衔库') + kind(true, '限定库', owner ? label + '的成员不能改成限定' : '') + '</div>' +
-        '<span class="titles-hint">' + (e.limited ? '限定头衔只在持有者的头衔列表里出现，不参与抽取。' : '头衔库的头衔参与抽取，所有人都能在列表里看到。') + '</span></div>' +
+        '<span class="titles-hint">' + (e.limited ? '限定头衔只在持有者的头衔列表里出现，不会通过胜利获得。' : '头衔库的头衔可通过胜利获得，所有人都能在列表里看到。') + '</span></div>' +
       '<div class="titles-title-rows">' + rows + '</div>' +
       (e.orig ? '' : '<div><button class="dash-btn dash-btn-small" type="button" data-act="title-row-add" title="在头衔名里按回车也能再加一行"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">再加一个</span></button></div>') +
       (notes.length ? '<p class="titles-hint">' + notes.join('<br>') + '</p>' : '') +
@@ -1709,7 +1709,7 @@ function titlesOnSetChange(ev) {
   titlesRenderSet();
 }
 
-/* ──── 头衔抽取配置:标题旁常驻摘要 + 编辑弹窗 ──── */
+/* ──── 头衔获取配置:标题旁常驻摘要 + 编辑弹窗 ──── */
 
 /* 去掉小数末尾多余的 0:2.50 → 2.5 */
 function titlesNum(v) {
@@ -1718,7 +1718,7 @@ function titlesNum(v) {
 
 function titlesRenderDrawSummary() {
   const d = titlesData.draw;
-  document.getElementById('titles-draw-summary').textContent = '抽取 ' + titlesNum(d.chance) + '% · 每日 ' + d.daily_limit + ' 次 · ' + (d.repeat ? '可重复' : '不重复') + ' · ' + d.groups.length + ' 个群';
+  document.getElementById('titles-draw-summary').textContent = '获取 ' + titlesNum(d.chance) + '% · 每日 ' + d.daily_limit + ' 次 · ' + (d.repeat ? '可重复' : '不重复') + ' · ' + d.groups.length + ' 个群';
 }
 
 function titlesOpenDraw() {
@@ -1732,7 +1732,7 @@ function titlesOpenDraw() {
 
 async function titlesCloseDraw() {
   if (titlesDrawEdit && titlesDrawEdit.dirty &&
-      !await dashConfirm('抽取配置还没有保存，确定放弃修改？', {level: 'warn', okText: '放弃修改'})) return;
+      !await dashConfirm('获取配置还没有保存，确定放弃修改？', {level: 'warn', okText: '放弃修改'})) return;
   titlesDrawEdit = null;
   titlesRenderDraw();
 }
@@ -1775,23 +1775,23 @@ function titlesRenderDraw() {
   const free = (titlesData.colors || []).some(c => !e.colors.some(x => x.color === c.name));
   const msg = e.msg || ['', 'info'];
   box.innerHTML =
-    '<div class="titles-modal-head titles-grant-head"><span class="titles-grant-heading">头衔抽取配置</span>' +
+    '<div class="titles-modal-head titles-grant-head"><span class="titles-grant-heading">头衔获取配置</span>' +
       '<button class="titles-modal-close" type="button" data-act="draw-cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button></div>' +
     '<div class="titles-modal-body">' +
       '<div class="pcfg-form">' +
-        field('每日抽取次数上限', '每天前几次计分胜利抽取头衔；设为 0 关闭抽取', num('daily_limit', 1, titlesData.draw_limit_max, '次')) +
-        field('是否可重复', '开启后已获得的头衔累计数量；关闭后抽取不重复',
+        field('每日获取次数上限', '每天前几次计分胜利有机会获得头衔；设为 0 关闭获取', num('daily_limit', 1, titlesData.draw_limit_max, '次')) +
+        field('是否可重复', '开启后已获得的头衔累计数量；关闭后只获得还没有的头衔',
           '<div class="pcfg-mode titles-draw-mode" role="group" aria-label="是否可重复">' +
             '<button type="button" class="pcfg-mode-btn' + (e.repeat ? ' active' : '') + '" data-act="draw-repeat" data-repeat="1">可重复</button>' +
             '<button type="button" class="pcfg-mode-btn' + (e.repeat ? '' : ' active') + '" data-act="draw-repeat" data-repeat="0">不重复</button>' +
           '</div>') +
-        field('头衔抽取概率', '每次计分胜利抽中头衔的概率；设为 0 关闭抽取', num('chance', 0.1, 100, '%')) +
-        field('活动池概率', '抽中后从非长期池抽取的概率，限定头衔不参与', num('event_chance', 1, 100, '%')) +
-        field('颜色概率', '抽中后按颜色决定稀有度；不重复模式全部都已获得的颜色概率按比例分给其他颜色。合计须为 100%',
+        field('头衔获取概率', '每次计分胜利获得头衔的概率；设为 0 关闭获取', num('chance', 0.1, 100, '%')) +
+        field('活动头衔概率', '获得头衔时从非长期分类中选取的概率，限定头衔不参与', num('event_chance', 1, 100, '%')) +
+        field('颜色概率', '获得头衔时按颜色决定稀有度；不重复模式全部都已获得的颜色概率按比例分给其他颜色。合计须为 100%',
           '<div class="titles-draw-colors">' + rows + '</div>' +
           '<div class="titles-draw-colors-foot"><button class="dash-btn dash-btn-small" type="button" data-act="draw-color-add"' + (free ? '' : ' disabled title="颜色都已列出"') + '><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增颜色</span></button>' +
           '<span class="titles-draw-total"></span></div>', {wide: true}) +
-        field('抽取群聊', '每行一个群 OpenID，行尾可用「空格 + #」添加注释。只有这些群里计分对局的第一名才抽取（包括并列）；留空则所有群都不抽取',
+        field('开放群聊', '每行一个群 OpenID，行尾可用「空格 + #」添加注释。这些群里计分对局的第一名概率获得头衔（包括并列）；留空则所有群都不开放',
           '<textarea class="pcfg-input titles-draw-groups" rows="4" spellcheck="false" placeholder="每行一个群 OpenID">' + escapeHtml(e.groups) + '</textarea>',
           {wide: true, head: '<span class="pcfg-count titles-draw-groups-count"></span>'}) +
       '</div>' +

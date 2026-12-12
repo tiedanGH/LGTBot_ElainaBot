@@ -1293,7 +1293,7 @@ def query_game_detail(query: str, uid: str = '', gid: str = '',
     return out
 
 
-# ── 头衔抽取:群里刚结束的那局计分对局的第一名 ─────────────────────────────────
+# ── 头衔获取:群里刚结束的那局计分对局的第一名 ─────────────────────────────────
 # 引擎写完这局结果才发结算广播,广播发出后这里一定读得到;超过这个秒数的最近一局不认,免得把上一局当成这一局
 LATEST_MATCH_WITHIN = 120
 _LATEST_GROUP_MATCH_SQL = 'SELECT match_id, finish_time FROM match WHERE group_id = ? ORDER BY match_id DESC LIMIT 1'
@@ -1328,7 +1328,7 @@ def latest_match_winners(gid: str, now: datetime | None = None) -> tuple:
             return int(mid), []
         return int(mid), sorted(str(u) for u, s in scores if s == top)
     except sqlite3.Error as e:
-        log.warning(f'读取对局结果失败(头衔抽取): {e}')
+        log.warning(f'读取对局结果失败(头衔获取): {e}')
         return None, []
     finally:
         if conn is not None:

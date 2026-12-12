@@ -734,7 +734,7 @@ async def _alert_crash_loop_tripped(count: int) -> None:
 # 开局消息发得晚(开局刷屏高峰),常常已超配额把提示吞掉。单机局无 new_game 广播 → 不发教学。
 _pending_tip_keys: set[str] = set()
 
-# 头衔抽取同样先标记(抽取群的计分对局结束,game_over)、等结算广播发完再调度:提示排在结算后面
+# 头衔获取同样先标记(开放群聊的计分对局结束,game_over)、等结算广播发完再调度:提示排在结算后面
 _pending_draw_keys: set[str] = set()
 # 已抽过的对局,同一局不重复抽
 _drawn_matches: collections.deque = collections.deque(maxlen=64)
@@ -986,7 +986,7 @@ def _draw_one(uid: str):
     res = titles.draw(uid)
     if res and res['titles']:
         got = '、'.join(f'「{t["name"]}」' + (f'×{t["count"]}' if t['count'] > 1 else '') for t in res['titles'])
-        audit.record('title', '抽中头衔', f'{titles.player_label(uid)}：{got}', src=audit.SRC_AUTO)
+        audit.record('title', '获得头衔', f'{titles.player_label(uid)}：{got}', src=audit.SRC_AUTO)
     return res
 
 
@@ -1005,10 +1005,10 @@ async def _run_title_draws(gid: str) -> None:
                 continue
             got = '、'.join(t['name'] for t in res['titles'])
             async with _get_send_lock(key):
-                page_logs.log_outgoing(gid, False, f'[头衔抽取] {uid} ' + (f'抽中 {got}' if got else '已集齐' if res['hit'] else '未抽中'))
+                page_logs.log_outgoing(gid, False, f'[头衔获取] {uid} ' + (f'获得 {got}' if got else '已集齐' if res['hit'] else '未获得'))
                 await _send_text_quota_managed(gid, False, f'<@{uid}>\n{titles.draw_notice(res)}', None)
     except Exception as e:
-        log.warning(f'头衔抽取失败 ({gid}): {e}')
+        log.warning(f'头衔获取失败 ({gid}): {e}')
 
 
 # ──────── 用户信息回调（被 LGTBot 引擎调用，需返回字符串） ─────────────────

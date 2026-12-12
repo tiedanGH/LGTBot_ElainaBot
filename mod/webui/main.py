@@ -183,7 +183,7 @@ _AT_ALL_API_ROUTE           = '/api/ext/lgtbot/at-all'
 _MSG_API_ROUTE          = '/api/ext/lgtbot/message'
 _MSG_API_SETTINGS_ROUTE = '/api/ext/lgtbot/message/settings'
 _MSG_API_SIMULATE_ROUTE = '/api/ext/lgtbot/message/simulate'
-# 头衔系统:列表刷新 / 按 OpenID 查昵称 / 按昵称找玩家(GET)+ 保存 / 删除、颜色 / 分类 / 头衔库 / 套装与系列 / 抽取配置保存、批量授予(POST JSON)
+# 头衔系统:列表刷新 / 按 OpenID 查昵称 / 按昵称找玩家(GET)+ 保存 / 删除、颜色 / 分类 / 头衔库 / 套装与系列 / 获取配置保存、批量授予(POST JSON)
 _TITLES_LIST_ROUTE       = '/api/ext/lgtbot/titles/list'
 _TITLES_LOOKUP_ROUTE     = '/api/ext/lgtbot/titles/lookup'
 _TITLES_SEARCH_ROUTE     = '/api/ext/lgtbot/titles/search'

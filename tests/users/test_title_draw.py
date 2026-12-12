@@ -218,7 +218,7 @@ def test_draw_colors_follow_renames_and_saved_ones_cannot_be_deleted():
     _config(colors=[{'color': '蓝', 'percent': 90}, {'color': '紫', 'percent': 10}])
     rows = [dict(c, orig=c['name']) for c in titles.colors()]
     err = titles.set_colors([r for r in rows if r['name'] != '紫'])
-    assert err and '抽取配置' in err
+    assert err and '获取配置' in err
     assert titles.set_colors([dict(r, name='天蓝') if r['name'] == '蓝' else r for r in rows]) is None
     assert titles.draw_config()['colors'] == [{'color': '天蓝', 'percent': 90.0}, {'color': '紫', 'percent': 10.0}]
 
@@ -272,31 +272,31 @@ def test_draw_remaining_counts_down_and_is_none_while_draws_are_off(monkeypatch)
 
 
 def test_draw_rules_list_chances_colours_and_groups():
-    assert titles.draw_rules(G1) == '当前未开启头衔抽取'                  # 默认没有抽取群
+    assert titles.draw_rules(G1) == '当前未开启头衔获取'                  # 默认没有抽取群
     _config(groups=[G1, G2], colors=[{'color': '蓝', 'percent': 90}, {'color': '紫', 'percent': 10}])
-    assert titles.draw_rules(G1).split('\n') == ['每日上限：3（仅计分胜利）', '抽取模式：可重复', '抽取概率：2.5%', '活动池概率：60%',
-                                                 '颜色概率：$\\textcolor{#2980B9}{\\text{蓝}}$ 90%、$\\textcolor{#8E44AD}{\\text{紫}}$ 10%', '抽取群：2 个（包括本群）']
-    assert titles.draw_rules(U1).endswith('抽取群：2 个（本群不能抽取）') and titles.draw_rules('').endswith('抽取群：2 个（私信不能抽取）')
+    assert titles.draw_rules(G1).split('\n') == ['每日上限：3（仅计分胜利）', '获取模式：可重复', '获取概率：2.5%', '活动头衔概率：60%',
+                                                 '颜色概率：$\\textcolor{#2980B9}{\\text{蓝}}$ 90%、$\\textcolor{#8E44AD}{\\text{紫}}$ 10%', '开放群聊：2 个（包括本群）']
+    assert titles.draw_rules(U1).endswith('开放群聊：2 个（不包括本群）') and titles.draw_rules('').endswith('开放群聊：2 个（私信不能获取）')
     _config(groups=[G1, G2], repeat=False)
-    assert titles.draw_rules(G1).split('\n')[1] == '抽取模式：不重复'
+    assert titles.draw_rules(G1).split('\n')[1] == '获取模式：不重复'
     _config(groups=[G1, G2], chance=0)
-    assert titles.draw_rules(G1) == '当前未开启头衔抽取'
+    assert titles.draw_rules(G1) == '当前未开启头衔获取'
 
 
 def test_draw_rules_name_groups_by_their_notes():
     """★ 抽取群写了注释时列出注释(markdown 字符转义),有群没写补「等 N 个」,都没写只写群数;后面照旧说明本群能不能抽取。"""
     _config(groups=[f'{G1} #主群', f'{G2}  # 测试*群'])
-    assert titles.draw_rules(G1).split('\n')[-1] == '抽取群：主群、测试\\*群（包括本群）'
+    assert titles.draw_rules(G1).split('\n')[-1] == '开放群聊：主群、测试\\*群（包括本群）'
     _config(groups=[G1, f'{G2} #测试群'])
-    assert titles.draw_rules(U1).split('\n')[-1] == '抽取群：测试群 等 2 个（本群不能抽取）'
+    assert titles.draw_rules(U1).split('\n')[-1] == '开放群聊：测试群 等 2 个（不包括本群）'
     _config(groups=[G1, G2])
-    assert titles.draw_rules('').split('\n')[-1] == '抽取群：2 个（私信不能抽取）'
+    assert titles.draw_rules('').split('\n')[-1] == '开放群聊：2 个（私信不能获取）'
 
 
 def test_draw_rules_show_the_players_remaining_draws_today(monkeypatch):
     _setup_library()
     _config(daily_limit=2, chance=50)
-    assert titles.draw_rules(G1, U1).split('\n')[:2] == ['今日剩余：2 / 2（仅计分胜利）', '抽取模式：可重复']
+    assert titles.draw_rules(G1, U1).split('\n')[:2] == ['今日剩余：2 / 2（仅计分胜利）', '获取模式：可重复']
     titles.draw(U1, _Rng(0.9))
     assert titles.draw_rules(G1, U1).split('\n')[0] == '今日剩余：1 / 2（仅计分胜利）' and titles.draw_rules('', U2).split('\n')[0] == '今日剩余：2 / 2（仅计分胜利）'
     titles.draw(U1, _Rng(0.9))
@@ -305,7 +305,7 @@ def test_draw_rules_show_the_players_remaining_draws_today(monkeypatch):
     monkeypatch.setattr(titles, '_today', lambda: '2026-11-28')
     assert titles.draw_rules(G1, U1).split('\n')[0] == '今日剩余：2 / 2（仅计分胜利）'
     _config(chance=0)
-    assert titles.draw_rules(G1, U1) == '当前未开启头衔抽取'
+    assert titles.draw_rules(G1, U1) == '当前未开启头衔获取'
 
 
 def test_draw_counts_wins_per_day_and_resets_the_next_day(monkeypatch):
@@ -371,12 +371,12 @@ def test_repeat_mode_draws_owned_titles_again_and_counts_them():
 
 def test_draw_notices_say_what_happened():
     hit = {'remaining': 2, 'hit': True, 'titles': [dict(_t('A'), count=1)], 'dup': False, 'group': None, 'complete': False}
-    assert titles.draw_notice(dict(hit, hit=False)) == '本次胜利未抽中头衔，今日还可抽取 2 次'
-    assert titles.draw_notice(dict(hit, hit=False, remaining=0)) == '本次胜利未抽中头衔，今日抽取次数已用完'
-    assert titles.draw_notice(hit) == '🎉 恭喜您抽中头衔：$\\textcolor{#2980B9}{\\text{A}}$'
-    assert titles.draw_notice(dict(hit, titles=[], complete=True)) == '🎉 恭喜您抽中头衔，您已获得全部头衔'
+    assert titles.draw_notice(dict(hit, hit=False)) == '本次胜利未获得头衔，今日还可获取 2 次'
+    assert titles.draw_notice(dict(hit, hit=False, remaining=0)) == '本次胜利未获得头衔，今日获取次数已用完'
+    assert titles.draw_notice(hit) == '🎉 恭喜您获得头衔：$\\textcolor{#2980B9}{\\text{A}}$'
+    assert titles.draw_notice(dict(hit, titles=[], complete=True)) == '🎉 本次胜利可获得头衔，但您已集齐全部头衔'
     two = dict(hit, titles=[_t('A'), _t('B')], group={'name': '星月', 'kind': 'set', 'owned': 2, 'total': 2})
-    assert titles.draw_notice(two).startswith('🎉 恭喜您抽中套装「星月」，获得头衔：') and '、' in titles.draw_notice(two)
+    assert titles.draw_notice(two).startswith('🎉 恭喜您获得套装「星月」：') and '、' in titles.draw_notice(two)
     one = dict(hit, group={'name': '浪花', 'kind': 'series', 'owned': 1, 'total': 3})
     assert titles.draw_notice(one).endswith('（已收集 1 / 3）')
 
@@ -427,8 +427,8 @@ async def test_game_over_in_a_draw_group_draws_for_each_winner_after_the_result(
     await _game_over(gid)
     assert sent[0] == (gid, '游戏结束，公布分数：')                     # 先结算,后抽取
     msgs = [e[1] for e in sent[1:] if e[0] == gid]
-    assert msgs == [f'<@{U1}>\n本次胜利未抽中头衔，今日抽取次数已用完', f'<@{U2}>\n🎉 恭喜您抽中头衔：$\\textcolor{{#2980B9}}{{\\text{{A}}}}$']
-    assert ('audit', 'title', '抽中头衔', f'{U2}：「A」') in sent
+    assert msgs == [f'<@{U1}>\n本次胜利未获得头衔，今日获取次数已用完', f'<@{U2}>\n🎉 恭喜您获得头衔：$\\textcolor{{#2980B9}}{{\\text{{A}}}}$']
+    assert ('audit', 'title', '获得头衔', f'{U2}：「A」') in sent
     sent.clear()
     await _game_over(gid)                                           # 同一局不重复抽
     assert sent == [(gid, '游戏结束，公布分数：')]

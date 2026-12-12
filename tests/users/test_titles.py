@@ -8,7 +8,7 @@
   · 头衔库整份保存:改名、改颜色分类同步到持有者(装备跟着换名),同名的限定头衔并入库内,删掉的头衔持有者照常保留成限定头衔
   · 批量授予:与头衔库同名的按库内样式发放,否则是限定头衔;已持有的跳过,原本没有头衔的顺带装备;不合法时不写盘
   · 排序先分类再颜色;装备 / 卸下按序号或名字,序号按展示顺序(限定在前、库内在后)计,越界再按名字找,一次可以写多个(空格隔开),有一个找不到就都不动;可以装备多个,equipped 存头衔名列表,旧格式的单个头衔名照样认,引擎启动前转成列表;旧代码读到列表当作没装备,不出错;颜色分类已不存在的头衔照常保留并兜底;坏文件改名留证
-  · 「头衔」后接任何内容都由头衔指令处理,子指令不存在时回帮助,全量群里没叫机器人时不回;「头衔 列表」五列、限定头衔在「限定」、其余按分类分组;「头衔 我的」三列(已收集满 15 个五列,限定不算)、「限定」与「已收集」两组并写分类,没有头衔也回图片;有图床走 markdown,没有直接回图;缺依赖提示安装;装备着多个时「我的头衔」标题右侧写已装备几个,今日抽取次数用完时标题下写已用完;「我的头衔」同「头衔 我的」;装备 / 卸下回复挂「我的头衔」按钮,用法提示另加「装备头衔」/「卸下头衔」
+  · 「头衔」后接任何内容都由头衔指令处理,子指令不存在时回帮助,全量群里没叫机器人时不回;「头衔 列表」五列、限定头衔在「限定」、其余按分类分组;「头衔 我的」三列(已收集满 15 个五列,限定不算)、「限定」与「已收集」两组并写分类,没有头衔也回图片;有图床走 markdown,没有直接回图;缺依赖提示安装;装备着多个时「我的头衔」标题右侧写已装备几个,今日获取次数用完时标题下写已用完;「我的头衔」同「头衔 我的」;装备 / 卸下回复挂「我的头衔」按钮,用法提示另加「装备头衔」/「卸下头衔」
   · 播报「【头衔名】」加粗上色,后接展示昵称(查不到才 @),装备着多个时随机播报一个;播报对象:建房取派发线程上记下的发起人,加入取加入的玩家,退出不播;标记只在打标的线程上可见
   · 播报排在回复限制 / 主动私信提示之后
 """
@@ -549,7 +549,7 @@ async def test_my_titles_groups_custom_as_limited_and_collected_with_categories(
     ev.reply.assert_not_awaited()
     ev.reply_image.assert_awaited_once_with(b'PNG')                 # 没配图床:直接回图片
     call = renders[0]
-    assert call['title'] == '我的头衔' and call['cols'] == 3 and call['sub'] == '铁蛋玩家　共 3 个头衔'      # 抽取没开:不写剩余次数
+    assert call['title'] == '我的头衔' and call['cols'] == 3 and call['sub'] == '铁蛋玩家　共 3 个头衔'      # 获取没开:不写剩余次数
     assert [s[0] for s in call['sections']] == ['限定', '已收集'] and call['empty'] == ''
     assert _cells(call['sections'][0]) == [('限定款', '#E84393', True, False, 1, '长期')]
     assert _cells(call['sections'][1]) == [('L橙', '#FF8C00', True, True, 2, '长期'), ('L活动', '#2980B9', True, False, 3, '活动')]
@@ -557,12 +557,12 @@ async def test_my_titles_groups_custom_as_limited_and_collected_with_categories(
     assert titles.equip(U1, '3')[0]['added'][0]['name'] == 'L活动'  # 图上的序号就是装备序号
     assert titles.set_draw_config(dict(titles.draw_config(), groups=[HOST])) is None
     await _send('头衔 我的')
-    assert renders[-1]['sub'] == '铁蛋玩家　共 3 个头衔 · 今日还可抽取 3 次'
+    assert renders[-1]['sub'] == '铁蛋玩家　共 3 个头衔 · 今日还可获取 3 次'
     assert [c['equipped'] for c in renders[-1]['sections'][1][1]] == [True, True] and renders[-1]['badge'] == '已装备 2 个'
     for _ in range(3):
         titles.draw(U1, SimpleNamespace(random=lambda: 0.999))       # 都没抽中,次数照样用掉
     await _send('头衔 我的')
-    assert renders[-1]['sub'] == '铁蛋玩家　共 3 个头衔 · 今日抽取次数已用完'
+    assert renders[-1]['sub'] == '铁蛋玩家　共 3 个头衔 · 今日获取次数已用完'
 
 
 async def test_my_titles_alias_answers_like_the_subcommand(renders):
@@ -693,18 +693,19 @@ def test_title_image_renders_grids_with_and_without_labels():
 
 async def test_title_main_command_routes_subcommands_and_answers_the_rest_with_help(renders):
     help_md = await _call('头衔')
-    for cmd in ('/头衔 我的', '/头衔 列表', '/头衔 抽取', '/头衔 装备 ', '/头衔 卸下 '):
+    for cmd in ('/头衔 我的', '/头衔 列表', '/头衔 获取', '/头衔 装备 ', '/头衔 卸下 '):
         assert f'text="{cmd}"' in help_md, cmd
     assert '头衔 卸下 全部' in help_md
-    # 子指令不存在、或「我的」「列表」「抽取」后面还跟着东西:都回帮助,不转给引擎
-    for content in ('/头衔', '头衔 1', '头衔真好看', '头衔 我的们', '头衔 列表 2', '头衔 抽取 2', '头衔 切换 1'):
+    # 子指令不存在、或「我的」「列表」「获取」后面还跟着东西:都回帮助,不转给引擎
+    for content in ('/头衔', '头衔 1', '头衔真好看', '头衔 我的们', '头衔 列表 2', '头衔 获取 2', '头衔 抽取', '头衔 切换 1'):
         assert await _call(content) == help_md, content
-    # 抽取规则:没开时只写一句;群里另说本群能不能抽取,私信写明不能抽取
-    assert await _call('头衔抽取') == dispatcher._TITLE_DRAW_HEAD + '当前未开启头衔抽取'
+    # 获取规则:没开时只写一句;群里另说包不包括本群,私信写明不能获取
+    assert await _call('头衔获取') == dispatcher._TITLE_DRAW_HEAD + '当前未开启头衔获取'
     assert titles.set_draw_config(dict(titles.draw_config(), groups=[HOST])) is None
-    md = await _call('/头衔 抽取')
-    assert md.startswith(dispatcher._TITLE_DRAW_HEAD + '今日剩余：3 / 3（仅计分胜利）\n抽取模式：') and md.endswith('抽取群：1 个（本群不能抽取）')
-    assert (await _call('头衔 抽取', group=False)).endswith('抽取群：1 个（私信不能抽取）')
+    md = await _call('/头衔 获取')
+    assert md.startswith(dispatcher._TITLE_DRAW_HEAD + '今日剩余：3 / 3（仅计分胜利）\n获取模式：') and md.endswith('开放群聊：1 个（不包括本群）')
+    assert '抽' not in md
+    assert (await _call('头衔 获取', group=False)).endswith('开放群聊：1 个（私信不能获取）')
     assert renders == []
     titles.set_library([_lib('L')])
     await _send('头衔我的')
@@ -729,7 +730,7 @@ async def test_full_group_chatter_gets_help_only_when_the_bot_is_called(renders,
     assert [r['title'] for r in renders] == ['我的头衔', '头衔列表']
     assert (await _call('头衔 装备 无', full=True)).endswith('您还没有头衔')
     assert (await _call('头衔 卸下 全部', full=True)).endswith('您还没有头衔')
-    assert (await _call('头衔 抽取', full=True)).startswith(dispatcher._TITLE_DRAW_HEAD)
+    assert (await _call('头衔 获取', full=True)).startswith(dispatcher._TITLE_DRAW_HEAD)
     help_md = await _call('头衔')
     assert await _call('头衔 1', full=True, at=True) == help_md
     ev = _ev('@LGTBot 头衔 1', full=True)
