@@ -102,18 +102,21 @@ def get_name(openid: str) -> str:
     return name
 
 
-def display_name(openid: str) -> str:
-    """展示用昵称:判为违规时换成匿名。同步且线程安全,可从 C++ 引擎线程直调。"""
-    name = get_name(openid)
-    if not name:
-        return name
+def _shown(openid: str, name: str) -> str:
+    """把昵称换成展示用的:判为违规时换成匿名。"""
     try:
         from . import nickname_review
         if nickname_review.should_mask(name):
             return nickname_review.masked_name(openid)
     except Exception as e:                  # 审核出问题就退回真名,绝不影响发消息
-        log.debug(f'userinfo.display_name 审核查询失败 ({openid}): {e}')
+        log.debug(f'userinfo 昵称审核查询失败 ({openid}): {e}')
     return name
+
+
+def display_name(openid: str) -> str:
+    """展示用昵称:判为违规时换成匿名。同步且线程安全,可从 C++ 引擎线程直调。"""
+    name = get_name(openid)
+    return _shown(openid, name) if name else name
 
 
 def search_users(keyword: str, limit: int = 20) -> list[dict]:
@@ -460,6 +463,7 @@ def get_user(openid: str) -> dict | None:
 
     返回 ``{'openid','name','avatar','last_active_date','last_active_exact',
     'total_messages','private_messages'}``。
+    结果会发到群里,``name`` 同 ``display_name``:判为违规时换成匿名。
     """
     if not openid:
         return None
@@ -505,7 +509,7 @@ def get_user(openid: str) -> dict | None:
         return None
     return {
         'openid': openid,
-        'name': name,
+        'name': _shown(openid, name) if name else name,
         'avatar': avatar_url(openid),
         'last_active_date': last_day,
         'last_active_exact': last_active_exact(openid),

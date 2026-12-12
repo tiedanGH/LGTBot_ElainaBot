@@ -370,6 +370,16 @@ def test_get_user_found_and_none(fake_bot):
     assert userinfo.get_user('') is None
 
 
+def test_get_user_masks_a_flagged_nickname(fake_bot, monkeypatch):
+    """「查询id」的结果会发到群里:判为违规的昵称换成匿名,和其他展示出口一致;没判违规的照常显示。"""
+    from plugins.LGTBot_ElainaBot.mod.users import nickname_review
+    uid = 'E1A5C77F9B2D40E1B7A9CE0341D2F8A6'
+    _init_data_db(fake_bot.log_service._base_dir, users=[(uid, '坏名字'), ('U2', '好名字')])
+    monkeypatch.setattr(nickname_review, 'should_mask', lambda name: name == '坏名字')
+    assert userinfo.get_user(uid)['name'] == '玩家E1A5'
+    assert userinfo.get_user('U2')['name'] == '好名字'
+
+
 def test_get_user_found_by_group_membership_alone(fake_bot):
     """「查询id」:只在群成员名单里出现(没私信、没统计)也要查得到,日期取群内最后活跃。"""
     _init_data_db(fake_bot.log_service._base_dir,

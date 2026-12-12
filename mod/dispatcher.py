@@ -525,9 +525,9 @@ async def lgtbot_query_user(event, match):
         await event.reply('❌ 查询失败：该 ID 不存在')
         return
 
-    # 昵称是用户可控文本,下面要嵌进 **{name}** markdown,先消毒语法字符
-    raw_name = user.get('name') or ''
-    name = helpers.sanitize_md_name(raw_name) if raw_name else '[未知昵称]'
+    # 昵称是用户可控文本(违规的 get_user 已换成匿名),下面要嵌进 **{name}** markdown,先消毒语法字符
+    shown = user.get('name') or ''
+    name = helpers.sanitize_md_name(shown) if shown else '[未知昵称]'
     avatar = user.get('avatar') or ''
     exact = user.get('last_active_exact') or ''
     day = user.get('last_active_date') or ''
