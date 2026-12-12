@@ -813,6 +813,7 @@ async def test_visual_save_renders_code_order_and_keeps_extra_fields(yaml_target
     assert 'refresh_wait_timeout: 20.0  #' in text and 'active_push_daily_limit: 50  #' in text
     assert body['form']['values']['sponsor_enabled'] is True
     assert recorded[-1][0][1] == '保存 config.yaml' and recorded[-1][0][2].startswith('可视化')
+    assert '条警告' in recorded[-1][0][2] and recorded[-1][1] == {'result': pc.audit.WARN}      # old_field 是未知字段:保存成功但带警告
 
 
 async def test_visual_edit_carries_list_item_notes(yaml_target):

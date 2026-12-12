@@ -124,6 +124,13 @@ html[data-theme="dark"] [data-cat="message"] { --cat: #f283a8; }
 .audit-col-action { width: 1px; white-space: nowrap; }
 .audit-col-src    { width: 1px; white-space: nowrap; }
 .audit-col-result { width: 1px; white-space: nowrap; }
+/* 结果:图标 + 两个字,颜色按结果区分 */
+.audit-result { display: inline-flex; align-items: center; gap: 4px; }
+.audit-result-ok { color: var(--in); }
+.audit-result-err { color: #dc3545; }
+.audit-result-pending { color: var(--text-muted); }
+.audit-result-partial { color: var(--img); }
+.audit-result-warn { color: var(--caution); }
 /* 详情列:width:100% 吃掉全部剩余;max-width:0 是 auto 布局下让内部 ellipsis 生效的关键,没有它 td 会被长内容撑开 */
 .audit-col-detail { width: 100%; max-width: 0; }
 

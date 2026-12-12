@@ -407,7 +407,7 @@ async def test_panel_restart_passes_reason_and_notifies_rooms(monkeypatch):
 
     monkeypatch.setattr(dispatcher, '_notify_restart_rooms', fake_notify)
     frag = await wm._render_restart('新版本上线')
-    assert '正在重启' in frag
+    assert '正在重启' in frag and 'data-level="info"' in frag
     assert seen['reason'] == '新版本上线' and seen['skip'] == set()
     # ★ 快照在释放引擎之前取到了那个房间
     assert [r['target_id'] for r in seen['rooms']] == ['GWAIT']
@@ -425,8 +425,8 @@ async def test_panel_restart_rejected_does_not_notify(monkeypatch):
                         lambda *a, **k: called.append('exec'))
     monkeypatch.setattr(dispatcher, '_notify_restart_rooms',
                         lambda *a, **k: called.append('notify'))
-    await wm._render_restart('x')
-    assert called == []
+    frag = await wm._render_restart('x')
+    assert called == [] and 'data-level="warn"' in frag
 
 
 def test_panel_restart_route_registered(_clean_registry):

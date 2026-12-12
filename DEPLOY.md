@@ -190,7 +190,7 @@ image_upload_dedup_ttl: 60.0
 active_push_daily_limit: 1000
 # 每行填写一个 LGTBot 超级管理员 OpenID：这些用户可执行 LGTBot 管理命令（如 %帮助 等）
 admin_uids: []
-# 每行填写一个 LGTBot 重要通知群 OpenID：引擎崩溃 / 引擎告警 / 自动重启 会同时推送给全部群。未开启主动消息权限的群使用被动回复额度推送
+# 每行填写一个 LGTBot 重要通知群 OpenID：引擎崩溃 / 引擎告警 / 自动重启 会同时推送给全部群
 notify_groups: []
 # 每行填写一个沙箱用户 OpenID：列表内用户私信走主动消息直推；填 all（仅此一项）= 全员直推模式
 sandbox_dm_users: []

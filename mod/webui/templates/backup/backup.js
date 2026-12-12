@@ -158,7 +158,7 @@ async function backupCallRoute(path, params) {
 function backupShowMsg(text, kind) {
   const el = document.getElementById('backup-action-msg');
   if (!el) return;
-  el.textContent = text;
+  el.innerHTML = statusHtml(text, kind);
   el.className = 'backup-action-msg dash-msg-' + (kind || 'info');
 }
 
@@ -173,16 +173,16 @@ async function backupCreate() {
   try {
     const data = await backupFetchFragment(BACKUP_CREATE_ROUTE + TOKEN_QS);
     if (data.success) {
-      backupShowMsg('✅ ' + (data.message || '已生成备份') + (data.zip_name ? ' (' + data.zip_name + ')' : ''), 'ok');
+      backupShowMsg((data.message || '已生成备份') + (data.zip_name ? ' (' + data.zip_name + ')' : ''), 'ok');
       if (data.skipped && data.skipped.length > 0) {
         console.warn('[backup] 跳过的文件:', data.skipped);
       }
       await backupRefresh();
     } else {
-      backupShowMsg('❌ ' + (data.message || '备份失败'), 'err');
+      backupShowMsg(data.message || '备份失败', 'err');
     }
   } catch (e) {
-    backupShowMsg('❌ ' + e.message, 'err');
+    backupShowMsg(e.message, 'err');
   } finally {
     btn.disabled = false;
     setBtnIcon(btn, '#i-save', oldText);
@@ -251,16 +251,16 @@ async function backupRestore(name) {
   try {
     const data = await backupCallRoute(BACKUP_ROUTE_BASE + '/restore', {name});
     if (data.success) {
-      backupShowMsg('✅ ' + (data.message || '已恢复'), 'ok');
+      backupShowMsg(data.message || '已恢复', 'ok');
       dashAlert
         ? await dashAlert('恢复完成！ —— 战绩、成就、公告等数据已立即生效。\n'
               + '若本次恢复涉及引擎配置 lgtbot.json，请点击「重启 LGTBot」让引擎重新加载。')
         : alert('恢复完成！战绩、成就、公告等数据已立即生效，如涉及引擎配置请重启 LGTBot');
     } else {
-      backupShowMsg('❌ ' + (data.message || '恢复失败'), 'err');
+      backupShowMsg(data.message || '恢复失败', 'err');
     }
   } catch (e) {
-    backupShowMsg('❌ ' + e.message, 'err');
+    backupShowMsg(e.message, 'err');
   }
 }
 
@@ -278,13 +278,13 @@ async function backupDelete(name) {
   try {
     const data = await backupCallRoute(BACKUP_ROUTE_BASE + '/delete', {name});
     if (data.success) {
-      backupShowMsg('✅ ' + (data.message || '已删除'), 'ok');
+      backupShowMsg(data.message || '已删除', 'ok');
       await backupRefresh();
     } else {
-      backupShowMsg('❌ ' + (data.message || '删除失败'), 'err');
+      backupShowMsg(data.message || '删除失败', 'err');
     }
   } catch (e) {
-    backupShowMsg('❌ ' + e.message, 'err');
+    backupShowMsg(e.message, 'err');
   }
 }
 

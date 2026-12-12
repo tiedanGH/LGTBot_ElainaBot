@@ -106,14 +106,14 @@ function buildApplyState(state, logSegments, logSize) {
       badge.textContent = '已完成';
       badge.className = 'dash-badge';
     } else if (rc === 0) {
-      badge.textContent = '✅ 编译成功';
+      badge.innerHTML = statusHtml('编译成功', 'ok');
       badge.className = 'dash-badge dash-badge-ok';
     } else if (rc != null) {
-      badge.textContent = '❌ 编译失败 (退出码 ' + rc + ')';
+      badge.innerHTML = statusHtml('编译失败 (退出码 ' + rc + ')', 'err');
       badge.className = 'dash-badge dash-badge-err';
     } else {
       /* returncode 缺失 = 进程被 SIGKILL / wrapper 没机会写 status,同样按失败显示红 badge */
-      badge.textContent = '⛔ 已终止';
+      badge.innerHTML = statusHtml('已终止', 'stop');
       badge.className = 'dash-badge dash-badge-err';
     }
     cmdEl.textContent = '上次任务：' + state.cmd_display;

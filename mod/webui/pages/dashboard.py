@@ -954,7 +954,7 @@ def render_do_update() -> str:
         return _fragment({
             'success': False,
             'message': ('插件目录不是 git 仓库 (.git/ 不存在)。'
-                        '若是从插件市场下载安装，请先点击「📥 初始化为 git 仓库」'
+                        '若是从插件市场下载安装，请先点击「初始化为 git 仓库」'
                         '把当前目录建成 git 工作树，再进行更新。'),
         })
     try:
@@ -982,8 +982,8 @@ def render_do_update() -> str:
     success = proc.returncode == 0
     audit.record('update', '更新桥接层 (git pull)',
                  _git_output_summary(proc, success), ok=success)
-    msg = ('✅ 桥接层已更新，请重启 LGTBot 引擎或重启整个进程以加载新版本'
-           if success else '❌ git pull 失败，请尝试手动更新。详见 stderr')
+    msg = ('桥接层已更新，请重启 LGTBot 引擎或重启整个进程以加载新版本'
+           if success else 'git pull 失败，请尝试手动更新。详见 stderr')
     return _fragment({
         'success': success,
         'returncode': proc.returncode,
@@ -1007,7 +1007,7 @@ def render_do_update_force() -> str:
         return _fragment({
             'success': False,
             'message': ('插件目录不是 git 仓库 (.git/ 不存在)。'
-                        '请先点击「📥 初始化为 git 仓库」。'),
+                        '请先点击「初始化为 git 仓库」。'),
         })
 
     stages: list = []
@@ -1035,7 +1035,7 @@ def render_do_update_force() -> str:
         return _fragment({
             'success': False,
             'stages': stages,
-            'message': '❌ git fetch 失败，网络或仓库配置问题，详见 stages',
+            'message': 'git fetch 失败，网络或仓库配置问题，详见 stages',
         })
 
     # 2. reset --hard 覆盖工作区到 origin/main(丢弃所有本地修改)
@@ -1047,7 +1047,7 @@ def render_do_update_force() -> str:
         return _fragment({
             'success': False,
             'stages': stages,
-            'message': '❌ git reset --hard 失败，详见 stages',
+            'message': 'git reset --hard 失败，详见 stages',
         })
 
     log.warning(f'[do-update-force] 强制更新完成 plugin_dir={plugin_dir} '
@@ -1057,7 +1057,7 @@ def render_do_update_force() -> str:
     return _fragment({
         'success': True,
         'stages': stages,
-        'message': ('✅ 桥接层已强制更新到 origin/main。'
+        'message': ('桥接层已强制更新到 origin/main。'
                     '本地未提交的修改已丢弃。请重启 LGTBot 引擎或整进程以加载新版本。'),
     })
 
@@ -1083,7 +1083,7 @@ def render_update_submodule() -> str:
         return _fragment({
             'success': False,
             'message': ('插件目录不是 git 仓库 (.git/ 不存在)。'
-                        '若是从插件市场下载安装，请先点击「📥 初始化为 git 仓库」'
+                        '若是从插件市场下载安装，请先点击「初始化为 git 仓库」'
                         '把当前目录建成 git 工作树，再初始化子模块。'),
         })
 
@@ -1123,8 +1123,8 @@ def render_update_submodule() -> str:
     success = proc.returncode == 0
     audit.record('update', '更新 lgtbot 子模块',
                  _git_output_summary(proc, success), ok=success)
-    msg = ('✅ 子模块已更新，如桥接层 C++ 部分有变化需要重新 bash build.sh'
-           if success else '❌ git submodule update 失败，详见 stderr')
+    msg = ('子模块已更新，如桥接层 C++ 部分有变化需要重新 bash build.sh'
+           if success else 'git submodule update 失败，详见 stderr')
     return _fragment({
         'success': success,
         'command': ' '.join(cmd),
@@ -1193,7 +1193,7 @@ def render_init_repo() -> str:
         return _fragment({
             'success': False,
             'message': '插件目录已经是 git 仓库 (.git/ 已存在)，无需重复初始化。'
-                       '如需更新请用「⬇ 更新桥接层」按钮。',
+                       '如需更新请用「更新桥接层」按钮。',
         })
 
     # 3. 读元数据拿 github URL + 当前版本
@@ -1231,7 +1231,7 @@ def render_init_repo() -> str:
         return _fragment({
             'success': False,
             'stages': stages,
-            'message': '❌ git init 失败，详见 stages 输出',
+            'message': 'git init 失败，详见 stages 输出',
         })
     if not run_stage('git remote add',
                      ['git', '-C', plugin_dir, 'remote', 'add', 'origin', remote_url],
@@ -1240,7 +1240,7 @@ def render_init_repo() -> str:
         return _fragment({
             'success': False,
             'stages': stages,
-            'message': '❌ git remote add 失败，详见 stages 输出',
+            'message': 'git remote add 失败，详见 stages 输出',
         })
     if not run_stage('git fetch --tags --depth 50',
                      ['git', '-C', plugin_dir, 'fetch', 'origin',
@@ -1249,7 +1249,7 @@ def render_init_repo() -> str:
         return _fragment({
             'success': False,
             'stages': stages,
-            'message': '❌ git fetch 失败 (网络问题 / 仓库不可达?)，详见 stages',
+            'message': 'git fetch 失败 (网络问题 / 仓库不可达?)，详见 stages',
         })
 
     # 5. reset --mixed 到当前版本 tag;失败 fallback 到 origin/main
@@ -1271,7 +1271,7 @@ def render_init_repo() -> str:
             return _fragment({
                 'success': False,
                 'stages': stages,
-                'message': '❌ git reset 失败，详见 stages 输出',
+                'message': 'git reset 失败，详见 stages 输出',
             })
         fallback_to_main = True
 
@@ -1292,10 +1292,10 @@ def render_init_repo() -> str:
         'version_tag_used': version_tag_used,
         'fallback_to_main': fallback_to_main,
         'remote_url': remote_url,
-        'message': (f'✅ 已把插件目录初始化为 git 仓库 '
+        'message': (f'已把插件目录初始化为 git 仓库 '
                     f'(HEAD = {version_tag_used or "origin/main"})。'
-                    f'工作区文件全部保留，可继续使用「⬇ 更新桥接层」'
-                    f'和「⬇ 初始化子模块」按钮。'),
+                    f'工作区文件全部保留，可继续使用「更新桥接层」'
+                    f'和「初始化子模块」按钮。'),
     })
 
 
@@ -1347,7 +1347,7 @@ def _apply_source_zip(content: bytes) -> dict:
 def render_download_update() -> str:
     """免 git 覆盖更新:下载最新 release 的源码 zip 直接覆盖插件目录。
 
-    服务给 no_git(插件市场安装、无 git 环境)场景 —— 与「⬇ 更新桥接层」 (git pull)互为替代。
+    服务给 no_git(插件市场安装、无 git 环境)场景 —— 与「更新桥接层」 (git pull)互为替代。
     服务端**重新查一次**最新版本(不信前端传参),已是最新则拒绝。zip 走 prebuilt 的镜像顺序逐个尝试,
     同步下载(源码包仅几 MB)。"""
     check = _bridge_check_payload()
@@ -1387,7 +1387,7 @@ def render_download_update() -> str:
         'success': True,
         'version': remote,
         'files': result['files'],
-        'message': (f'✅ 已下载 {tag} 并覆盖更新（{result["files"]} 个文件；'
+        'message': (f'已下载 {tag} 并覆盖更新（{result["files"]} 个文件；'
                     f'data / build / lgtbot 等均未触碰，未删除任何本地文件）。'
                     f'重启 LGTBot 或整个进程后生效。'),
     })
@@ -1493,8 +1493,8 @@ def cleanup_caches(days: int, names=('avatar', 'gen', 'match')) -> tuple[bool, s
 
 
 def _audit_clear(action: str, ok: bool, msg: str, n: int, freed: int) -> None:
-    """清缓存审计:目录不存在(n=0)也照记 —— 用户确实按下了清理按钮。"""
-    audit.record('cache', action, f'删除 {n} 项，释放 {audit.fmt_mb(freed)}' + ('' if ok else f'; {msg}'), ok=ok)
+    """清缓存审计:目录不存在(n=0)也照记 —— 用户确实按下了清理按钮;删掉了一些、也有删不掉的记部分成功。"""
+    audit.record('cache', action, f'删除 {n} 项，释放 {audit.fmt_mb(freed)}' + ('' if ok else f'; {msg}'), **audit.outcome(n, 0 if ok else 1))
 
 
 def render_clear_avatar() -> str:

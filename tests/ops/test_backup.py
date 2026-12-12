@@ -399,6 +399,16 @@ async def test_auto_backup_runs_off_the_event_loop_and_audits():
     assert [(a[1], k.get('ok', True)) for a, k in records] == [('自动备份', True), ('自动备份', False)]
 
 
+async def test_auto_backup_with_skipped_files_is_audited_as_warning():
+    """备份成功但有文件没能打包:审计记警告,说明里写跳过了几个。"""
+    records = []
+    created = {'success': True, 'zip_name': 'x.zip', 'skipped': [{'path': 'a.db', 'reason': '读文件失败'}]}
+    with patch.object(backup, 'create_backup', lambda: created), \
+         patch.object(backup.audit, 'record', lambda *a, **k: records.append((a, k))):
+        assert await backup.run_auto_backup() == (True, 'x.zip')
+    assert records == [(('backup', '自动备份', 'x.zip，跳过 1 个文件'), {'src': backup.audit.SRC_AUTO, 'result': backup.audit.WARN})]
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # download_handler —— 附件下载(路径穿越防护 + 存在性校验)
 # page_backup 顶层 import aiohttp,dev 机常无 → importorskip(CI / 装了 aiohttp 才真跑)

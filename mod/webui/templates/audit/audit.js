@@ -108,6 +108,16 @@ function auditRenderChips() {
   });
 }
 
+/* 结果:等待 / 部分 / 警告 / 成功 / 失败,各配一个图标;部分与警告悬停写全称 */
+function auditResultHtml(e) {
+  const [icon, kind, text, tip] = e.pending ? ['#i-hourglass', 'pending', '等待', '等待结果']
+    : e.result === 'partial' ? ['#i-circle-half', 'partial', '部分', '部分成功']
+    : e.result === 'warn' ? ['#i-alert-circle', 'warn', '警告', '成功，但有警告']
+    : e.ok ? ['#i-check-circle', 'ok', '成功', ''] : ['#i-x-circle', 'err', '失败', ''];
+  return '<span class="audit-result audit-result-' + kind + '"' + (tip ? ' title="' + tip + '"' : '') + '>' +
+         '<svg class="ui-icon btn-icon"><use href="' + icon + '"/></svg>' + text + '</span>';
+}
+
 /* ──── 渲染:记录表 ──── */
 function auditRenderTable() {
   const tbody = document.getElementById('audit-table-body');
@@ -134,11 +144,7 @@ function auditRenderTable() {
         ? '<span class="audit-detail-text" title="' + escapeHtml(detail) + '">' + escapeHtml(detail) + '</span>'
         : '<span class="audit-detail-text">—</span>'}</td>
       <td class="audit-col-src"><span class="${auditSrcBadgeClass(e.src)}">${escapeHtml(e.src || '—')}</span></td>
-      <td class="audit-col-result">${e.pending
-        ? '<span class="dash-msg-info">⏳ 等待中</span>'
-        : e.ok
-          ? '<span class="dash-msg-ok">✅ 成功</span>'
-          : '<span class="dash-msg-err">❌ 失败</span>'}</td>
+      <td class="audit-col-result">${auditResultHtml(e)}</td>
     </tr>`;
   }).join('');
 
@@ -174,10 +180,11 @@ async function auditCallAction(key) {
   return JSON.parse(el.textContent);
 }
 
+/* 刷新失败的提示:文字前放失败图标;空文字即清空 */
 function auditShowMsg(text, kind) {
   const el = document.getElementById('audit-action-msg');
   if (!el) return;
-  el.textContent = text;
+  el.innerHTML = statusHtml(text, kind);
   el.className = 'audit-action-msg dash-msg-' + (kind || 'info');
 }
 
@@ -191,10 +198,10 @@ async function auditRefresh() {
       auditApplyData(data);
       auditShowMsg('');
     } else {
-      auditShowMsg('❌ 刷新失败', 'err');
+      auditShowMsg('刷新失败', 'err');
     }
   } catch (e) {
-    auditShowMsg('❌ ' + e.message, 'err');
+    auditShowMsg(e.message, 'err');
   } finally {
     if (btn) { btn.disabled = false; setBtnIcon(btn, '#i-refresh', '刷新'); }
   }

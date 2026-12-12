@@ -225,6 +225,16 @@ def _age(path, days_ago: float) -> None:
     os.utime(path, (t, t))
 
 
+def test_cache_clear_with_some_failures_is_audited_as_partial(monkeypatch):
+    """清缓存删掉了一些、也有删不掉的记部分成功;一个都没删掉的照常记失败。"""
+    pd = _pd()
+    seen = []
+    monkeypatch.setattr(pd.audit, 'record', lambda *a, **k: seen.append(k))
+    pd._audit_clear('清理图片缓存 (全部)', False, 'a.png 删除失败', 3, 0)
+    pd._audit_clear('清理图片缓存 (全部)', False, '扫描目录失败', 0, 0)
+    assert seen == [{'ok': False, 'result': pd.audit.PARTIAL}, {'ok': False, 'result': ''}]
+
+
 def test_cache_clear_audit_reports_freed_mb(tmp_path, monkeypatch):
     """★ 清缓存的审计带上释放的空间(MB 两位小数,同崩溃转储面板):子目录递归累加,「保留 7 天」只算真正删掉的。"""
     pd = _pd()

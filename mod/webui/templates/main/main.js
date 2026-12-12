@@ -24,6 +24,20 @@ function escapeHtml(s) {
     ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
+/* ──── 状态提示图标 ──── 成功 / 失败 / 警告等提示在文字前放 SVG 图标;日志与发往 QQ 的文案仍用 emoji */
+const STATUS_ICONS = {
+  ok: '#i-check-circle', err: '#i-x-circle', warn: '#i-alert-circle', partial: '#i-circle-half',
+  busy: '#i-hourglass', pause: '#i-pause', stop: '#i-stop', new: '#i-sparkle', tip: '#i-bulb',
+};
+function statusIcon(kind) {
+  const id = STATUS_ICONS[kind];
+  return id ? '<svg class="ui-icon btn-icon status-icon"><use href="' + id + '"/></svg>' : '';
+}
+/* 图标 + 转义后的文字;文字为空返回空串,即清空提示 */
+function statusHtml(text, kind) {
+  return text ? statusIcon(kind) + escapeHtml(text) : '';
+}
+
 /* QQ 的用户与群 OpenID 都是 32 位字母数字串 */
 const OPENID_RE = /^[0-9A-Za-z]{32}$/;
 
@@ -217,8 +231,8 @@ document.getElementById('restart-btn').addEventListener('click', async () => {
     const doc = new DOMParser().parseFromString(text, 'text/html');
     const msgEl = doc.getElementById('msg');
     const msg = msgEl ? msgEl.textContent.trim() : '已请求重启';
-    const isWarn = msg.includes('⚠️') || msg.includes('❌') || msg.includes('ℹ️');
-    showBanner(msg, isWarn);
+    /* 横幅颜色看服务端标的 data-level */
+    showBanner(msg, !!msgEl && msgEl.getAttribute('data-level') === 'warn');
   } catch (e) {
     showBanner('重启请求失败：' + e.message, true);
   }

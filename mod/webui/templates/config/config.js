@@ -130,7 +130,7 @@ function cfgLoadInline() {
 function cfgShowMsg(key, msg, kind) {
   const el = document.getElementById(cfgEditors[key].msgId);
   if (!el) return;
-  el.textContent = msg;
+  el.innerHTML = statusHtml(msg, kind);
   el.className = 'dash-config-msg dash-msg-' + (kind || 'info');
 }
 
@@ -147,7 +147,7 @@ async function cfgSave(key) {
        yaml / json 要过服务端语法 + schema 校验,不过就返回 errors 且文件不动。 */
     if (state.format === 'json') {
       try { JSON.parse(text); }
-      catch (e) { cfgShowMsg(key, '❌ JSON 格式错误：' + e.message, 'err'); return; }
+      catch (e) { cfgShowMsg(key, 'JSON 格式错误：' + e.message, 'err'); return; }
     }
     const r = await fetch(CFG_VALIDATED_SAVE_ROUTE + TOKEN_QS, {
       method: 'POST',
@@ -158,17 +158,17 @@ async function cfgSave(key) {
     if (data.success) {
       const warn = (data.warnings && data.warnings.length)
         ? '（提醒：' + data.warnings.join('；') + '）' : '';
-      const okText = state.format === 'text' ? '✅ 已保存' : '✅ 校验通过并已保存';
-      cfgShowMsg(key, okText + state.saveHint + warn, warn ? 'info' : 'ok');
+      const okText = state.format === 'text' ? '已保存' : '校验通过并已保存';
+      cfgShowMsg(key, okText + state.saveHint + warn, warn ? 'warn' : 'ok');
       state.original = text;
       delete editor.dataset.dirty;
     } else {
       const errs = (data.errors && data.errors.length)
         ? data.errors.join('；') : '保存失败';
-      cfgShowMsg(key, '❌ 未保存 —— ' + errs, 'err');
+      cfgShowMsg(key, '未保存 —— ' + errs, 'err');
     }
   } catch (e) {
-    cfgShowMsg(key, '❌ 请求失败：' + e.message, 'err');
+    cfgShowMsg(key, '请求失败：' + e.message, 'err');
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -360,7 +360,7 @@ async function pcfgPost(body) {
 }
 
 function pcfgShowErr(text) {
-  cfgShowMsg('yaml', '❌ ' + text, 'err');
+  cfgShowMsg('yaml', text, 'err');
   pcfg.dirtyShown = false;
 }
 
@@ -427,8 +427,8 @@ async function pcfgSave() {
       const notes = [];
       if (data.reordered) notes.push('已按代码中的字段顺序整理');
       if (data.warnings && data.warnings.length) notes.push('提醒：' + data.warnings.join('；'));
-      cfgShowMsg('yaml', '✅ 校验通过并已保存' + state.saveHint + (notes.length ? '（' + notes.join('；') + '）' : ''),
-                 data.warnings && data.warnings.length ? 'info' : 'ok');
+      cfgShowMsg('yaml', '校验通过并已保存' + state.saveHint + (notes.length ? '（' + notes.join('；') + '）' : ''),
+                 data.warnings && data.warnings.length ? 'warn' : 'ok');
       pcfg.dirtyShown = false;
     } else {
       pcfgShowErr('未保存 —— ' + ((data.errors && data.errors.length) ? data.errors.join('；') : '保存失败'));
@@ -457,10 +457,10 @@ async function cfgUrgentAction(key, btnId) {
     const data = JSON.parse(el.textContent);
     /* 成功与否都按服务端状态重画按钮(写盘失败时状态没变,按钮也就不该变) */
     cfgApplyUrgentState(data);
-    cfgShowMsg('urgent', data.message || (data.success ? '✅ 已完成' : '❌ 操作失败'),
+    cfgShowMsg('urgent', data.message || (data.success ? '已完成' : '操作失败'),
                data.success ? 'ok' : 'err');
   } catch (e) {
-    cfgShowMsg('urgent', '❌ 请求失败：' + e.message, 'err');
+    cfgShowMsg('urgent', '请求失败：' + e.message, 'err');
     if (btn) btn.disabled = wasDisabled;
   }
 }
@@ -510,12 +510,12 @@ async function cfgReloadConfig() {
     if (!el) throw new Error('响应不含 #result');
     const data = JSON.parse(el.textContent);
     if (!data.success) {
-      resEl.innerHTML = '<div class="dash-msg-err">❌ ' +
+      resEl.innerHTML = '<div class="dash-msg-err">' + statusIcon('err') +
                         escapeHtml(data.message || '热重载失败') + '</div>';
       return;
     }
     const parts = [];
-    parts.push('<div class="dash-msg-ok">' +
+    parts.push('<div class="dash-msg-ok">' + statusIcon('ok') +
                escapeHtml(data.message || '已重载') + '</div>');
     if (data.changes && data.changes.length) {
       const items = data.changes.map(c =>
@@ -529,15 +529,15 @@ async function cfgReloadConfig() {
       parts.push('<div class="dash-msg-info">（运行时参数与 yaml 一致，无变化）</div>');
     }
     if (data.admin_changed) {
-      parts.push('<div class="dash-msg-info">📋 当前 admin_uids: ' +
+      parts.push('<div class="dash-msg-info"><svg class="ui-icon btn-icon status-icon"><use href="#i-clipboard"/></svg>当前 admin_uids: ' +
                  (data.admin_count || 0) + ' 人</div>');
     }
     if (data.note) {
-      parts.push('<div class="dash-msg-warn">⚠️ ' + escapeHtml(data.note) + '</div>');
+      parts.push('<div class="dash-msg-warn">' + statusIcon('warn') + escapeHtml(data.note) + '</div>');
     }
     resEl.innerHTML = parts.join('');
   } catch (e) {
-    resEl.innerHTML = '<div class="dash-msg-err">❌ ' + escapeHtml(e.message) + '</div>';
+    resEl.innerHTML = '<div class="dash-msg-err">' + statusIcon('err') + escapeHtml(e.message) + '</div>';
   } finally {
     btn.disabled = false;
     setBtnIcon(btn, '#i-restart', '热重载配置');
@@ -583,7 +583,7 @@ function cfgGamesPending() {
 function cfgGamesShowMsg(text, kind) {
   const el = document.getElementById('cfg-games-msg');
   if (!el) return;
-  el.textContent = text || '';
+  el.innerHTML = statusHtml(text, kind);
   el.className = 'dash-config-msg dash-msg-' + (kind || 'info');
 }
 
@@ -666,7 +666,7 @@ async function cfgGamesLoad() {
     cfgGamesRender();
   } catch (e) {
     const list = document.getElementById('cfg-games-list');
-    if (list) list.innerHTML = '<div class="cfg-games-empty dash-msg-err">❌ 读取游戏列表失败：' +
+    if (list) list.innerHTML = '<div class="cfg-games-empty dash-msg-err">' + statusIcon('err') + '读取游戏列表失败：' +
                                escapeHtml(e.message) + '</div>';
   }
 }
@@ -693,12 +693,12 @@ async function cfgGamesSave() {
     const data = await r.json();
     if (data.success) {
       cfgGamesApply(data);
-      cfgGames.msg = ['✅ ' + data.message, 'ok'];
+      cfgGames.msg = [data.message, 'ok'];
     } else {
-      cfgGames.msg = ['❌ 未保存 —— ' + (data.message || '保存失败'), 'err'];
+      cfgGames.msg = ['未保存 —— ' + (data.message || '保存失败'), 'err'];
     }
   } catch (e) {
-    cfgGames.msg = ['❌ 请求失败：' + e.message, 'err'];
+    cfgGames.msg = ['请求失败：' + e.message, 'err'];
   } finally {
     clearBtnBusy(btn);
     cfgGamesRender();

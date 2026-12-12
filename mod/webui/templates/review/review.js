@@ -24,10 +24,11 @@ function reviewFmtTime(ts) {
          String(d.getMinutes()).padStart(2, '0');
 }
 
+/* 状态提示:成功 / 失败 / 警告在文字前放对应图标;空文字即清空 */
 function reviewShowMsg(text, kind) {
   const el = document.getElementById('review-msg');
   if (!el) return;
-  el.textContent = text || '';
+  el.innerHTML = statusHtml(text, kind);
   el.className = 'review-msg dash-msg-' + (kind || 'info');
 }
 
@@ -141,10 +142,9 @@ async function reviewSaveSettings(btn) {
   try {
     const url = REVIEW_SETTINGS_ROUTE + TOKEN_QS + (TOKEN_QS ? '&' : '?') + q.toString();
     const data = await (await fetch(url, { cache: 'no-store' })).json();
-    reviewShowMsg((data.success ? '✅ ' : '❌ ') + (data.message || ''),
-                  data.success ? 'ok' : 'err');
+    reviewShowMsg(data.message || '', data.success ? 'ok' : 'err');
   } catch (e) {
-    reviewShowMsg('❌ ' + e.message, 'err');
+    reviewShowMsg(e.message, 'err');
   } finally {
     btn.disabled = false;
     setBtnIcon(btn, '#i-save', old);
@@ -181,8 +181,8 @@ function reviewApplyScan(scan) {
   /* 指定了模型时中央不做故障切换,这类错误只能靠改选择解决 */
   const hint = (err.permanent && (reviewData || {}).model)
     ? '　指定模型时中央不会故障切换，请在上方改选接口 / 模型。' : '';
-  errEl.textContent = err.message
-    ? ((err.permanent ? '⚠️ 需要处理：' : '⚠️ ') + err.message + hint)
+  errEl.innerHTML = err.message
+    ? statusIcon('warn') + escapeHtml((err.permanent ? '需要处理：' : '') + err.message + hint)
     : '';
   errEl.className = 'review-scan-error' + (err.permanent ? ' permanent' : '');
 
@@ -297,22 +297,22 @@ async function reviewVerdict(key, op, name) {
                 'key=' + encodeURIComponent(key) + '&op=' + encodeURIComponent(op);
     const r = await fetch(url, { cache: 'no-store' });
     const data = await r.json();
-    reviewShowMsg((data.success ? '✅ ' : '❌ ') + (data.message || ''),
-                  data.success ? 'ok' : 'err');
+    reviewShowMsg(data.message || '', data.success ? 'ok' : 'err');
   } catch (e) {
-    reviewShowMsg('❌ ' + e.message, 'err');
+    reviewShowMsg(e.message, 'err');
   }
   await reviewRefresh();
 }
 
 async function reviewRunAction(key, btn) {
+  reviewShowMsg('');
   setBtnBusy(btn, '...');
   try {
     const data = await reviewCallAction(key);
     reviewApplyData(data);
-    if (data.message) reviewShowMsg(data.message, data.success ? 'ok' : 'err');
+    if (data.message) reviewShowMsg(data.message, data.kind || (data.success ? 'ok' : 'err'));
   } catch (e) {
-    reviewShowMsg('❌ ' + e.message, 'err');
+    reviewShowMsg(e.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }

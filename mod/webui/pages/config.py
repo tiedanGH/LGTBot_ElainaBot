@@ -317,7 +317,8 @@ def render_reload_config() -> str:
 
     audit.record('config', '热重载插件配置',
                  f'{len(changes)} 项运行时变化'
-                 + ('; admin 变更需重启生效' if admin_changed else ''))
+                 + ('; admin 变更需重启生效' if admin_changed else ''),
+                 result=audit.WARN if admin_changed else '')
 
     payload = {
         'success': True,
@@ -325,9 +326,9 @@ def render_reload_config() -> str:
         'current': after,
         'admin_count': admin_count,
         'admin_changed': admin_changed,
-        'message': '✅ 已按 config.yaml 重新下发到运行时',
+        'message': '已按 config.yaml 重新下发到运行时',
     }
-    # 仅 admin 真变化时附 note —— 前端 ``if (data.note)`` 才显示「⚠️」一行
+    # 仅 admin 真变化时附 note —— 前端 ``if (data.note)`` 才显示警告一行
     if admin_changed:
         payload['note'] = 'admin_uids 改动需重启 LGTBot 引擎才能生效 (C++ 侧仅在 start() 时读一次)'
     return _fragment(payload)
@@ -352,7 +353,7 @@ def render_urgent_toggle() -> str:
         audit.record('config', '紧急公告开关', '写入 urgent_notice.json 失败', ok=False)
         return _fragment({'success': False, 'enabled': urgent.is_enabled(),
                           'notified_count': urgent.notified_count(),
-                          'message': '❌ 状态写盘失败，开关未生效（详见日志）'})
+                          'message': '状态写盘失败，开关未生效（详见日志）'})
     n = urgent.notified_count()
     if want:
         log.warning(f'🚨 [紧急公告] 已启用（已通知 {n} 群，文案 {len(urgent.notice_text())} 字符）')
@@ -361,8 +362,8 @@ def render_urgent_toggle() -> str:
     audit.record('config', '紧急公告开关',
                  ('已启用' if want else '已关闭') + f'；已通知 {n} 群')
     return _urgent_payload(
-        ('✅ 紧急公告已启用：欢迎菜单展示公告，新群建房时额外通知一次'
-         if want else '✅ 紧急公告已关闭：菜单不再展示（已通知群记录保留）'))
+        ('紧急公告已启用：欢迎菜单展示公告，新群建房时额外通知一次'
+         if want else '紧急公告已关闭：菜单不再展示（已通知群记录保留）'))
 
 
 def render_urgent_reset() -> str:
@@ -370,7 +371,7 @@ def render_urgent_reset() -> str:
     n = urgent.reset_notified()
     log.warning(f'🚨 [紧急公告] 已重置已通知群记录（清除 {n} 群）')
     audit.record('config', '重置紧急公告已通知群', f'清除 {n} 群')
-    return _urgent_payload(f'✅ 已清除 {n} 个群的通知记录，这些群下次建房会再次收到公告',
+    return _urgent_payload(f'已清除 {n} 个群的通知记录，这些群下次建房会再次收到公告',
                            cleared=n)
 
 
@@ -697,7 +698,8 @@ def _save_config_yaml(content, values, dry_run: bool) -> 'web.Response':
     audit.record('config', '保存 config.yaml',
                  f'{mode}，{len(ordered)} 字符'
                  + ('，已整理字段顺序' if reordered else '')
-                 + (f'，{len(warnings)} 条警告' if warnings else ''))
+                 + (f'，{len(warnings)} 条警告' if warnings else ''),
+                 result=audit.WARN if warnings else '')
     return web.json_response({'success': True, 'errors': [], 'warnings': warnings, 'content': ordered,
                               'form': _config_form(ordered), 'reordered': reordered})
 
@@ -747,5 +749,6 @@ async def save_config_handler(request: 'web.Request') -> 'web.Response':
              + (f'(警告 {len(warnings)} 条)' if warnings else ''))
     audit.record('config', f'保存 {fname}',
                  f'{len(content)} 字符'
-                 + (f'，{len(warnings)} 条警告' if warnings else ''))
+                 + (f'，{len(warnings)} 条警告' if warnings else ''),
+                 result=audit.WARN if warnings else '')
     return web.json_response({'success': True, 'errors': [], 'warnings': warnings})

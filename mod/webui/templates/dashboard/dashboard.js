@@ -48,7 +48,7 @@ function dashBridgeRepoLink() {
 /* no_git(插件市场安装)时桥接层行的第二行提示 —— 版本检测走 GitHub API 不依赖本地 git,
    git 只影响「更新桥接层」那条路,有新版本时可用「下载更新」替代 */
 function dashGitWarnHtml() {
-  return '<br><span class="dash-msg-warn dash-bridge-gitwarn">⚠️ 未检测到 .git/（可能从插件市场安装）：' +
+  return '<br><span class="dash-msg-warn dash-bridge-gitwarn">' + statusIcon('warn') + '未检测到 .git/（可能从插件市场安装）：' +
          '可点「初始化为 git 仓库」启用 git 更新；或有新版本时直接「下载更新」覆盖更新。</span>';
 }
 
@@ -254,13 +254,13 @@ async function dashBindBot(appid) {
                 'appid=' + encodeURIComponent(appid);
     const r = await fetch(url, { cache: 'no-store' });
     const data = await r.json();
-    if (msgEl) msgEl.textContent = (data.success ? '✅ ' : '❌ ') + (data.message || '');
+    if (msgEl) msgEl.innerHTML = statusHtml(data.message || '', data.success ? 'ok' : 'err');
     if (data.success) {
       dashSetBotCollapsed(true);
       dashRefreshAll();
     }
   } catch (e) {
-    if (msgEl) msgEl.textContent = '❌ 请求失败：' + e.message;
+    if (msgEl) msgEl.innerHTML = statusHtml('请求失败：' + e.message, 'err');
   }
 }
 
@@ -269,7 +269,7 @@ function dashRenderUpdateHint(hint) {
   const el = document.getElementById('dash-update-hint');
   if (!el) return;
   if (hint && hint.has_update) {
-    el.textContent = '✨ 有新版本';
+    el.innerHTML = statusHtml('有新版本', 'new');
     el.style.display = '';
   } else {
     el.style.display = 'none';
@@ -390,17 +390,17 @@ function dashRenderSelfCheck(sc) {
   const warnBadge = document.getElementById('dash-selfcheck-badge-warn');
   if (badge) {
     if (critical > 0) {
-      badge.textContent = '⚠ ' + critical + ' 项异常';
+      badge.innerHTML = statusHtml(critical + ' 项异常', 'warn');
       badge.className = 'dash-selfcheck-badge bad';
     } else if (warns > 0) {
       badge.textContent = '';                          // 有警告 → 不显示「环境正常」
       badge.className = 'dash-selfcheck-badge';
     } else {
-      badge.textContent = '✓ 环境正常';
+      badge.innerHTML = statusHtml('环境正常', 'ok');
       badge.className = 'dash-selfcheck-badge ok';
     }
   }
-  if (warnBadge) warnBadge.textContent = warns > 0 ? ('⚠ ' + warns + ' 项警告') : '';
+  if (warnBadge) warnBadge.innerHTML = warns > 0 ? statusHtml(warns + ' 项警告', 'warn') : '';
   if (!dashSelfcheckInited) {
     dashSetSelfcheckCollapsed(critical === 0 && warns === 0);
     dashSelfcheckInited = true;
@@ -537,7 +537,7 @@ async function dashCheckUpdate() {
       remote_version: b.remote_version || '',
     });
   } catch (e) {
-    resEl.innerHTML = '<span class="dash-msg-err">❌ ' + escapeHtml(e.message) + '</span>';
+    resEl.innerHTML = '<span class="dash-msg-err">' + statusIcon('err') + escapeHtml(e.message) + '</span>';
   } finally {
     btn.disabled = false;
     setBtnIcon(btn, '#i-search', '检查更新');
@@ -568,7 +568,7 @@ function dashRenderBridgeStatus(bridge) {
   }
 
   if (!bridge || !bridge.success) {
-    detail.innerHTML = '<span class="dash-msg-err">❌ ' +
+    detail.innerHTML = '<span class="dash-msg-err">' + statusIcon('err') +
       escapeHtml(bridge && bridge.error ? bridge.error : '检查失败') + '</span>' + repoLink + gitWarn;
     showBtn(noGit);                            // no_git 时保留初始化按钮
     return;
@@ -576,13 +576,13 @@ function dashRenderBridgeStatus(bridge) {
   const local = dashFmtVersion(bridge.local_version);
   const remote = dashFmtVersion(bridge.remote_version);
   if (bridge.has_update) {
-    detail.innerHTML = '<span class="dash-msg-warn">✨ 本地 <b>' +
+    detail.innerHTML = '<span class="dash-msg-warn">' + statusIcon('new') + '本地 <b>' +
       escapeHtml(local) + '</b> → 远端 <b>' + escapeHtml(remote) + '</b></span>' + repoLink + gitWarn;
     /* 有更新:git 仓库走「更新桥接层」;no_git 走「下载更新」(初始化按钮并存) */
     showBtn(true);
     if (noGit && dlBtn) dlBtn.style.display = '';
   } else {
-    detail.innerHTML = '<span class="dash-msg-ok">✅ 已是最新版本 (' + escapeHtml(remote) + ')</span>' + repoLink + gitWarn;
+    detail.innerHTML = '<span class="dash-msg-ok">' + statusIcon('ok') + '已是最新版本 (' + escapeHtml(remote) + ')</span>' + repoLink + gitWarn;
     showBtn(noGit);                            // 最新:无下载按钮;no_git 仍可初始化
   }
 }
@@ -608,12 +608,12 @@ function dashRenderSubmoduleStatus(sub) {
     }
     /* 用预编译包时子模块压根不参与构建 —— 这不是故障 */
     if (sub.prebuilt) {
-      detail.innerHTML = '<span class="dash-msg-ok">已使用预编译部署，无需初始化子模块</span>' + link;
+      detail.innerHTML = '<span class="dash-msg-ok">' + statusIcon('ok') + '已使用预编译部署，无需初始化子模块</span>' + link;
       btn.style.display = 'none';
       return;
     }
     const reason = sub.status === 'missing' ? '文件夹不存在' : '文件夹为空或缺少 .git';
-    detail.innerHTML = '<span class="dash-msg-err">❌ 子模块未初始化 (' + reason + ')</span>' + link;
+    detail.innerHTML = '<span class="dash-msg-err">' + statusIcon('err') + '子模块未初始化 (' + reason + ')</span>' + link;
     setBtnIcon(btn, '#i-download', '初始化子模块');
     btn.style.display = '';
     return;
@@ -639,7 +639,7 @@ function dashRenderSubmoduleStatus(sub) {
   /* 远端查询失败 */
   if (sub.error) {
     detail.innerHTML = '本地 <b class="dash-mono">' + escapeHtml(local) +
-      '</b> · <span class="dash-msg-err">远端查询失败：' +
+      '</b> · <span class="dash-msg-err">' + statusIcon('err') + '远端查询失败：' +
       escapeHtml(sub.error) + '</span>' + upstreamLink;
     btn.style.display = 'none';
     return;
@@ -648,13 +648,13 @@ function dashRenderSubmoduleStatus(sub) {
   /* 远端查询成功:对比 */
   const remote = sub.remote_commit || '—';
   if (sub.has_update) {
-    detail.innerHTML = '<span class="dash-msg-warn">✨ 本地 <b class="dash-mono">' +
+    detail.innerHTML = '<span class="dash-msg-warn">' + statusIcon('new') + '本地 <b class="dash-mono">' +
       escapeHtml(local) + '</b> → 远端 <b class="dash-mono">' +
       escapeHtml(remote) + '</b></span>' + upstreamLink;
     setBtnIcon(btn, '#i-download', '更新子模块');
     btn.style.display = '';
   } else {
-    detail.innerHTML = '<span class="dash-msg-ok">✅ 已是最新 (本地 ' +
+    detail.innerHTML = '<span class="dash-msg-ok">' + statusIcon('ok') + '已是最新 (本地 ' +
       escapeHtml(local) + ' = 远端 ' + escapeHtml(remote) + ')</span>' + upstreamLink;
     btn.style.display = 'none';
   }
@@ -678,9 +678,9 @@ async function dashDoUpdate() {
     let html = '<div class="dash-msg-info">执行命令：<code class="dash-mono">' +
                escapeHtml(cmd) + '</code></div>';
     if (data.success) {
-      html += '<div class="dash-msg-ok">' + escapeHtml(data.message) + '</div>';
+      html += '<div class="dash-msg-ok">' + statusIcon('ok') + escapeHtml(data.message) + '</div>';
     } else {
-      html += '<div class="dash-msg-err">' + escapeHtml(data.message || '更新失败') + '</div>';
+      html += '<div class="dash-msg-err">' + statusIcon('err') + escapeHtml(data.message || '更新失败') + '</div>';
     }
     if (data.success) dashMarkBridgeUpdated();
     if (data.stdout) html += '<pre class="dash-pre">stdout:\n' + escapeHtml(data.stdout) + '</pre>';
@@ -701,7 +701,7 @@ async function dashDoUpdate() {
     const forceBtn = document.getElementById('dash-do-update-force');
     if (forceBtn) forceBtn.addEventListener('click', dashDoUpdateForce);
   } catch (e) {
-    resEl.innerHTML = '<span class="dash-msg-err">❌ ' + escapeHtml(e.message) + '</span>';
+    resEl.innerHTML = '<span class="dash-msg-err">' + statusIcon('err') + escapeHtml(e.message) + '</span>';
   } finally {
     if (!dashBridgeNeedsReload) {
       btn.disabled = false;
@@ -740,9 +740,9 @@ async function dashDoUpdateForce() {
     let html = '<div class="dash-msg-info">执行命令：<code class="dash-mono">' +
                escapeHtml(cmd) + '</code></div>';
     if (data.success) {
-      html += '<div class="dash-msg-ok">' + escapeHtml(data.message) + '</div>';
+      html += '<div class="dash-msg-ok">' + statusIcon('ok') + escapeHtml(data.message) + '</div>';
     } else {
-      html += '<div class="dash-msg-err">' + escapeHtml(data.message || '强制更新失败') + '</div>';
+      html += '<div class="dash-msg-err">' + statusIcon('err') + escapeHtml(data.message || '强制更新失败') + '</div>';
     }
     /* 后端返回的 stages 是 (label, rc, stdout, stderr) 元组列表 —— 同 init-repo */
     if (Array.isArray(data.stages) && data.stages.length) {
@@ -760,7 +760,7 @@ async function dashDoUpdateForce() {
     resEl.innerHTML = html;
     if (data.success) dashMarkBridgeUpdated();
   } catch (e) {
-    resEl.innerHTML = '<span class="dash-msg-err">❌ ' + escapeHtml(e.message) + '</span>';
+    resEl.innerHTML = '<span class="dash-msg-err">' + statusIcon('err') + escapeHtml(e.message) + '</span>';
   } finally {
     if (forceBtn) {
       forceBtn.disabled = false;
@@ -792,17 +792,17 @@ async function dashInitRepo() {
     const data = await dashCallRoute(DASH_ROUTES.init_repo);
     const parts = [];
     if (data.success) {
-      parts.push('<div class="dash-msg-ok">' + escapeHtml(data.message) + '</div>');
+      parts.push('<div class="dash-msg-ok">' + statusIcon('ok') + escapeHtml(data.message) + '</div>');
       if (data.fallback_to_main) {
-        parts.push('<div class="dash-msg-warn">ℹ️ 当前版本 tag 在远端不存在，' +
+        parts.push('<div class="dash-msg-warn">' + statusIcon('warn') + '当前版本 tag 在远端不存在，' +
                    '已 fallback 到 origin/main</div>');
       }
     } else {
-      parts.push('<div class="dash-msg-err">❌ ' +
+      parts.push('<div class="dash-msg-err">' + statusIcon('err') +
                  escapeHtml(data.message || '初始化失败') + '</div>');
       /* 本机没有 git 环境 → 引导走免 git 路径,不让用户卡死在装 git 上 */
       if (data.git_missing) {
-        parts.push('<div class="dash-msg-warn">💡 没有 git 也可更新：' +
+        parts.push('<div class="dash-msg-warn">' + statusIcon('tip') + '没有 git 也可更新：' +
                    '点「检查更新」，有新版本时会出现「下载更新」按钮，' +
                    '可直接下载覆盖更新；或从插件市场重新安装最新版。</div>');
       }
@@ -823,7 +823,7 @@ async function dashInitRepo() {
     /* 成功 → 整页刷新,dashRepoStatus 会回到 'ok',按钮自动切回「检查更新」流程 */
     if (data.success) dashRefreshAll();
   } catch (e) {
-    resEl.innerHTML = '<span class="dash-msg-err">❌ ' + escapeHtml(e.message) + '</span>';
+    resEl.innerHTML = '<span class="dash-msg-err">' + statusIcon('err') + escapeHtml(e.message) + '</span>';
   } finally {
     btn.disabled = false;
     /* 按当前状态决定文案: 成功 → 走 'ok' 文案;失败 → 保持 no_git 文案让用户重试 */
@@ -858,11 +858,11 @@ async function dashDoDownloadUpdate() {
   try {
     const data = await dashCallRoute(DASH_ROUTES.download_update);
     resEl.innerHTML = data.success
-      ? '<div class="dash-msg-ok">' + escapeHtml(data.message || '✅ 更新完成') + '</div>'
-      : '<div class="dash-msg-err">❌ ' + escapeHtml(data.message || '更新失败') + '</div>';
+      ? '<div class="dash-msg-ok">' + statusIcon('ok') + escapeHtml(data.message || '更新完成') + '</div>'
+      : '<div class="dash-msg-err">' + statusIcon('err') + escapeHtml(data.message || '更新失败') + '</div>';
     if (data.success) dashRefreshAll();
   } catch (e) {
-    resEl.innerHTML = '<div class="dash-msg-err">❌ 请求失败：' + escapeHtml(e.message) + '</div>';
+    resEl.innerHTML = '<div class="dash-msg-err">' + statusIcon('err') + '请求失败：' + escapeHtml(e.message) + '</div>';
   } finally {
     if (dlBtn) { dlBtn.disabled = false; setBtnIcon(dlBtn, '#i-download', '下载更新'); }
   }
@@ -908,9 +908,9 @@ async function dashDoUpdateSubmodule() {
               escapeHtml(data.command) + '</code></div>';
     }
     if (data.success) {
-      html += '<div class="dash-msg-ok">' + escapeHtml(data.message) + '</div>';
+      html += '<div class="dash-msg-ok">' + statusIcon('ok') + escapeHtml(data.message) + '</div>';
     } else {
-      html += '<div class="dash-msg-err">' +
+      html += '<div class="dash-msg-err">' + statusIcon('err') +
               escapeHtml(data.message || (verb + '失败')) + '</div>';
     }
     if (data.stdout) html += '<pre class="dash-pre">stdout:\n' + escapeHtml(data.stdout) + '</pre>';
@@ -919,7 +919,7 @@ async function dashDoUpdateSubmodule() {
     /* 成功后刷新整页 —— 本地 commit / 子模块 status 会跟着变 */
     if (data.success) dashRefreshAll();
   } catch (e) {
-    resEl.innerHTML = '<span class="dash-msg-err">❌ ' + escapeHtml(e.message) + '</span>';
+    resEl.innerHTML = '<span class="dash-msg-err">' + statusIcon('err') + escapeHtml(e.message) + '</span>';
   } finally {
     btn.disabled = false;
     setBtnIcon(btn, '#i-download', originalLabel);
@@ -979,20 +979,22 @@ async function dashClearCache(which) {
   }
 
   const msgEl = document.getElementById('dash-cache-msg');
-  msgEl.textContent = '⏳ 清理中……';
+  msgEl.innerHTML = statusHtml('清理中……', 'busy');
   msgEl.className = 'dash-cache-msg dash-msg-info';
   try {
     const data = await dashCallAction(DASH_CLEAR_KEYS[which]);
     if (data.success) {
-      msgEl.textContent = '✅ ' + (data.message || '清理完成') + ' (删除 ' + (data.removed || 0) + ' 项)';
+      msgEl.innerHTML = statusHtml((data.message || '清理完成') + ' (删除 ' + (data.removed || 0) + ' 项)', 'ok');
       msgEl.className = 'dash-cache-msg dash-msg-ok';
       dashRefreshAll();
     } else {
-      msgEl.textContent = '❌ ' + (data.message || '清理失败');
-      msgEl.className = 'dash-cache-msg dash-msg-err';
+      /* 删掉了一些、也有删不掉的算部分成功(同审计) */
+      const kind = data.removed ? 'partial' : 'err';
+      msgEl.innerHTML = statusHtml((data.message || '清理失败') + (data.removed ? ' (删除 ' + data.removed + ' 项)' : ''), kind);
+      msgEl.className = 'dash-cache-msg dash-msg-' + kind;
     }
   } catch (e) {
-    msgEl.textContent = '❌ ' + e.message;
+    msgEl.innerHTML = statusHtml(e.message, 'err');
     msgEl.className = 'dash-cache-msg dash-msg-err';
   }
 }
@@ -1009,7 +1011,7 @@ async function dashRefreshCache() {
     msgEl.textContent = '';
     msgEl.className = 'dash-cache-msg';
   } catch (e) {
-    msgEl.textContent = '❌ ' + e.message;
+    msgEl.innerHTML = statusHtml(e.message, 'err');
     msgEl.className = 'dash-cache-msg dash-msg-err';
   } finally {
     clearBtnBusy(btn);

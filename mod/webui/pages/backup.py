@@ -104,11 +104,11 @@ def render_create() -> str:
         log.error(f'手动备份异常: {e}')
         audit.record('backup', '创建备份', str(e), ok=False)
         return _fragment({'success': False, 'message': f'备份异常: {e}'})
-    ok = bool(result.get('success'))
+    ok, skipped = bool(result.get('success')), len(result.get('skipped') or [])
     audit.record('backup', '创建备份',
-                 (f'{result.get("zip_name")} ({len(result.get("included") or [])} 个文件)'
+                 (f'{result.get("zip_name")} ({len(result.get("included") or [])} 个文件' + (f'，跳过 {skipped} 个' if skipped else '') + ')'
                   if ok else str(result.get('message') or '')),
-                 ok=ok)
+                 ok=ok, result=audit.WARN if ok and skipped else '')
     return _fragment(result)
 
 

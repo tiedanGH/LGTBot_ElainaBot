@@ -282,6 +282,21 @@ def test_pending_record_is_rewritten_in_place_by_finish():
     assert e['detail'] == '编译失败 (PID 42，退出码 2)' and e['ts'] == before[-1]['ts']
 
 
+def test_partial_and_warn_results_are_kept_and_outcome_maps_counts():
+    """★ 成功 / 失败之外的两种结果:有成有败记部分成功(ok 为假),做成了带警告记警告(ok 为真);别的值不记,finish 能改写或清掉结果。"""
+    assert audit.outcome(3, 0) == {'ok': True, 'result': ''}
+    assert audit.outcome(0, 2) == {'ok': False, 'result': ''}
+    assert audit.outcome(2, 1) == {'ok': False, 'result': audit.PARTIAL}
+    audit.record('schedule', '推送统计订阅', 'x', **audit.outcome(2, 1))
+    audit.record('config', '保存 config.yaml', 'y', result=audit.WARN)
+    audit.record('config', '保存 config.yaml', 'z', result='bogus')
+    partial, warn, bogus = _read_file()[-3:]
+    assert (partial['ok'], partial['result']) == (False, 'partial') and (warn['ok'], warn['result']) == (True, 'warn') and 'result' not in bogus
+    rid = audit.record('schedule', '推送统计订阅', 'a', **audit.outcome(1, 1))
+    assert audit.finish(rid, detail='b', **audit.outcome(2, 0)) and 'result' not in _read_file()[-1]
+    assert audit.finish(rid, detail='c', **audit.outcome(2, 1)) and _read_file()[-1]['result'] == 'partial'
+
+
 def test_finish_with_unknown_or_empty_id_changes_nothing():
     rid = audit.record('build', '完整编译', '已启动 (PID 42)', pending=True)
     snapshot = _read_file()

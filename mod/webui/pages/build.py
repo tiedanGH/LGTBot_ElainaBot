@@ -816,7 +816,7 @@ def _remove_build_dir() -> str:
     except Exception:
         pass
     _write_meta_done('删除 build/ 目录', display_argv, 0)
-    return _fragment({'success': True, 'message': '✅ build/ 目录已删除', 'removed': True})
+    return _fragment({'success': True, 'message': 'build/ 目录已删除', 'removed': True})
 
 
 def render_build_log() -> str:

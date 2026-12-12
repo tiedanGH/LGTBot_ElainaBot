@@ -2,10 +2,11 @@
  * 首次切到本标签时取前 1000 条(head)+ 真实 total;页数按 total 完整展示。
  * 翻/跳到 head 之外、或发起搜索时,一次拉取剩余全部(/api/ext/lgtbot/users/page
  * ?offset=head),此后本会话数据齐备:任意翻页零请求、搜索全量覆盖。
- * escapeHtml / TOKEN_QS 由 main.js 提供(全局)。 */
+ * escapeHtml / statusIcon / TOKEN_QS 由 main.js 提供(全局)。 */
 
 const USERS_PAGE_ROUTE = '/api/ext/lgtbot/users/page';
 const USERS_HEAD = 1000;
+const USERS_LOADING = statusIcon('busy');
 
 let usersHead = [];        // 前 head 条
 let usersHeadState = null; // null=未加载 | 'loading' | 'failed' | 'ok'(取到过,之后刷新失败保留旧数据)
@@ -156,8 +157,8 @@ function usersRender() {
 
   if (!loaded) {
     list1.innerHTML = usersHeadState === 'failed'
-      ? '<div class="user-row empty">❌ 用户数据加载失败，<a href="javascript:void(0)" onclick="usersLoadHead()">点此重试</a></div>'
-      : '<div class="user-row empty">⏳ 正在加载用户数据……</div>';
+      ? '<div class="user-row empty">' + statusIcon('err') + '用户数据加载失败，<a href="javascript:void(0)" onclick="usersLoadHead()">点此重试</a></div>'
+      : '<div class="user-row empty">' + USERS_LOADING + '正在加载用户数据……</div>';
     list2.innerHTML = '';
     return;
   }
@@ -166,14 +167,14 @@ function usersRender() {
   const needRest = (searching || start + pageSize > usersHead.length) && !usersFullyLoaded();
   if (needRest) {
     if (usersRest === 'failed') {
-      list1.innerHTML = '<div class="user-row empty">❌ 剩余数据加载失败，' +
+      list1.innerHTML = '<div class="user-row empty">' + statusIcon('err') + '剩余数据加载失败，' +
         '<a href="javascript:void(0)" onclick="usersRetryRest()">点此重试</a></div>';
       list2.innerHTML = '';
       return;
     }
     /* 搜索时 head 内的临时结果照常显示,底部提示加载中;纯翻页则整页占位 */
     if (!searching) {
-      list1.innerHTML = '<div class="user-row empty">⏳ 正在加载全部用户数据……</div>';
+      list1.innerHTML = '<div class="user-row empty">' + USERS_LOADING + '正在加载全部用户数据……</div>';
       list2.innerHTML = '';
       usersEnsureRest();
       return;
@@ -195,7 +196,7 @@ function usersRender() {
     return;
   }
   const tailHint = (searching && !usersFullyLoaded())
-    ? '<div class="user-row empty">⏳ 正在加载全部数据以完成搜索……</div>' : '';
+    ? '<div class="user-row empty">' + USERS_LOADING + '正在加载全部数据以完成搜索……</div>' : '';
 
   if (usersWideMQ.matches) {
     /* 2 列模式:先把左列填满前 50 个,剩下的再去右列(不是奇偶交错)。 */

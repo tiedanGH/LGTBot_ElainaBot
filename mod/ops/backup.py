@@ -427,8 +427,9 @@ async def run_auto_backup() -> tuple[bool, str]:
         return False, str(e)
     if result.get('success'):
         name = str(result.get('zip_name') or '')
+        skipped = len(result.get('skipped') or [])
         log.info(f'[backup] 自动备份完成: {name}')
-        audit.record('backup', '自动备份', name, src=audit.SRC_AUTO)
+        audit.record('backup', '自动备份', name + (f'，跳过 {skipped} 个文件' if skipped else ''), src=audit.SRC_AUTO, result=audit.WARN if skipped else '')
         return True, name
     msg = str(result.get('message') or '')
     log.warning(f'[backup] 自动备份失败: {msg}')

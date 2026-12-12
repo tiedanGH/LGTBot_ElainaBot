@@ -392,6 +392,7 @@ async def _render_restart(reason: str = '') -> str:
 
     只用做 JS 的回执片段:main.js 的「重启 LGTBot」按钮 fetch 后用 DOMParser 抠
     #msg.textContent 显示成顶部横幅，所以不带任何 HTML 外壳。
+    ``data-level`` 决定横幅颜色:拒绝重启为 ``warn``,其余为 ``info``。
 
     ``reason`` 是面板弹窗里可填的「更新内容」,随重启通知发给还有等待中房间的群。
     """
@@ -407,7 +408,7 @@ async def _render_restart(reason: str = '') -> str:
         metrics.record_restart()
         await dispatcher._notify_restart_rooms(reason, rooms=rooms)
         dispatcher.schedule_exec_after(0.5)
-    return f'<div id="msg">{html.escape(msg)}</div>'
+    return f'<div id="msg" data-level="{"info" if ok else "warn"}">{html.escape(msg)}</div>'
 
 
 async def restart_panel_handler(request: 'web.Request') -> 'web.Response':

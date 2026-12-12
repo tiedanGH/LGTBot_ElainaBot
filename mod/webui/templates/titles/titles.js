@@ -173,7 +173,7 @@ function titlesSelect(kind, cls, sel) {
 function titlesShowMsg(text, kind) {
   const el = document.getElementById('titles-msg');
   if (!el) return;
-  el.textContent = text || '';
+  el.innerHTML = statusHtml(text, kind);
   el.className = 'titles-msg dash-msg-' + (kind || 'info');
 }
 
@@ -181,7 +181,7 @@ function titlesShowMsg(text, kind) {
 function titlesEditMsg(sel, state, text, kind) {
   if (state) state.msg = [text, kind];
   for (const el of document.querySelectorAll(sel + ' .titles-edit-msg')) {
-    el.textContent = text;
+    el.innerHTML = statusHtml(text, kind);
     el.className = 'titles-edit-msg dash-msg-' + kind;
   }
 }
@@ -340,7 +340,7 @@ function titlesRenderPresetEditor(kind) {
     '<div class="titles-edit-actions">' +
       '<button class="dash-btn dash-btn-small" type="button" data-act="preset-add"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增' + P.label + '</span></button>' +
       '<span class="titles-edit-stat"></span>' +
-      '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + escapeHtml(msg[0]) + '</span>' +
+      '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + statusHtml(msg[0], msg[1]) + '</span>' +
       '<button class="dash-btn dash-btn-small" type="button" data-act="preset-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
       '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="preset-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
     '</div>';
@@ -386,11 +386,11 @@ async function titlesSavePreset(kind, btn) {
   const e = titlesPresetEdit[kind];
   const rows = e.rows.map(r => P.hex ? {orig: r.orig, name: r.name.trim(), hex: titlesNormHex(r.hex)} : {orig: r.orig, name: r.name.trim()});
   if (rows.some(r => !r.name)) {
-    titlesEditMsg(sel, e, '❌ 还有' + P.label + '缺少名称', 'err');
+    titlesEditMsg(sel, e, '还有' + P.label + '缺少名称', 'err');
     return;
   }
   if (P.hex && rows.some(r => !r.hex)) {
-    titlesEditMsg(sel, e, '❌ 颜色需为 #RRGGBB 格式的 HEX', 'err');
+    titlesEditMsg(sel, e, '颜色需为 #RRGGBB 格式的 HEX', 'err');
     return;
   }
   if (!await titlesConfirmChanges(P.label, titlesPresetChanges(kind, e))) return;
@@ -400,12 +400,12 @@ async function titlesSavePreset(kind, btn) {
     if (data.success) {
       titlesPresetEdit[kind] = null;
       titlesApplyData(data);
-      titlesShowMsg('✅ ' + data.message, 'ok');
+      titlesShowMsg(data.message, 'ok');
     } else {
-      titlesEditMsg(sel, e, '❌ ' + (data.message || '保存失败'), 'err');
+      titlesEditMsg(sel, e, data.message || '保存失败', 'err');
     }
   } catch (err) {
-    titlesEditMsg(sel, e, '❌ 请求失败：' + err.message, 'err');
+    titlesEditMsg(sel, e, '请求失败：' + err.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }
@@ -577,7 +577,7 @@ function titlesRenderTitle() {
     '<div class="titles-modal-foot titles-edit-actions">' +
       (e.orig ? '<button class="dash-btn dash-btn-small dash-btn-danger" type="button" data-act="title-del"' + (owner ? ' disabled title="先把它移出' + label + '再删除"' : '') + '>' +
         '<svg class="ui-icon btn-icon"><use href="#i-trash"/></svg><span class="btn-label">删除</span></button>' : '') +
-      '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + escapeHtml(msg[0]) + '</span>' +
+      '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + statusHtml(msg[0], msg[1]) + '</span>' +
       '<button class="dash-btn dash-btn-small" type="button" data-act="title-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
       '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="title-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
     '</div>';
@@ -599,11 +599,11 @@ async function titlesSaveTitle(btn) {
   const e = titlesTitleEdit;
   const rows = e.rows.map(r => ({name: r.name.trim(), color: r.color, category: r.category})).filter(r => r.name || e.orig);
   if (!rows.length || rows.some(r => !r.name)) {
-    titlesEditMsg('#titles-title', e, '❌ 请填写头衔名', 'err');
+    titlesEditMsg('#titles-title', e, '请填写头衔名', 'err');
     return;
   }
   if (rows.some(r => !r.color || !r.category)) {
-    titlesEditMsg('#titles-title', e, '❌ 请选择颜色和分类', 'err');
+    titlesEditMsg('#titles-title', e, '请选择颜色和分类', 'err');
     return;
   }
   setBtnBusy(btn, '保存中……');
@@ -613,12 +613,12 @@ async function titlesSaveTitle(btn) {
     if (data.success) {
       titlesTitleEdit = null;
       titlesApplyData(data);
-      titlesShowMsg('✅ ' + (e.orig ? '头衔「' + rows[0].name + '」' + data.message : rows.length > 1 ? '已新增 ' + rows.length + ' 个头衔到' + (e.limited ? '限定库' : '头衔库') : '头衔「' + rows[0].name + '」已新增'), 'ok');
+      titlesShowMsg(e.orig ? '头衔「' + rows[0].name + '」' + data.message : rows.length > 1 ? '已新增 ' + rows.length + ' 个头衔到' + (e.limited ? '限定库' : '头衔库') : '头衔「' + rows[0].name + '」已新增', 'ok');
     } else {
-      titlesEditMsg('#titles-title', e, '❌ ' + (data.message || '保存失败'), 'err');
+      titlesEditMsg('#titles-title', e, data.message || '保存失败', 'err');
     }
   } catch (err) {
-    titlesEditMsg('#titles-title', e, '❌ 请求失败：' + err.message, 'err');
+    titlesEditMsg('#titles-title', e, '请求失败：' + err.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }
@@ -636,12 +636,12 @@ async function titlesDeleteTitle(btn) {
     if (data.success) {
       titlesTitleEdit = null;
       titlesApplyData(data);
-      titlesShowMsg('✅ 头衔「' + e.orig + '」' + data.message, 'ok');
+      titlesShowMsg('头衔「' + e.orig + '」' + data.message, 'ok');
     } else {
-      titlesEditMsg('#titles-title', e, '❌ ' + (data.message || '删除失败'), 'err');
+      titlesEditMsg('#titles-title', e, data.message || '删除失败', 'err');
     }
   } catch (err) {
-    titlesEditMsg('#titles-title', e, '❌ 请求失败：' + err.message, 'err');
+    titlesEditMsg('#titles-title', e, '请求失败：' + err.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }
@@ -867,7 +867,7 @@ function titlesRenderModal() {
       '</div>' +
     '</div>' +
     '<div class="titles-modal-foot titles-edit-actions">' +
-      '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + escapeHtml(msg[0]) + '</span>' +
+      '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + statusHtml(msg[0], msg[1]) + '</span>' +
       '<button class="dash-btn dash-btn-small" type="button" data-act="cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
       '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
     '</div>';
@@ -969,7 +969,7 @@ async function titlesSave(btn) {
   const max = titlesData.count_max;
   const num = v => /^\d+$/.test(String(v).trim()) ? Number(v) : NaN;
   if (e.rows.some(r => !(num(r.count) >= 1 && num(r.count) <= max))) {
-    titlesEditMsg('#titles-modal', e, '❌ 数量应为 1–' + max + ' 的整数', 'err');
+    titlesEditMsg('#titles-modal', e, '数量应为 1–' + max + ' 的整数', 'err');
     return;
   }
   /* 只传名字与数量,颜色分类跟随头衔库 / 限定库;套装行展开成成员,套数没改过时各成员保留原来的数量,改过就都设成新的套数 */
@@ -978,7 +978,7 @@ async function titlesSave(btn) {
     : [{name: r.name, count: num(r.count)}]);
   if (!rows.length) {
     if (e.isNew) {
-      titlesEditMsg('#titles-modal', e, '❌ 至少添加一个头衔', 'err');
+      titlesEditMsg('#titles-modal', e, '至少添加一个头衔', 'err');
       return;
     }
     if (!await dashConfirm('头衔清空后会删除 ' + titlesWho(e) + ' 的头衔记录，确定保存？', {level: 'warn', okText: '保存'})) return;
@@ -989,12 +989,12 @@ async function titlesSave(btn) {
     if (data.success) {
       titlesEditing = null;
       titlesApplyData(data);
-      titlesShowMsg('✅ ' + titlesWho(e) + '：' + data.message, 'ok');
+      titlesShowMsg(titlesWho(e) + '：' + data.message, 'ok');
     } else {
-      titlesEditMsg('#titles-modal', e, '❌ ' + (data.message || '保存失败'), 'err');
+      titlesEditMsg('#titles-modal', e, data.message || '保存失败', 'err');
     }
   } catch (err) {
-    titlesEditMsg('#titles-modal', e, '❌ 请求失败：' + err.message, 'err');
+    titlesEditMsg('#titles-modal', e, '请求失败：' + err.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }
@@ -1130,9 +1130,9 @@ async function titlesRefresh() {
     const r = await fetch(TITLES_LIST_ROUTE + TOKEN_QS, {cache: 'no-store'});
     const data = await r.json();
     if (data.success) titlesApplyData(data);
-    else titlesShowMsg('❌ 刷新失败', 'err');
+    else titlesShowMsg('刷新失败', 'err');
   } catch (err) {
-    titlesShowMsg('❌ 请求失败：' + err.message, 'err');
+    titlesShowMsg('请求失败：' + err.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }
@@ -1169,7 +1169,7 @@ async function titlesAdd() {
   const value = (document.getElementById('titles-add-openid').value || '').trim();
   titlesHideResults();
   if (!value) {
-    titlesShowMsg('❌ 请输入玩家昵称或 OpenID', 'err');
+    titlesShowMsg('请输入玩家昵称或 OpenID', 'err');
     return;
   }
   const btn = document.getElementById('titles-add');
@@ -1178,23 +1178,23 @@ async function titlesAdd() {
     if (OPENID_RE.test(value)) {
       const r = await fetch(TITLES_LOOKUP_ROUTE + TOKEN_QS + (TOKEN_QS ? '&' : '?') + 'openid=' + encodeURIComponent(value));
       const d = await r.json();
-      if (!d.success) titlesShowMsg('❌ ' + (d.message || '查询失败'), 'err');
+      if (!d.success) titlesShowMsg(d.message || '查询失败', 'err');
       else await titlesOpenPlayer(d.openid, d.name, d.avatar, d.exists);
       return;
     }
     const r = await fetch(TITLES_SEARCH_ROUTE + TOKEN_QS + (TOKEN_QS ? '&' : '?') + 'q=' + encodeURIComponent(value));
     const d = await r.json();
     if (!d.success) {
-      titlesShowMsg('❌ ' + (d.message || '搜索失败'), 'err');
+      titlesShowMsg(d.message || '搜索失败', 'err');
     } else if (!d.results.length) {
-      titlesShowMsg('❌ 没有找到昵称匹配的玩家', 'err');
+      titlesShowMsg('没有找到昵称匹配的玩家', 'err');
     } else {
       titlesShowMsg('');
       titlesSearchResults = d.results;
       titlesRenderResults();
     }
   } catch (err) {
-    titlesShowMsg('❌ 请求失败：' + err.message, 'err');
+    titlesShowMsg('请求失败：' + err.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }
@@ -1219,12 +1219,12 @@ async function titlesDelete(openid, btn) {
     const data = await titlesPost(TITLES_DELETE_ROUTE, {openid});
     if (data.success) {
       titlesApplyData(data);
-      titlesShowMsg('✅ 已删除 ' + titlesWho(p) + ' 的头衔记录', 'ok');
+      titlesShowMsg('已删除 ' + titlesWho(p) + ' 的头衔记录', 'ok');
     } else {
-      titlesShowMsg('❌ ' + (data.message || '删除失败'), 'err');
+      titlesShowMsg(data.message || '删除失败', 'err');
     }
   } catch (err) {
-    titlesShowMsg('❌ 请求失败：' + err.message, 'err');
+    titlesShowMsg('请求失败：' + err.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }
@@ -1321,7 +1321,7 @@ function titlesRenderGrant() {
       '</div>' +
     '</div>' +
     '<div class="titles-modal-foot titles-edit-actions">' +
-      '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + escapeHtml(msg[0]) + '</span>' +
+      '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + statusHtml(msg[0], msg[1]) + '</span>' +
       '<button class="dash-btn dash-btn-small" type="button" data-act="grant-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
       '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="grant-save"><svg class="ui-icon btn-icon"><use href="#i-check"/></svg><span class="btn-label">授予</span></button>' +
     '</div>';
@@ -1411,7 +1411,7 @@ async function titlesGrantSearch(btn) {
   const g = titlesGrant;
   const value = g.q.trim();
   if (!value) {
-    titlesEditMsg('#titles-grant', g, '❌ 请输入玩家昵称或 OpenID', 'err');
+    titlesEditMsg('#titles-grant', g, '请输入玩家昵称或 OpenID', 'err');
     return;
   }
   setBtnBusy(btn, '搜索中……');
@@ -1422,22 +1422,22 @@ async function titlesGrantSearch(btn) {
     const d = await r.json();
     if (titlesGrant !== g) return;
     if (!d.success) {
-      titlesEditMsg('#titles-grant', g, '❌ ' + (d.message || '搜索失败'), 'err');
+      titlesEditMsg('#titles-grant', g, d.message || '搜索失败', 'err');
     } else if (byId) {
       titlesGrantAdd(d);
       g.q = '';
       document.querySelector('#titles-grant .titles-grant-q').value = '';
-      titlesEditMsg('#titles-grant', g, d.name ? '' : '⚠️ 用户数据库里不存在此 OpenID，请确认是否正确', d.name ? 'info' : 'warn');
+      titlesEditMsg('#titles-grant', g, d.name ? '' : '用户数据库里不存在此 OpenID，请确认是否正确', d.name ? 'info' : 'warn');
       titlesRenderGrantPlayers();
     } else if (!d.results.length) {
-      titlesEditMsg('#titles-grant', g, '❌ 没有找到昵称匹配的玩家', 'err');
+      titlesEditMsg('#titles-grant', g, '没有找到昵称匹配的玩家', 'err');
     } else {
       g.results = d.results;
       titlesEditMsg('#titles-grant', g, '', 'info');
       titlesRenderGrantPlayers();
     }
   } catch (err) {
-    titlesEditMsg('#titles-grant', g, '❌ 请求失败：' + err.message, 'err');
+    titlesEditMsg('#titles-grant', g, '请求失败：' + err.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }
@@ -1446,11 +1446,11 @@ async function titlesGrantSearch(btn) {
 async function titlesGrantSave(btn) {
   const g = titlesGrant;
   if (!g.picks.length) {
-    titlesEditMsg('#titles-grant', g, '❌ 请先选择头衔或套装', 'err');
+    titlesEditMsg('#titles-grant', g, '请先选择头衔或套装', 'err');
     return;
   }
   if (!g.players.length) {
-    titlesEditMsg('#titles-grant', g, '❌ 请至少选择一位玩家', 'err');
+    titlesEditMsg('#titles-grant', g, '请至少选择一位玩家', 'err');
     return;
   }
   setBtnBusy(btn, '授予中……');
@@ -1459,12 +1459,12 @@ async function titlesGrantSave(btn) {
     if (data.success) {
       titlesGrant = null;
       titlesApplyData(data);
-      titlesShowMsg((data.granted ? '✅ ' : '') + data.message, data.granted ? 'ok' : 'info');
+      titlesShowMsg(data.message, data.granted ? 'ok' : 'info');
     } else {
-      titlesEditMsg('#titles-grant', g, '❌ ' + (data.message || '授予失败'), 'err');
+      titlesEditMsg('#titles-grant', g, data.message || '授予失败', 'err');
     }
   } catch (err) {
-    titlesEditMsg('#titles-grant', g, '❌ 请求失败：' + err.message, 'err');
+    titlesEditMsg('#titles-grant', g, '请求失败：' + err.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }
@@ -1607,7 +1607,7 @@ function titlesRenderSet() {
     '</div>' +
     '<div class="titles-modal-foot titles-edit-actions">' +
       (e.orig ? '<button class="dash-btn dash-btn-small dash-btn-danger" type="button" data-act="set-del"><svg class="ui-icon btn-icon"><use href="#i-trash"/></svg><span class="btn-label">删除</span></button>' : '') +
-      '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + escapeHtml(msg[0]) + '</span>' +
+      '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + statusHtml(msg[0], msg[1]) + '</span>' +
       '<button class="dash-btn dash-btn-small" type="button" data-act="set-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
       '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="set-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
     '</div>';
@@ -1622,12 +1622,12 @@ async function titlesPostSets(rows, btn, busy, okMsg) {
     if (data.success) {
       titlesSetEdit = null;
       titlesApplyData(data);
-      titlesShowMsg('✅ ' + okMsg, 'ok');
+      titlesShowMsg(okMsg, 'ok');
     } else {
-      titlesEditMsg('#titles-set', e, '❌ ' + (data.message || '保存失败'), 'err');
+      titlesEditMsg('#titles-set', e, data.message || '保存失败', 'err');
     }
   } catch (err) {
-    titlesEditMsg('#titles-set', e, '❌ 请求失败：' + err.message, 'err');
+    titlesEditMsg('#titles-set', e, '请求失败：' + err.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }
@@ -1642,11 +1642,11 @@ async function titlesSaveSet(btn) {
   const e = titlesSetEdit;
   const name = e.name.trim();
   if (!name) {
-    titlesEditMsg('#titles-set', e, '❌ 请填写名称', 'err');
+    titlesEditMsg('#titles-set', e, '请填写名称', 'err');
     return;
   }
   if (e.titles.length < 2) {
-    titlesEditMsg('#titles-set', e, '❌ 至少选择两个头衔', 'err');
+    titlesEditMsg('#titles-set', e, '至少选择两个头衔', 'err');
     return;
   }
   const idx = titlesLibIndex();
@@ -1797,7 +1797,7 @@ function titlesRenderDraw() {
       '</div>' +
     '</div>' +
     '<div class="titles-modal-foot titles-edit-actions">' +
-      '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + escapeHtml(msg[0]) + '</span>' +
+      '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + statusHtml(msg[0], msg[1]) + '</span>' +
       '<button class="dash-btn dash-btn-small" type="button" data-act="draw-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
       '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="draw-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
     '</div>';
@@ -1812,11 +1812,11 @@ async function titlesSaveDraw(btn) {
     colors: e.colors.map(c => ({color: c.color, percent: num(c.percent)})), groups: titlesDrawGroups(e),
   };
   if ([body.daily_limit, body.chance, body.event_chance].concat(body.colors.map(c => c.percent)).some(v => !Number.isFinite(v))) {
-    titlesEditMsg('#titles-draw', e, '❌ 还有没填的数值', 'err');
+    titlesEditMsg('#titles-draw', e, '还有没填的数值', 'err');
     return;
   }
   if (Math.abs(titlesDrawTotal(e) - 100) > 1e-6) {
-    titlesEditMsg('#titles-draw', e, '❌ 各颜色概率之和须为 100%，当前为 ' + titlesNum(titlesDrawTotal(e)) + '%', 'err');
+    titlesEditMsg('#titles-draw', e, '各颜色概率之和须为 100%，当前为 ' + titlesNum(titlesDrawTotal(e)) + '%', 'err');
     return;
   }
   setBtnBusy(btn, '保存中……');
@@ -1825,12 +1825,12 @@ async function titlesSaveDraw(btn) {
     if (data.success) {
       titlesDrawEdit = null;
       titlesApplyData(data);
-      titlesShowMsg('✅ ' + data.message, 'ok');
+      titlesShowMsg(data.message, 'ok');
     } else {
-      titlesEditMsg('#titles-draw', e, '❌ ' + (data.message || '保存失败'), 'err');
+      titlesEditMsg('#titles-draw', e, data.message || '保存失败', 'err');
     }
   } catch (err) {
-    titlesEditMsg('#titles-draw', e, '❌ 请求失败：' + err.message, 'err');
+    titlesEditMsg('#titles-draw', e, '请求失败：' + err.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }

@@ -227,6 +227,7 @@ async def test_cleanup_jobs_use_the_kept_days_and_audit(monkeypatch):
     assert ok is False and detail == 'core 文件保留近 7 天，删除 0 项，释放 0.00 MB；1 个删除失败'
     assert seen == [('cache', 5, ['avatar', 'match']), ('core', 7)]
     assert [(a[0], a[1], k['src']) for a, k in records] == [('cache', '定时清理缓存', '自动'), ('cache', '定时清理游戏 core', '自动')]
+    assert [(k['ok'], k['result']) for a, k in records] == [(True, ''), (False, '')]      # core 一个都没删掉:失败而不是部分成功
 
 
 def test_next_run_shown_on_the_panel():

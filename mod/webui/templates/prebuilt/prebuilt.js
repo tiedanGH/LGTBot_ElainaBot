@@ -63,7 +63,7 @@ function pbFmtTime(iso) {
 function pbShowMsg(text, kind) {
   const el = document.getElementById('pb-list-msg');
   if (!el) return;
-  el.textContent = text || '';
+  el.innerHTML = statusHtml(text, kind);
   el.className = 'pb-msg dash-msg-' + (kind || 'info');
 }
 const pbMirrorLabel = (m) => (m ? m : 'GitHub 直连');
@@ -81,10 +81,10 @@ function pbRenderMode(mode) {
   if (note) {
     const parts = [];
     if (mode.selected !== mode.running)
-      parts.push('已选「' + (mode.selected === 'prebuilt' ? '预编译包' : '本地编译') + '」，重启 LGTBot 后生效。');
+      parts.push(escapeHtml('已选「' + (mode.selected === 'prebuilt' ? '预编译包' : '本地编译') + '」，重启 LGTBot 后生效。'));
     if (mode.pending_install)
-      parts.push('⏳ 已暂存新版本预编译包，重启 LGTBot 后自动完成安装。');
-    note.textContent = parts.join(' ');
+      parts.push(statusHtml('已暂存新版本预编译包，重启 LGTBot 后自动完成安装。', 'busy'));
+    note.innerHTML = parts.join(' ');
   }
   const usePb = document.getElementById('pb-use-prebuilt');
   if (usePb) usePb.disabled = !mode.prebuilt_installed;
@@ -109,7 +109,7 @@ async function pbSwitch(usePrebuilt) {
     } else {
       if (typeof dashAlert === 'function') dashAlert(data.message || '切换失败');
     }
-  } catch (e) { pbShowMsg('❌ ' + e.message, 'err'); }
+  } catch (e) { pbShowMsg(e.message, 'err'); }
 }
 
 /* ──── 镜像:测速 / 自定义 / 选择 / 折叠 ──── */
@@ -156,9 +156,9 @@ async function pbTestMirrors() {
       _pbMirrorExpanded = true;         // 测速完展开让用户挑
       pbRenderMirrorUI();
     } else {
-      pbShowMsg('❌ 测速失败：' + (data.message || ''), 'err');
+      pbShowMsg('测速失败：' + (data.message || ''), 'err');
     }
-  } catch (e) { pbShowMsg('❌ 测速失败：' + e.message, 'err'); }
+  } catch (e) { pbShowMsg('测速失败：' + e.message, 'err'); }
   finally { if (btn) { btn.disabled = false; setBtnIcon(btn, '#i-signal', '测速'); } }
 }
 async function pbAddCustomMirror() {
@@ -176,7 +176,7 @@ async function pbSelectMirror(m) {
     _pbSelected = (data.selected != null) ? data.selected : m;
     _pbMirrorExpanded = false;          // 选完自动折叠,只显示已选
     pbRenderMirrorUI();
-  } catch (e) { pbShowMsg('❌ ' + e.message, 'err'); }
+  } catch (e) { pbShowMsg(e.message, 'err'); }
 }
 
 /* ──── 包列表 ──── */
@@ -236,8 +236,8 @@ async function pbRefreshList() {
   try {
     const data = await pbFetchFragment(PB_LIST_ROUTE + TOKEN_QS);
     pbRenderList(data);
-    pbShowMsg(data.success ? '' : ('❌ ' + (data.message || data.error || '获取失败')), data.success ? 'info' : 'err');
-  } catch (e) { pbShowMsg('❌ ' + e.message, 'err'); }
+    pbShowMsg(data.success ? '' : (data.message || data.error || '获取失败'), data.success ? 'info' : 'err');
+  } catch (e) { pbShowMsg(e.message, 'err'); }
 }
 
 /* ──── 下载进度 ──── */
@@ -254,8 +254,9 @@ function pbRenderProgress(st) {
   const pct = st.progress || 0;
   document.getElementById('pb-progress-fill').style.width = pct + '%';
   document.getElementById('pb-progress-pct').textContent = pct + '%';
-  const label = { download: '下载中……', verify: '校验并安装中……', done: '✅ 完成', error: '❌ 失败' }[st.stage] || '处理中……';
-  document.getElementById('pb-progress-label').textContent = (st.asset ? st.asset + ' — ' : '') + label;
+  const label = { download: '下载中……', verify: '校验并安装中……', done: '完成', error: '失败' }[st.stage] || '处理中……';
+  const kind = { done: 'ok', error: 'err' }[st.stage];
+  document.getElementById('pb-progress-label').innerHTML = escapeHtml(st.asset ? st.asset + ' — ' : '') + statusHtml(label, kind);
   let sub = '';
   if (st.stage === 'download' && st.total) sub = pbFmtSize(st.downloaded) + ' / ' + pbFmtSize(st.total);
   else if (st.stage === 'error') sub = st.error || '';
@@ -276,7 +277,7 @@ async function pbCancelDownload() {
     pbRenderProgress({ stage: 'cancelled', running: false });
     pbShowMsg(data.message || '已取消下载', 'info');
   } catch (e) {
-    pbShowMsg('❌ 取消失败：' + e.message, 'err');
+    pbShowMsg('取消失败：' + e.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }
@@ -295,19 +296,19 @@ async function pbPollOnce() {
       pbEnableUsePrebuilt();      // 刚装好 → 立即解锁「用预编译包」,无需刷新页面
       if (st.note) {
         /* 换入被运行中引擎占用挡下,已暂存 pending —— 重启后 boot 自动完成安装 */
-        pbShowMsg('✅ 已下载校验。' + st.note + '。', 'ok');
+        pbShowMsg('已下载校验。' + st.note + '。', 'ok');
         pbRefreshList();
         if (typeof dashAlert === 'function')
           dashAlert('预编译包已下载并校验完成。\n' + st.note + '。\n' +
                     '确认「构建来源」已选「用预编译包」，再点右上角「重启 LGTBot」即可。');
       } else {
-        pbShowMsg('✅ 已下载安装。到「构建来源」点「用预编译包」并重启 LGTBot 生效。', 'ok');
+        pbShowMsg('已下载安装。到「构建来源」点「用预编译包」并重启 LGTBot 生效。', 'ok');
         pbRefreshList();
         if (typeof dashAlert === 'function')
           dashAlert('预编译包已下载安装完成。\n到本页「构建来源」点「用预编译包」切换，再点右上角「重启 LGTBot」生效。');
       }
     } else if (st.stage === 'error') {
-      pbShowMsg('❌ 下载失败：' + (st.error || ''), 'err');
+      pbShowMsg('下载失败：' + (st.error || ''), 'err');
     } else if (st.stage === 'cancelled') {
       pbShowMsg('已取消下载，已删除未完成的下载文件。', 'info');
     }
@@ -348,9 +349,9 @@ async function pbDownload(name) {
       pbRenderProgress({ running: true, stage: 'download', asset: name, progress: 0 });
       pbStartPoll();
     } else {
-      pbShowMsg('❌ ' + (data.message || '启动下载失败'), 'err');
+      pbShowMsg(data.message || '启动下载失败', 'err');
     }
-  } catch (e) { pbShowMsg('❌ ' + e.message, 'err'); }
+  } catch (e) { pbShowMsg(e.message, 'err'); }
 }
 
 /* ──── 手动上传本地包 ──── */
@@ -387,18 +388,18 @@ async function pbUpload(file) {
     if (data.success) {
       pbEnableUsePrebuilt();      // 刚装好 → 立即解锁「用预编译包」,无需刷新页面
       pbRenderProgress({ stage: 'done', progress: 100 });
-      pbShowMsg('✅ ' + (data.message || '上传包已安装'), 'ok');
+      pbShowMsg(data.message || '上传包已安装', 'ok');
       pbRefreshList();
       if (typeof dashAlert === 'function')
         dashAlert('上传包已安装。\n到「构建来源」点「用预编译包」，再点右上角「重启 LGTBot」生效。');
     } else {
       pbRenderProgress({ stage: 'error', error: data.message || '安装失败' });
-      pbShowMsg('❌ ' + (data.message || '上传失败'), 'err');
+      pbShowMsg(data.message || '上传失败', 'err');
     }
   } catch (e) {
     pbUploadStopPoll();
     pbRenderProgress({ stage: 'error', error: e.message });
-    pbShowMsg('❌ 上传失败：' + e.message, 'err');
+    pbShowMsg('上传失败：' + e.message, 'err');
   }
 }
 

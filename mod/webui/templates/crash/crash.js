@@ -1,7 +1,7 @@
 /* ──── 崩溃转储标签 ────
  * 列出 / 查看 / 下载 / 删除 LGTBot_CRASH_DUMPS/ 下的 crash_*.log。
  * 首屏读 #crash-data;刷新走隐藏 action(fragment);查看 / 下载 / 删除走带 ?name= 的真路由。
- * escapeHtml / apiUrl / TOKEN_QS / dashConfirm / dashAlert 由 main.js 提供。 */
+ * escapeHtml / statusHtml / apiUrl / TOKEN_QS / dashConfirm / dashAlert 由 main.js 提供。 */
 
 const CRASH_LIST_KEY     = '__lgtbot_crash_list';
 const CRASH_VIEW_ROUTE   = '/api/ext/lgtbot/crash/view';
@@ -216,11 +216,16 @@ function coreSyncSelection() {
   }
 }
 
+/* 批量删除的结果:全部删掉为成功,删掉一部分为部分成功(同审计),一个都没删掉为失败 */
+function crashResultKind(data) {
+  return data.success ? 'ok' : (data.deleted || []).length ? 'partial' : 'err';
+}
+
 function coreShowMsg(text, kind) {
   const el = document.getElementById('crash-core-msg');
   if (!el) return;
-  el.textContent = text || '';
-  el.className = 'crash-action-msg' + (kind ? ' ' + kind : '');
+  el.innerHTML = statusHtml(text, kind);
+  el.className = 'crash-action-msg dash-msg-' + (kind || 'info');
 }
 
 async function coreDeleteSelected() {
@@ -241,11 +246,10 @@ async function coreDeleteSelected() {
   try {
     const r = await fetch(CORE_DELETE_ROUTE + qs, { cache: 'no-store' });
     const data = await r.json();
-    coreShowMsg((data.success ? '✅ ' : '⚠️ ') + (data.message || ''),
-                data.success ? 'info' : 'err');
+    coreShowMsg(data.message || '', crashResultKind(data));
     crashRefresh();
   } catch (e) {
-    coreShowMsg('❌ 删除失败: ' + e.message, 'err');
+    coreShowMsg('删除失败: ' + e.message, 'err');
   }
 }
 
@@ -284,7 +288,7 @@ async function crashRefresh() {
   try {
     crashApplyData(await crashCallAction(CRASH_LIST_KEY));
   } catch (e) {
-    crashShowMsg('❌ 刷新失败: ' + e.message, 'err');
+    crashShowMsg('刷新失败: ' + e.message, 'err');
   } finally {
     crashSetRefreshing(false);
   }
@@ -348,12 +352,12 @@ async function crashView(name) {
   try {
     const r = await fetch(crashRouteUrl(CRASH_VIEW_ROUTE, name), { cache: 'no-store' });
     const data = await r.json();
-    if (!data.success) { bodyEl.textContent = '❌ ' + (data.message || '读取失败'); return; }
+    if (!data.success) { bodyEl.innerHTML = statusHtml(data.message || '读取失败', 'err'); return; }
     crashRenderMeta(data.meta);
     bodyEl.textContent = (crashBacktrace(data.content) || '(空)') +
       (data.truncated ? '\n\n……（文件过大，仅显示前 256 KB，完整内容请下载）' : '');
   } catch (e) {
-    bodyEl.textContent = '❌ 请求失败: ' + e.message;
+    bodyEl.innerHTML = statusHtml('请求失败: ' + e.message, 'err');
   }
 }
 
@@ -379,10 +383,10 @@ async function crashDeleteSelected() {
   try {
     const r = await fetch(CRASH_DELETE_ROUTE + qs, { cache: 'no-store' });
     const data = await r.json();
-    crashShowMsg((data.success ? '✅ ' : '⚠️ ') + (data.message || ''), data.success ? 'info' : 'err');
+    crashShowMsg(data.message || '', crashResultKind(data));
     crashRefresh();
   } catch (e) {
-    crashShowMsg('❌ 删除失败: ' + e.message, 'err');
+    crashShowMsg('删除失败: ' + e.message, 'err');
   }
 }
 
@@ -411,7 +415,7 @@ async function crashCopy(text, el) {
     el.classList.add('crash-copied');
     setTimeout(() => el.classList.remove('crash-copied'), 900);
   }
-  crashShowMsg(ok ? '✅ 已复制完整 ID' : '❌ 复制失败，请手动选择', ok ? 'info' : 'err');
+  crashShowMsg(ok ? '已复制完整 ID' : '复制失败，请手动选择', ok ? 'ok' : 'err');
   clearTimeout(crashCopy._t);
   crashCopy._t = setTimeout(() => crashShowMsg('', 'info'), 1500);
 }
@@ -419,8 +423,8 @@ async function crashCopy(text, el) {
 function crashShowMsg(text, kind) {
   const el = document.getElementById('crash-action-msg');
   if (!el) return;
-  el.textContent = text || '';
-  el.style.color = (kind === 'err') ? '#dc3545' : 'var(--text-muted)';
+  el.innerHTML = statusHtml(text, kind);
+  el.className = 'crash-action-msg dash-msg-' + (kind || 'info');
 }
 
 window.addEventListener('DOMContentLoaded', () => {

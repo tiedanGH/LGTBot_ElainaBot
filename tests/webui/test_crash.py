@@ -103,6 +103,7 @@ async def test_delete_handler_removes_selected_and_rejects_bad(tmp_path, monkeyp
         assert not os.path.exists(os.path.join(pc.CRASH_DIR, 'crash_1000_1_1.log'))  # 删掉
         assert os.path.exists(os.path.join(pc.CRASH_DIR, 'crash_2000_1_2.log'))      # 未点,仍在
         assert len(audit_calls) == 1 and audit_calls[0][0][0] == 'cache'             # 一条 cache 审计
+        assert audit_calls[0][1]['result'] == audit.PARTIAL and audit_calls[0][1]['ok'] is False   # 删掉一个、两个不合法:部分成功
     finally:
         shutil.rmtree(pc.CRASH_DIR, ignore_errors=True)
 

@@ -90,37 +90,36 @@ def render_toggle() -> str:
         llm = review.llm_status()
         if not llm['available']:
             return _fragment({'success': False, **_payload(),
-                              'message': f'❌ 无法启用：{llm["message"]}'})
+                              'message': f'无法启用：{llm["message"]}'})
     ok, err = review.save_settings(enabled=want)
     if not ok:
         audit.record('config', '昵称审核开关', err, ok=False)
-        return _fragment({'success': False, **_payload(), 'message': f'❌ {err}'})
+        return _fragment({'success': False, **_payload(), 'message': err})
     n = review.stats()['flagged']
     log.warning(f'🏷️ [昵称审核] 已{"启用" if want else "关闭"}（已有违规结论 {n} 条）')
     audit.record('config', '昵称审核开关',
                  ('已启用' if want else '已关闭') + f'；已有违规结论 {n} 条')
     return _fragment({'success': True, **_payload(), 'message': (
-        '✅ 昵称审核已启用：违规昵称将在对局图片 / 播报 / 排行榜 / 面板里显示为匿名'
-        if want else '✅ 昵称审核已关闭：所有昵称按原样显示（已有结论保留）')})
+        '昵称审核已启用：违规昵称将在对局图片 / 播报 / 排行榜 / 面板里显示为匿名'
+        if want else '昵称审核已关闭：所有昵称按原样显示（已有结论保留）')})
 
 
 def render_scan_start() -> str:
     ok, msg = review.scan_start()
     if ok:
         audit.record('config', '昵称批量扫描', '启动')
-    return _fragment({'success': ok, **_payload(),
-                      'message': ('✅ ' if ok else '❌ ') + msg})
+    return _fragment({'success': ok, **_payload(), 'message': msg})
 
 
 def render_scan_pause() -> str:
     ok, msg = review.scan_pause()
-    return _fragment({'success': ok, **_payload(), 'message': '⏸ ' + msg})
+    return _fragment({'success': ok, **_payload(), 'kind': 'pause', 'message': msg})
 
 
 def render_scan_reset() -> str:
     ok, msg = review.scan_reset()
     audit.record('config', '昵称批量扫描', '重置游标')
-    return _fragment({'success': ok, **_payload(), 'message': '✅ ' + msg})
+    return _fragment({'success': ok, **_payload(), 'message': msg})
 
 
 # ─────────────────────────────────────────────────────────────────────────

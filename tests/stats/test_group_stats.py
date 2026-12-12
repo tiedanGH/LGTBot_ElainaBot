@@ -135,11 +135,11 @@ async def test_subscription_push_is_audited_as_automatic(monkeypatch, push, expe
     monkeypatch.setattr(group_report, 'push', push)
     scheduler.subscribe(GID, '23:00')
     assert await scheduler._execute(f'sub:{GID}') == expected
-    assert records == [(('schedule', '推送统计订阅', f'群 {GID}，{expected[1]}'), {'ok': expected[0], 'src': '自动'})]
+    assert records == [(('schedule', '推送统计订阅', f'群 {GID}，{expected[1]}'), {'ok': expected[0], 'result': '', 'src': '自动'})]
 
 
 async def test_pushes_at_the_same_time_share_one_audit(monkeypatch):
-    """★ 同一天同一推送时刻的群合记一条审计,每推完一个改写一次:结果相同的群写在一起,失败的排前面,有群失败整条记为失败;别的推送时刻、第二天的同一时刻各记一条。"""
+    """★ 同一天同一推送时刻的群合记一条审计,每推完一个改写一次:结果相同的群写在一起,失败的排前面,有成有败记部分成功;别的推送时刻、第二天的同一时刻各记一条。"""
     results = {'G1': (True, '已推送（主动消息）'), 'G2': (False, 'API 拒绝了这条消息，错误码 40054005'), 'G3': (True, '已推送（主动消息）'), 'G4': (True, '已推送（被动回复）')}
     monkeypatch.setattr(group_report, 'push', AsyncMock(side_effect=lambda gid: results[gid]))
     for gid in results:
@@ -151,6 +151,7 @@ async def test_pushes_at_the_same_time_share_one_audit(monkeypatch):
     entries = audit.get_entries()
     assert [(e['cat'], e['action'], e['src']) for e in entries] == [('schedule', '推送统计订阅', '自动')] * 2
     assert [(e['detail'], e['ok']) for e in entries] == [('群 G4，已推送（被动回复）', True), ('群 G2，API 拒绝了这条消息，错误码 40054005；群 G1、G3，已推送（主动消息）', False)]
+    assert [e.get('result') for e in entries] == [None, audit.PARTIAL]
     monkeypatch.setattr(scheduler, 'time', types.SimpleNamespace(time=lambda: _at('23:00', days=1)))
     await scheduler._execute('sub:G1')
     assert [(e['detail'], e['ok']) for e in audit.get_entries()] == [('群 G1，已推送（主动消息）', True)] + [(e['detail'], e['ok']) for e in entries]

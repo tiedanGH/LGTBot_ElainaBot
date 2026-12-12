@@ -401,7 +401,7 @@ async def _cleanup(jid: str, item: dict) -> tuple[bool, str]:
         ok, msg, n, freed = await asyncio.to_thread(page.cleanup_cores, days)
         action, scope = '定时清理游戏 core', 'core 文件'
     detail = f'{scope}保留近 {days} 天，删除 {n} 项，释放 {audit.fmt_mb(freed)}' + ('' if ok else f'；{msg}')
-    audit.record('cache', action, detail, ok=ok, src=audit.SRC_AUTO)
+    audit.record('cache', action, detail, src=audit.SRC_AUTO, **audit.outcome(n, 0 if ok else 1))
     return ok, detail
 
 
@@ -414,14 +414,15 @@ def _push_detail(results: list) -> str:
 
 
 def _audit_push(day: str, hhmm: str, gid: str, ok: bool, detail: str) -> None:
-    """第一个推完的群新记一条审计,同一天同一推送时刻之后推完的群改写这一条;有群失败整条记为失败。"""
+    """第一个推完的群新记一条审计,同一天同一推送时刻之后推完的群改写这一条;全部推送成功记成功,全部失败记失败,有成有败记部分成功。"""
     batch = _push_audits.get(hhmm)
     if batch is None or batch['day'] != day:
         batch = _push_audits[hhmm] = {'day': day, 'id': '', 'results': []}
     batch['results'].append((gid, ok, detail))
-    all_ok, text = all(r[1] for r in batch['results']), _push_detail(batch['results'])
-    if not batch['id'] or not audit.finish(batch['id'], all_ok, text):
-        batch['id'] = audit.record('schedule', '推送统计订阅', text, ok=all_ok, src=audit.SRC_AUTO)
+    done = sum(1 for r in batch['results'] if r[1])
+    res, text = audit.outcome(done, len(batch['results']) - done), _push_detail(batch['results'])
+    if not batch['id'] or not audit.finish(batch['id'], detail=text, **res):
+        batch['id'] = audit.record('schedule', '推送统计订阅', text, src=audit.SRC_AUTO, **res)
 
 
 async def _push_subscription(gid: str, hhmm: str) -> tuple[bool, str]:

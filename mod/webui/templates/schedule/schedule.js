@@ -123,7 +123,7 @@ function schedRender() {
 
 function schedMsg(text, kind) {
   const el = document.getElementById('sched-msg');
-  el.textContent = text || '';
+  el.innerHTML = statusHtml(text, kind);
   el.className = 'sched-msg dash-msg-' + (kind || 'info');
 }
 
@@ -134,12 +134,12 @@ async function schedCall(btn, route, body) {
     if (res.success) {
       schedData = res;
       schedRender();
-      schedMsg('✅ ' + res.message, 'ok');
+      schedMsg(res.message, 'ok');
     } else {
-      schedMsg('❌ ' + (res.message || '操作失败'), 'err');
+      schedMsg(res.message || '操作失败', 'err');
     }
   } catch (err) {
-    schedMsg('❌ 请求失败：' + err.message, 'err');
+    schedMsg('请求失败：' + err.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }
@@ -154,7 +154,7 @@ async function schedRefresh(btn) {
       schedRender();
     }
   } catch (err) {
-    schedMsg('❌ 刷新失败：' + err.message, 'err');
+    schedMsg('刷新失败：' + err.message, 'err');
   } finally {
     if (btn) clearBtnBusy(btn);
   }

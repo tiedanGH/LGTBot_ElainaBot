@@ -210,7 +210,7 @@ async function metricsCallAction(key) {
 function metricsShowMsg(text, kind) {
   const el = document.getElementById('metrics-action-msg');
   if (!el) return;
-  el.textContent = text;
+  el.innerHTML = statusHtml(text, kind);
   el.className = 'metrics-action-msg dash-msg-' + (kind || 'info');
 }
 
@@ -224,10 +224,10 @@ async function metricsRefresh() {
       metricsApplyData(data);
       metricsShowMsg('');
     } else {
-      metricsShowMsg('❌ 刷新失败', 'err');
+      metricsShowMsg('刷新失败', 'err');
     }
   } catch (e) {
-    metricsShowMsg('❌ ' + e.message, 'err');
+    metricsShowMsg(e.message, 'err');
   } finally {
     if (btn) { btn.disabled = false; setBtnIcon(btn, '#i-refresh', '刷新'); }
   }
