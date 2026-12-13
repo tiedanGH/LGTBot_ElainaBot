@@ -9,6 +9,7 @@
 from __future__ import annotations
 import asyncio
 import threading
+import time
 from typing import Optional
 
 from . import boot
@@ -82,3 +83,22 @@ def is_planned_restart_auto() -> bool:
 def planned_restart_reason() -> str:
     """当前维护原因('' = 未填写);跨热重载持久,同 planned_restart 标志。"""
     return str(_p.get('planned_restart_reason') or '')
+
+
+# 热重载换引擎时随「即将重启」通知发出的默认更新内容
+RELOAD_REASON_DEFAULT = '框架功能更新'
+# 面板更新桥接层时填写的更新内容只留给紧接着的热重载,过期作废
+_RELOAD_REASON_TTL = 300.0
+
+
+def set_reload_reason(reason: str) -> None:
+    """记下面板更新桥接层时填写的更新内容('' = 通知不带更新内容);跨热重载持久。"""
+    _p['reload_reason'] = ((reason or '').strip(), time.time() + _RELOAD_REASON_TTL)
+
+
+def take_reload_reason() -> str:
+    """取出并清掉面板填写的更新内容;没填过或已过期时返回默认内容。"""
+    rec = _p.pop('reload_reason', None)
+    if isinstance(rec, tuple) and len(rec) == 2 and rec[1] > time.time():
+        return rec[0]
+    return RELOAD_REASON_DEFAULT

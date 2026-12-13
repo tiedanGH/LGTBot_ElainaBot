@@ -37,6 +37,10 @@ let dashLastSubmoduleInfo = {};
 /* 桥接层(本插件)自身仓库跳转链接信息 {repo_url, repo_owner, repo_name},首屏 get_data 与「检查更新」结果都会填。 */
 let dashBridgeRepo = {};
 
+/* 更新桥接层时填写的更新内容:默认值随 dashboard-data 下发,强制更新沿用同一次填写的内容 */
+let dashReloadReasonDefault = '';
+let dashUpdateReason = null;
+
 function dashBridgeRepoLink() {
   const r = dashBridgeRepo || {};
   if (!r.repo_url || !r.repo_owner || !r.repo_name) return '';
@@ -416,6 +420,7 @@ function dashApplyData(data) {
 
   /* 启动自检的新版本 */
   dashRenderUpdateHint(data.update_hint || null);
+  dashReloadReasonDefault = data.reload_reason || '';
 
   /* 版本号 + 引擎状态 */
   document.getElementById('dash-current-version').textContent = data.version || '—';
@@ -495,8 +500,10 @@ async function dashCallAction(key) {
   return dashFetchFragment(apiUrl(key));
 }
 
-async function dashCallRoute(route) {
-  return dashFetchFragment(route + TOKEN_QS);
+/* reason 不为 null 时带上 ?reason=(更新桥接层的三条路由) */
+async function dashCallRoute(route, reason) {
+  const qs = reason == null ? '' : (TOKEN_QS ? '&' : '?') + 'reason=' + encodeURIComponent(reason);
+  return dashFetchFragment(route + TOKEN_QS + qs);
 }
 
 async function dashFetchFragment(url) {
@@ -663,18 +670,20 @@ function dashRenderSubmoduleStatus(sub) {
 /* ──── 更新桥接层(git pull --ff-only origin main) ──── */
 async function dashDoUpdate() {
   const cmd = 'git pull --ff-only origin main';
-  const ok = await dashConfirm(
+  const input = await dashPrompt(
     '确认更新桥接层？\n\n将在插件目录下执行命令：\n  ' + cmd +
-    '\n\n更新完成后需要重启 LGTBot 引擎或重启进程才能加载新版本。',
-    {level: 'warn'}
+    '\n\n更新后可能需要重启 LGTBot 或重启主进程才能加载新版本。\n\n' +
+    '更新内容（热重载重启引擎时随重启提示发送）：',
+    {defaultValue: dashReloadReasonDefault, level: 'warn'}
   );
-  if (!ok) return;
+  if (input === null) return;
+  dashUpdateReason = input.trim();
   const btn = document.getElementById('dash-do-update');
   const resEl = document.getElementById('dash-update-result');
   btn.disabled = true;
   setBtnIcon(btn, '#i-hourglass', '更新中……');
   try {
-    const data = await dashCallRoute(DASH_ROUTES.do_update);
+    const data = await dashCallRoute(DASH_ROUTES.do_update, dashUpdateReason);
     let html = '<div class="dash-msg-info">执行命令：<code class="dash-mono">' +
                escapeHtml(cmd) + '</code></div>';
     if (data.success) {
@@ -736,7 +745,7 @@ async function dashDoUpdateForce() {
     setBtnIcon(forceBtn, '#i-hourglass', '强制更新中……');
   }
   try {
-    const data = await dashCallRoute(DASH_ROUTES.do_update_force);
+    const data = await dashCallRoute(DASH_ROUTES.do_update_force, dashUpdateReason);
     let html = '<div class="dash-msg-info">执行命令：<code class="dash-mono">' +
                escapeHtml(cmd) + '</code></div>';
     if (data.success) {
@@ -844,19 +853,20 @@ async function dashBridgeButtonClick() {
    下载最新 release 源码 zip 直接覆盖插件目录 —— 同插件市场的安装方式。
    服务端会重新校验「确有更新」,并保护 data/build/build_prebuilt/lgtbot/.git。 */
 async function dashDoDownloadUpdate() {
-  const ok = await dashConfirm(
+  const input = await dashPrompt(
     '确认下载最新版并覆盖更新？\n\n' +
     '将从 GitHub 下载最新 release 源码包，直接覆盖当前插件目录（无需 git）。\n' +
     '配置、编译产物、子模块均不受影响，不删除任何本地文件。\n\n' +
-    '完成后需重启 LGTBot 或整个进程生效。',
-    {level: 'warn'}
+    '完成后需重启 LGTBot 或整个进程生效。\n\n' +
+    '更新内容（热重载重启引擎时随重启提示发送）：',
+    {defaultValue: dashReloadReasonDefault, level: 'warn'}
   );
-  if (!ok) return;
+  if (input === null) return;
   const dlBtn = document.getElementById('dash-do-download');
   const resEl = document.getElementById('dash-update-result');
   if (dlBtn) { dlBtn.disabled = true; setBtnIcon(dlBtn, '#i-download', '下载中……'); }
   try {
-    const data = await dashCallRoute(DASH_ROUTES.download_update);
+    const data = await dashCallRoute(DASH_ROUTES.download_update, input.trim());
     resEl.innerHTML = data.success
       ? '<div class="dash-msg-ok">' + statusIcon('ok') + escapeHtml(data.message || '更新完成') + '</div>'
       : '<div class="dash-msg-err">' + statusIcon('err') + escapeHtml(data.message || '更新失败') + '</div>';

@@ -790,6 +790,31 @@ def test_slow_actions_are_threaded_routes_not_hidden_actions(_clean_registry):
         assert key not in _clean_registry._registry
 
 
+async def test_update_routes_pass_the_reload_reason(_clean_registry, monkeypatch):
+    """★ 更新桥接层的三条路由把 ?reason= 去空白、截断后交给更新动作,没带参数时不传;其他慢动作路由不接这个参数。"""
+    from types import SimpleNamespace
+    wm = _main()
+    calls = []
+
+    def make(route):
+        def fn(*args):
+            calls.append((route, args))
+            return '<pre id="result">{}</pre>'
+        return fn
+
+    monkeypatch.setattr(wm, '_THREADED_ROUTES', tuple((r, make(r)) for r, _fn in wm._THREADED_ROUTES))
+    wm.register()
+
+    async def hit(route, query):
+        await _clean_registry._routes[('GET', route)]['handler'](SimpleNamespace(query=query))
+
+    await hit(wm._DASH_DO_UPDATE_ROUTE, {'reason': '  修复若干问题 '})
+    await hit(wm._DASH_DOWNLOAD_UPDATE_ROUTE, {'reason': 'x' * 300})
+    await hit(wm._DASH_DO_UPDATE_FORCE_ROUTE, {})
+    await hit(wm._BACKUP_CREATE_ROUTE, {'reason': 'x'})
+    assert calls == [(wm._DASH_DO_UPDATE_ROUTE, ('修复若干问题',)), (wm._DASH_DOWNLOAD_UPDATE_ROUTE, ('x' * 200,)), (wm._DASH_DO_UPDATE_FORCE_ROUTE, ()), (wm._BACKUP_CREATE_ROUTE, ())]
+
+
 async def test_threaded_route_keeps_the_event_loop_running():
     """★ 慢动作跑多久,bot 的收发就照常跑多久:动作在工作线程里执行,期间事件循环继续调度别的协程。"""
     import asyncio

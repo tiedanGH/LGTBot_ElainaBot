@@ -143,6 +143,8 @@ _THREADED_ROUTES = (
     (_BUILD_REMOVE_ROUTE, page_build.render_build_remove),
     (_GAMES_LIST_ROUTE, page_config.render_games_list),
 )
+# 更新桥接层的三条路由接 ?reason=:这次更新热重载重启引擎时随「即将重启」通知发出的更新内容
+_UPDATE_REASON_ROUTES = (_DASH_DO_UPDATE_ROUTE, _DASH_DO_UPDATE_FORCE_ROUTE, _DASH_DOWNLOAD_UPDATE_ROUTE)
 # 顶栏「计划重启」切换(要接 ?reason= 维护原因,故走 register_route 而非隐藏 action)
 _PLANNED_RESTART_ROUTE = '/api/ext/lgtbot/planned-restart'
 # 顶栏「重启 LGTBot」(要接 ?reason= 更新内容,同上,故走 register_route)
@@ -516,13 +518,17 @@ def _register_hidden_action(key: str, provider):
     web_pages._registry[key] = _LazyHtmlDict(base, provider)
 
 
-def _threaded(fn):
+def _threaded(fn, with_reason: bool = False):
     """把同步的慢动作包成 register_route 用的异步 handler:工作线程里执行,响应仍是 ``<pre id="result">`` 片段。
 
     隐藏 action 的 provider 由框架在事件循环里同步调用,git / 网络 / 打包 / 删目录这类慢动作会让整个 bot 的收发卡到结束。
+    ``with_reason`` 为真且请求带 ``?reason=`` 时,把截断后的更新内容传给 ``fn``。
     """
     async def handler(request):
-        return web.Response(text=await asyncio.to_thread(fn), content_type='text/html')
+        args = ()
+        if with_reason and 'reason' in request.query:
+            args = (request.query['reason'].strip()[:_RESTART_REASON_MAX],)
+        return web.Response(text=await asyncio.to_thread(fn, *args), content_type='text/html')
     return handler
 
 
@@ -604,7 +610,7 @@ def register():
     web_pages.register_route('GET', _BACKUP_DOWNLOAD_ROUTE, page_backup.download_handler, auth=True)
     web_pages.register_route('GET', _BIND_BOT_ROUTE, page_dashboard.bind_bot_handler, auth=True)
     for route, fn in _THREADED_ROUTES:
-        web_pages.register_route('GET', route, _threaded(fn), auth=True)
+        web_pages.register_route('GET', route, _threaded(fn, route in _UPDATE_REASON_ROUTES), auth=True)
     web_pages.register_route('GET', _PLANNED_RESTART_ROUTE, planned_restart_handler, auth=True)
     web_pages.register_route('GET', _RESTART_PANEL_ROUTE, restart_panel_handler, auth=True)
     web_pages.register_route('GET', _CRASH_VIEW_ROUTE, page_crash.view_handler, auth=True)

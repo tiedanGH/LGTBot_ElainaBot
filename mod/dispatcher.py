@@ -2303,14 +2303,10 @@ async def _notify_restart_rooms(reason: str = '', *, skip_keys=frozenset(),
         return 0
 
 
-# 热重载换引擎时随「即将重启」通知发出的更新内容
-_RELOAD_REASON = '框架功能更新'
-
-
 async def release_engine_for_reload() -> bool:
     """热重载释放旧引擎(@on_unload / @on_load 共用),返回是否释放成功;有进行中的对局时释放不了,调用方复用旧引擎。
 
-    释放会清掉全部等待中房间,所以同普通重启:先快照、释放成功后再给这些房间推「即将重启」,更新内容固定为「框架功能更新」。
+    释放会清掉全部等待中房间,所以同普通重启:先快照、释放成功后再给这些房间推「即将重启」,更新内容取面板更新桥接层时填写的内容,没填过用「框架功能更新」。
     """
     rooms = snapshot_waiting_rooms()
     if not boot.LGTBot_ElainaBot.release_bot_if_not_processing_games():
@@ -2320,7 +2316,7 @@ async def release_engine_for_reload() -> bool:
     # 释放后引擎里已没有任何房间,两张表剩下的只可能是没收到解散广播的残留
     state.waiting_rooms.clear()
     state.active_matches.clear()
-    await _notify_restart_rooms(_RELOAD_REASON, rooms=rooms)
+    await _notify_restart_rooms(state.take_reload_reason(), rooms=rooms)
     return True
 
 

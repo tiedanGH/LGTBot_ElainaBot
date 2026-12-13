@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -210,6 +211,64 @@ def test_repo_changing_updates_never_overlap(no_update_lock):
     with pytest.raises(RuntimeError):
         boom()
     assert _fragment_json(pd._exclusive_update(lambda: pd._fragment({'success': True}))())['success'] is True
+
+
+@pytest.fixture
+def git_plugin_dir(monkeypatch, tmp_path, no_update_lock):
+    """带 .git 的临时插件目录;审计不落盘,更新内容的记录前后清空。"""
+    pd = _pd()
+    (tmp_path / '.git').mkdir()
+    monkeypatch.setattr(pd.boot, 'PLUGIN_DIR', str(tmp_path))
+    monkeypatch.setattr(pd.audit, 'record', lambda *a, **k: None)
+    pd.state.take_reload_reason()
+    yield pd
+    pd.state.take_reload_reason()
+
+
+def test_bridge_update_notes_reload_reason_before_git_changes_files(monkeypatch, git_plugin_dir):
+    """★ 更新桥接层与强制更新:git 改动插件文件时面板填的更新内容已经记好(文件一改就可能开始热重载);强制更新的 fetch 不改文件,reset 前才记;没带更新内容时不记。"""
+    pd = git_plugin_dir
+    seen = []
+
+    def fake_run(cmd, **kw):
+        seen.append((next(a for a in ('pull', 'fetch', 'reset') if a in cmd), pd.state.take_reload_reason()))
+        return SimpleNamespace(returncode=0, stdout='ok', stderr='')
+
+    monkeypatch.setattr(pd.subprocess, 'run', fake_run)
+    assert _fragment_json(pd.render_do_update('修复若干问题'))['success'] is True
+    assert _fragment_json(pd.render_do_update())['success'] is True
+    assert _fragment_json(pd.render_do_update_force(''))['success'] is True
+    assert seen == [('pull', '修复若干问题'), ('pull', '框架功能更新'), ('fetch', '框架功能更新'), ('reset', '')]
+
+
+def test_download_update_notes_reload_reason_before_overwriting(monkeypatch, git_plugin_dir):
+    """★ 免 git 下载更新:下载完、覆盖插件文件之前记下面板填的更新内容。"""
+    pd = git_plugin_dir
+    seen = []
+
+    class _Resp:
+        def __enter__(self):
+            seen.append(('download', pd.state.take_reload_reason()))
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b'zip'
+
+    def fake_apply(content):
+        seen.append(('apply', pd.state.take_reload_reason()))
+        return {'files': 3}
+
+    monkeypatch.setattr(pd, '_bridge_check_payload', lambda: {'success': True, 'has_update': True, 'remote_version': '2.18.5'})
+    monkeypatch.setattr(pd, '_get_plugin_meta', lambda: {'github': 'https://github.com/o/r'})
+    monkeypatch.setattr(pd.prebuilt, '_download_mirror_order', lambda mirror: [''])
+    monkeypatch.setattr(pd.prebuilt, '_build_mirror_url', lambda mirror, url: url)
+    monkeypatch.setattr(pd.urllib.request, 'urlopen', lambda req, timeout=None: _Resp())
+    monkeypatch.setattr(pd, '_apply_source_zip', fake_apply)
+    assert _fragment_json(pd.render_download_update('新增玩法'))['success'] is True
+    assert seen == [('download', '框架功能更新'), ('apply', '新增玩法')]
 
 
 def _sized(path, size: int, days_ago: float = 0) -> None:

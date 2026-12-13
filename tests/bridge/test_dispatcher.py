@@ -2199,6 +2199,40 @@ async def test_reload_release_notifies_cleared_rooms_with_fixed_reason(monkeypat
     assert _state.waiting_rooms == {} and _state.active_matches == {}
 
 
+@pytest.fixture
+def _no_reload_reason():
+    _state.take_reload_reason()
+    yield
+    _state.take_reload_reason()
+
+
+async def test_reload_notice_uses_reason_filled_in_bridge_update(monkeypatch, _no_reload_reason):
+    """★ 面板更新桥接层时填写的更新内容只给这次热重载换引擎:释放成功才取出,用过即清;有进行中的对局释放不了时留给之后的换引擎;留空则通知不带更新内容;过期作废。"""
+    seen = []
+
+    async def fake_notify(reason='', *, skip_keys=frozenset(), rooms=None):
+        seen.append(reason)
+        return 0
+
+    monkeypatch.setattr(dispatcher, '_notify_restart_rooms', fake_notify)
+    monkeypatch.setattr(dispatcher.boot, 'mark_engine_running', lambda v: None)
+    monkeypatch.setattr(_state, 'started', True)
+    released = {'ok': False}
+    monkeypatch.setattr(dispatcher.boot.LGTBot_ElainaBot, 'release_bot_if_not_processing_games', lambda: released['ok'])
+
+    _state.set_reload_reason('  修复若干问题 ')
+    assert await dispatcher.release_engine_for_reload() is False
+    released['ok'] = True
+    assert await dispatcher.release_engine_for_reload() is True
+    assert await dispatcher.release_engine_for_reload() is True
+    _state.set_reload_reason('')
+    assert await dispatcher.release_engine_for_reload() is True
+    monkeypatch.setattr(_state, '_RELOAD_REASON_TTL', -1.0)
+    _state.set_reload_reason('过期的内容')
+    assert await dispatcher.release_engine_for_reload() is True
+    assert seen == ['修复若干问题', '框架功能更新', '', '框架功能更新']
+
+
 async def test_restart_command_rejected_sends_nothing(monkeypatch):
     """有进行中对局被拒 → 不通知任何房间(压根没重启)。"""
     monkeypatch.setattr(dispatcher.helpers, 'is_foreign_event', lambda e: False)

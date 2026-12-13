@@ -685,6 +685,7 @@ def get_data() -> str:
         'bound_appid': helpers.get_bound_appid(),
         'bind_configured': state.bind_bot_appid or '',
         'update_hint': _get_update_hint(),
+        'reload_reason': state.RELOAD_REASON_DEFAULT,
         'bridge': _bridge_repo_link(),
         'submodule': _get_submodule_info(query_remote=False),
         'cache': _cache_sizes(),
@@ -900,15 +901,21 @@ _UPDATE_LOCK_KEY = 'dash_update_lock'
 
 def _exclusive_update(fn):
     @functools.wraps(fn)
-    def wrapper() -> str:
+    def wrapper(*args) -> str:
         lock = boot._get_persistent().setdefault(_UPDATE_LOCK_KEY, threading.Lock())
         if not lock.acquire(blocking=False):
             return _fragment({'success': False, 'message': '已有更新操作在进行中，请等它结束后再试'})
         try:
-            return fn()
+            return fn(*args)
         finally:
             lock.release()
     return wrapper
+
+
+def _note_reload_reason(reason: str | None) -> None:
+    """改动插件文件之前记下面板填写的更新内容:文件一改就可能开始热重载,这次热重载重启引擎时随「即将重启」通知发出。"""
+    if reason is not None:
+        state.set_reload_reason(reason)
 
 
 def render_check_update() -> str:
@@ -944,7 +951,7 @@ def _git_output_summary(proc, success: bool) -> str:
 
 
 @_exclusive_update
-def render_do_update() -> str:
+def render_do_update(reason: str | None = None) -> str:
     """更新桥接层 —— 在 ``boot.PLUGIN_DIR`` 执行 ``git pull --ff-only``。
 
     在工作线程里跑;``--ff-only`` 模式下 git 不会进入交互。失败不会破坏工作区。
@@ -957,6 +964,7 @@ def render_do_update() -> str:
                         '若是从插件市场下载安装，请先点击「初始化为 git 仓库」'
                         '把当前目录建成 git 工作树，再进行更新。'),
         })
+    _note_reload_reason(reason)
     try:
         # 显式带 ``origin main`` 而非裸 ``git pull --ff-only``:
         # 裸 pull 会报「There is no tracking information for the current branch」。
@@ -994,7 +1002,7 @@ def render_do_update() -> str:
 
 
 @_exclusive_update
-def render_do_update_force() -> str:
+def render_do_update_force(reason: str | None = None) -> str:
     """强制更新桥接层 —— ``git fetch origin`` + ``git reset --hard origin/main``。
 
     用于普通 `git pull` 因工作区有本地修改报「would be overwritten by merge」
@@ -1039,6 +1047,7 @@ def render_do_update_force() -> str:
         })
 
     # 2. reset --hard 覆盖工作区到 origin/main(丢弃所有本地修改)
+    _note_reload_reason(reason)
     if not run_stage('git reset --hard origin/main',
                      ['git', '-C', plugin_dir, 'reset', '--hard', 'origin/main'],
                      timeout=30.0):
@@ -1344,7 +1353,7 @@ def _apply_source_zip(content: bytes) -> dict:
 
 
 @_exclusive_update
-def render_download_update() -> str:
+def render_download_update(reason: str | None = None) -> str:
     """免 git 覆盖更新:下载最新 release 的源码 zip 直接覆盖插件目录。
 
     服务给 no_git(插件市场安装、无 git 环境)场景 —— 与「更新桥接层」 (git pull)互为替代。
@@ -1375,6 +1384,7 @@ def render_download_update() -> str:
         audit.record('update', '下载更新 (源码 zip)', f'{tag} 下载失败: {last_err}', ok=False)
         return _fragment({'success': False, 'message': f'下载失败(所有镜像均不可用): {last_err}'})
 
+    _note_reload_reason(reason)
     try:
         result = _apply_source_zip(content)
     except Exception as e:
