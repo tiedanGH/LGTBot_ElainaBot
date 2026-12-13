@@ -370,9 +370,9 @@ def test_repeat_mode_draws_owned_titles_again_and_counts_them():
 
 
 def test_draws_per_win_follow_the_player_count_and_ties():
-    """★ 2 人及以下 1 次、3~7 人 2 次、8 人及以上 3 次;多人局并列第一各 1 次。"""
-    assert [titles.draws_per_win(n, 1) for n in (1, 2, 3, 7, 8, 12)] == [1, 1, 2, 2, 3, 3]
-    assert titles.draws_per_win(3, 2) == titles.draws_per_win(8, 4) == 1
+    """★ 3 人及以下 1 次、4~6 人 2 次、7 人及以上 3 次;多人局并列第一各 1 次。"""
+    assert [titles.draws_per_win(n, 1) for n in (1, 2, 3, 4, 6, 7, 12)] == [1, 1, 1, 2, 2, 3, 3]
+    assert titles.draws_per_win(3, 2) == titles.draws_per_win(5, 2) == titles.draws_per_win(8, 4) == 1
 
 
 def test_draw_notices_add_the_remaining_count_and_merge_all_misses():

@@ -8,7 +8,7 @@
   · 头衔库整份保存:改名、改颜色分类同步到持有者(装备跟着换名),同名的限定头衔并入库内,删掉的头衔持有者照常保留成限定头衔
   · 批量授予:与头衔库同名的按库内样式发放,否则是限定头衔;已持有的跳过,原本没有头衔的顺带装备;不合法时不写盘
   · 排序先分类再颜色;装备 / 卸下按序号或名字,序号按展示顺序(限定在前、库内在后)计,越界再按名字找,一次可以写多个(空格隔开),有一个找不到就都不动;可以装备多个,equipped 存头衔名列表,旧格式的单个头衔名照样认,引擎启动前转成列表;旧代码读到列表当作没装备,不出错;颜色分类已不存在的头衔照常保留并兜底;坏文件改名留证
-  · 「头衔」后接任何内容都由头衔指令处理,子指令不存在时回帮助,全量群里没叫机器人时不回;「头衔 列表」五列、限定头衔在「限定」、其余按分类分组;「头衔 我的」三列(已收集满 15 个五列,限定不算)、「限定」与「已收集」两组并写分类,没有头衔也回图片;有图床走 markdown,没有直接回图;缺依赖提示安装;装备着多个时「我的头衔」标题右侧写已装备几个,今日获取次数用完时标题下写已用完;「我的头衔」同「头衔 我的」;装备 / 卸下回复挂「我的头衔」按钮,用法提示另加「装备头衔」/「卸下头衔」
+  · 「头衔」后接任何内容都由头衔指令处理,子指令不存在时回帮助,全量群里没叫机器人时不回;「头衔 列表」五列、限定头衔在「限定」、其余按分类分组;「头衔 我的」三列(已收集满 15 个五列,限定不算)、「限定」与「已收集」两组并写分类,没有头衔也回图片;有图床走 markdown,没有直接回图;缺依赖提示安装;装备着多个时「头衔 列表」与「我的头衔」标题右侧都写已装备几个,今日获取次数用完时标题下写已用完;「我的头衔」同「头衔 我的」;装备 / 卸下回复挂「我的头衔」按钮,用法提示另加「装备头衔」/「卸下头衔」
   · 播报「【头衔名】」加粗上色,后接展示昵称(查不到才 @),装备着多个时随机播报一个;播报对象:建房取派发线程上记下的发起人,加入取加入的玩家,退出不播;标记只在打标的线程上可见
   · 播报排在回复限制 / 主动私信提示之后
 """
@@ -623,7 +623,7 @@ async def test_title_list_groups_by_category_in_five_columns_without_labels(rend
     titles.set_record(U1, [_t('限定款', '粉'), _t('L橙', '橙')], '限定款')
     ev = await _send('/头衔 列表', group=False)
     call = renders[0]
-    assert call['title'] == '头衔列表' and call['cols'] == 5 and call['sub'] == '铁蛋玩家　已收集 1 / 3 · 限定 1'
+    assert call['title'] == '头衔列表' and call['cols'] == 5 and call['sub'] == '铁蛋玩家　已收集 1 / 3 · 限定 1' and call['badge'] == ''
     assert [s[0] for s in call['sections']] == ['限定', '长期', '活动', titles.UNKNOWN_CATEGORY]
     assert _cells(call['sections'][0]) == [('限定款', '#E84393', True, True, 0, '')]
     assert _cells(call['sections'][1]) == [('L橙', '#FF8C00', True, False, 0, ''), ('L蓝', '#2980B9', False, False, 0, '')]
@@ -632,9 +632,10 @@ async def test_title_list_groups_by_category_in_five_columns_without_labels(rend
     # 别人的限定头衔不出现在自己的头衔列表里
     await _send('头衔 列表', uid=U2)
     assert renders[1]['sections'][0] == ('限定', [])
-    titles.equip(U1, 'L橙')                                        # 装备着的都标装备中
+    titles.equip(U1, 'L橙')                                        # 装备着的都标装备中,装备着多个时标题右侧写几个
     await _send('头衔 列表')
     assert [(c['name'], c['equipped']) for _label, cells in renders[-1]['sections'] for c in cells] == [('限定款', True), ('L橙', True), ('L蓝', False), ('L活动', False)]
+    assert renders[-1]['badge'] == '已装备 2 个'
 
 
 async def test_title_images_go_through_the_image_host_when_configured(renders, monkeypatch):
@@ -744,7 +745,7 @@ async def test_equip_title_replies_and_never_echoes_input():
     assert (await _call('头衔 装备 1')).endswith('✅ 已装备头衔：$\\textcolor{#FF8C00}{\\text{Ace}}$')
     assert titles.get(U1)['equipped'] == ['Ace']
     assert (await _call('头衔 装备 Ace')).endswith('您已经装备：$\\textcolor{#FF8C00}{\\text{Ace}}$')
-    assert (await _call('/头衔装备铁蛋')).endswith('✅ 已装备头衔：$\\textcolor{#2980B9}{\\text{铁蛋}}$\n当前装备 2 个头衔，播报时随机选取')
+    assert (await _call('/头衔装备铁蛋')).endswith('✅ 已装备头衔：$\\textcolor{#2980B9}{\\text{铁蛋}}$\n当前装备 2 个，播报时随机选取')
     for arg in ('奇怪的输入', '99', '1 奇怪的输入'):
         text = await _call(f'头衔 装备 {arg}')
         assert arg not in text and '奇怪' not in text and '头衔 我的' in text
@@ -756,7 +757,7 @@ async def test_equip_title_replies_and_never_echoes_input():
 async def test_unequip_title_replies_and_never_echoes_input():
     assert (await _call('头衔 卸下 1')).endswith('您还没有头衔')
     titles.set_record(U1, [_t('铁蛋', '蓝'), _t('Ace', '橙'), _t('B', '红')], None)       # 展示顺序:Ace、B、铁蛋
-    assert (await _call('头衔 装备 1 2 3')).endswith('✅ 已装备头衔：$\\textcolor{#FF8C00}{\\text{Ace}}$、$\\textcolor{#E74C3C}{\\text{B}}$、$\\textcolor{#2980B9}{\\text{铁蛋}}$\n当前装备 3 个头衔，播报时随机选取')
+    assert (await _call('头衔 装备 1 2 3')).endswith('✅ 已装备头衔：$\\textcolor{#FF8C00}{\\text{Ace}}$、$\\textcolor{#E74C3C}{\\text{B}}$、$\\textcolor{#2980B9}{\\text{铁蛋}}$\n当前装备 3 个，播报时随机选取')
     assert (await _call('头衔 卸下 3 1')).endswith('✅ 已卸下头衔：$\\textcolor{#2980B9}{\\text{铁蛋}}$、$\\textcolor{#FF8C00}{\\text{Ace}}$')     # 只剩一个:不写随机播报
     assert titles.get(U1)['equipped'] == ['B']
     assert (await _call('头衔 卸下 Ace')).endswith('您没有装备这个头衔')
@@ -784,40 +785,20 @@ async def test_equip_and_unequip_replies_carry_input_fill_buttons():
         assert (await _send(content)).reply.await_args.kwargs['buttons'] == [[mine]], content
 
 
-async def test_equip_title_by_command_is_audited_only_when_it_changes(monkeypatch):
+async def test_equip_and_unequip_by_command_are_not_audited(monkeypatch):
+    """★ 玩家自己用指令装备 / 卸下头衔不记审计,装备照常生效;「头衔 装备 无」同「头衔 卸下 全部」。"""
     audits = []
     monkeypatch.setattr(dispatcher.audit, 'record', lambda *a, **k: audits.append((a, k)))
-    monkeypatch.setattr(titles.userinfo, 'get_name', lambda uid: {U1: '铁蛋'}.get(uid, ''))
-    titles.set_record(U1, [_t('A'), _t('B', '红')], None)
-    await _call('头衔 装备 1')
-    assert audits == [(('title', '装备头衔', f'铁蛋 ({U1})：装备 无 → B'), {'src': dispatcher.audit.SRC_CMD})]
-    assert (await _call('头衔 装备 B')).endswith('您已经装备：$\\textcolor{#E74C3C}{\\text{B}}$')
-    for bad in ('头衔 装备 不存在', '头衔 装备', '头衔 装备 1 不存在'):
-        await _call(bad)
-    assert len(audits) == 1                                      # 写的都已装备着、或没装备成:不记
-    await _call('头衔 装备 2 1')
-    assert audits[-1][0][2] == f'铁蛋 ({U1})：装备 B → B、A'
-    titles.set_record(U2, [_t('C')], None)
-    await _call('头衔 装备 C', uid=U2)
-    assert audits[-1][0][2] == f'{U2}：装备 无 → C'               # 没有昵称只写 OpenID
-
-
-async def test_unequip_title_is_audited_only_when_it_changes(monkeypatch):
-    audits = []
-    monkeypatch.setattr(dispatcher.audit, 'record', lambda *a, **k: audits.append((a, k)))
-    monkeypatch.setattr(titles.userinfo, 'get_name', lambda uid: {U1: '铁蛋'}.get(uid, ''))
     assert (await _call('头衔 装备 无')).endswith('您还没有头衔')
     titles.set_record(U1, [_t('A'), _t('B', '红')], None)
-    assert (await _call('头衔 装备 无')).endswith('您当前没有装备头衔')          # 「头衔 装备 无」同「头衔 卸下 全部」
-    for text in ('头衔 卸下 1', '头衔 卸下 不存在', '头衔 卸下'):
-        await _call(text)
-    assert audits == []                                          # 没卸下任何头衔:不记
-    titles.equip(U1, 'B A')
+    assert (await _call('头衔 装备 无')).endswith('您当前没有装备头衔')
+    await _call('头衔 装备 1')
+    await _call('头衔 装备 2')
+    assert titles.get(U1)['equipped'] == ['B', 'A']
     await _call('头衔 卸下 A')
-    assert audits == [(('title', '卸下头衔', f'铁蛋 ({U1})：装备 B、A → B'), {'src': dispatcher.audit.SRC_CMD})]
+    assert titles.get(U1)['equipped'] == ['B']
     assert (await _call('头衔装备无')).endswith('✅ 已卸下全部头衔')
-    assert titles.get(U1) == {'titles': [_t('A'), _t('B', '红')], 'equipped': []}
-    assert audits[-1][0] == ('title', '卸下头衔', f'铁蛋 ({U1})：装备 B → 无')
+    assert titles.get(U1)['equipped'] == [] and audits == []
 
 
 def test_title_commands_never_reach_the_engine():

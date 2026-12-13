@@ -1649,6 +1649,11 @@ async def lgtbot_title(event, match):
         await event.reply(_TITLE_HELP_MD)
 
 
+def _equipped_badge(b: dict) -> str:
+    """装备着多个时写在标题右侧的数量,头衔列表与我的头衔共用。"""
+    return f'已装备 {len(b["equipped"])} 个' if len(b['equipped']) > 1 else ''
+
+
 async def _title_mine(event) -> None:
     """持有的头衔图片:「限定」是不在头衔库里的头衔,「已收集」是库内头衔,格子下方写分类,已收集的多时排五列;序号与「头衔 装备 序号」一致。标题下写头衔总数,获取开着时加上今日还可获取几次(用完时写已用完);装备着多个时标题右侧写装备了几个;没有头衔时图里只写提示。"""
     uid = event.user_id or ''
@@ -1665,12 +1670,11 @@ async def _title_mine(event) -> None:
     sections = [('限定', _title_cells(b['custom'], b, owned, 1, label=True)),
                 ('已收集', _title_cells(collected, b, owned, len(b['custom']) + 1, label=True))]
     cols = 5 if len(collected) >= _MY_TITLES_WIDE else 3
-    badge = f'已装备 {len(b["equipped"])} 个' if len(b['equipped']) > 1 else ''
-    await _reply_titles_image(event, '我的头衔', sub, sections, '发送「头衔 装备 序号/名称」装备头衔，「头衔 卸下 序号/名称」卸下头衔', cols, badge=badge)
+    await _reply_titles_image(event, '我的头衔', sub, sections, '发送「头衔 装备 序号/名称」装备头衔，「头衔 卸下 序号/名称」卸下头衔', cols, badge=_equipped_badge(b))
 
 
 async def _title_list(event) -> None:
-    """头衔库全表图片:自己的限定头衔在最前,其余按分类分组、组内按颜色,套装 / 系列合成一格;没持有的调淡,装备中的高亮。"""
+    """头衔库全表图片:自己的限定头衔在最前,其余按分类分组、组内按颜色,套装 / 系列合成一格;没持有的调淡,装备中的高亮;装备着多个时标题右侧写装备了几个。"""
     uid = event.user_id or ''
     b = titles.board(uid)
     if not b['library'] and not b['custom']:
@@ -1682,25 +1686,20 @@ async def _title_list(event) -> None:
     sections += [(cat, _list_cells([t for t in b['library'] if t['category'] == cat], b, owned)) for cat in b['categories']]
     sections.append((titles.UNKNOWN_CATEGORY, _list_cells([t for t in b['library'] if t['category'] not in b['categories']], b, owned)))
     sub = f'{_whose(uid)}已收集 {have} / {len(b["library"])}' + (f' · 限定 {len(b["custom"])}' if b['custom'] else '')
-    await _reply_titles_image(event, '头衔列表', sub, sections, '发送「头衔 我的」查看序号，「头衔 装备 序号/名称」装备头衔', 5)
+    await _reply_titles_image(event, '头衔列表', sub, sections, '发送「头衔 我的」查看序号，「头衔 装备 序号/名称」装备头衔', 5, badge=_equipped_badge(b))
 
 
 def _rendered(ts: list) -> str:
     return '、'.join(titles.render(t) for t in ts)
 
 
-def _equipped_names(names: list) -> str:
-    """审计里装备着的头衔:顿号连起来,没装备写「无」。"""
-    return '、'.join(names) or '无'
-
-
 def _random_tail(n: int) -> str:
     """装备着多个时补一行说明播报怎么挑。"""
-    return f'\n当前装备 {n} 个头衔，播报时随机选取' if n > 1 else ''
+    return f'\n当前装备 {n} 个，播报时随机选取' if n > 1 else ''
 
 
 async def _title_equip(event, ref: str) -> None:
-    """「头衔 装备 <序号|头衔名 …>」,可以一次写多个,追加在已装备的后面;「无」同「头衔 卸下 全部」。没装备上新的时只提示,不记审计。回复都挂「我的头衔」,用法提示再加「装备头衔」。"""
+    """「头衔 装备 <序号|头衔名 …>」,可以一次写多个,追加在已装备的后面;「无」同「头衔 卸下 全部」;玩家自己换装备不记审计。回复都挂「我的头衔」,用法提示再加「装备头衔」。"""
     uid = event.user_id or ''
     if ref == '无':
         await _title_unequip(event, '全部')
@@ -1715,12 +1714,11 @@ async def _title_equip(event, ref: str) -> None:
             text = f'您已经装备：{_rendered(res["titles"])}'
         else:
             text = f'✅ 已装备头衔：{_rendered(res["added"])}' + _random_tail(len(res['after']))
-            audit.record('title', '装备头衔', f'{titles.player_label(uid)}：装备 {_equipped_names(res["before"])} → {_equipped_names(res["after"])}', src=audit.SRC_CMD)
     await event.reply(_with_at(_at(event), text), buttons=buttons.build_title_equip_buttons(None if ref else buttons.BTN_TITLE_EQUIP))
 
 
 async def _title_unequip(event, ref: str) -> None:
-    """「头衔 卸下 <序号|头衔名 …|全部>」,可以一次写多个;没卸下任何头衔时只提示,不记审计。回复都挂「我的头衔」,用法提示再加「卸下头衔」。"""
+    """「头衔 卸下 <序号|头衔名 …|全部>」,可以一次写多个;玩家自己换装备不记审计。回复都挂「我的头衔」,用法提示再加「卸下头衔」。"""
     uid = event.user_id or ''
     if not ref:
         text = '💡 用法：头衔 卸下 序号/头衔名，多个用空格隔开；发送「头衔 卸下 全部」卸下全部头衔'
@@ -1733,7 +1731,6 @@ async def _title_unequip(event, ref: str) -> None:
             text = '您当前没有装备头衔' if every else '您没有装备' + ('这个头衔' if len(res['titles']) == 1 else '这些头衔')
         else:
             text = ('✅ 已卸下全部头衔' if every else f'✅ 已卸下头衔：{_rendered(res["removed"])}') + _random_tail(len(res['after']))
-            audit.record('title', '卸下头衔', f'{titles.player_label(uid)}：装备 {_equipped_names(res["before"])} → {_equipped_names(res["after"])}', src=audit.SRC_CMD)
     await event.reply(_with_at(_at(event), text), buttons=buttons.build_title_equip_buttons(None if ref else buttons.BTN_TITLE_UNEQUIP))
 
 
