@@ -182,7 +182,7 @@ def self_check() -> dict:
          'detail': '已加载' if boot.LGTBOT_AVAILABLE else (boot.IMPORT_ERROR or '未加载')},
         {'name': '引擎共享库 (build/lib*.so)',
          'ok': len(engine_libs) > 0,
-         'detail': f'{len(engine_libs)} 个' if engine_libs else '缺失,需下载预编译包或本地编译'},
+         'detail': f'{len(engine_libs)} 个' if engine_libs else '缺失，需下载预编译包或本地编译'},
         {'name': 'Python 版本',
          'ok': sys.version_info[:2] >= (3, 11),
          'detail': f'{prebuilt.local_python_tag()}(框架要求 3.11+)'},
@@ -212,10 +212,10 @@ def self_check() -> dict:
             miss = sorted(s for s in missing_ext if s.startswith(token))
             ok = not miss
             detail = ('已检测到(ldd)' if ok
-                      else f'缺 {miss[0]},需安装运行时库(见 DEPLOY)')
+                      else f'缺 {miss[0]}，需安装运行时库(见 DEPLOY)')
         else:
             ok = _lib_present(token)
-            detail = ('已检测到' if ok else '未检测到,需安装运行时库(见 DEPLOY)') \
+            detail = ('已检测到' if ok else '未检测到，需安装运行时库(见 DEPLOY)') \
                      + (f'({note})' if note else '')
         runtime.append({'name': label, 'ok': ok, 'detail': detail})
 
@@ -224,7 +224,7 @@ def self_check() -> dict:
         for so in sorted(missing_ext):
             if not so.startswith(_RUNTIME_PREFIXES) and not so.startswith('libQt'):
                 runtime.append({'name': f'系统库 {so}', 'ok': False,
-                                'detail': f'缺 {so},需安装运行时库(见 DEPLOY)'})
+                                'detail': f'缺 {so}，需安装运行时库(见 DEPLOY)'})
 
     # ── Qt 图片渲染(warn 级:二选一,缺失黄点计警告,引擎仍可启动) ─────────────
     # markdown2image 出图后端:Qt5 走 WebKit、Qt6 走 WebEngine,**二选一**即可。
@@ -237,7 +237,7 @@ def self_check() -> dict:
     elif qt6:
         qt_detail = '已检测到 Qt6 WebEngine'
     else:
-        qt_detail = '未检测到 Qt5 WebKit / Qt6 WebEngine(二选一),缺失仅影响图片渲染,引擎仍可启动'
+        qt_detail = '未检测到 Qt5 WebKit / Qt6 WebEngine(二选一)，缺失仅影响图片渲染，引擎仍可启动'
     runtime.append({'name': '图片渲染 Qt (markdown2image)', 'ok': qt_ok,
                     'warn': True, 'detail': qt_detail})
 
@@ -1062,7 +1062,7 @@ def render_do_update_force(reason: str | None = None) -> str:
     log.warning(f'[do-update-force] 强制更新完成 plugin_dir={plugin_dir} '
                 f'(本地未提交修改已丢弃)')
     audit.record('update', '强制更新桥接层 (reset --hard)',
-                 '已对齐 origin/main,本地未提交修改已丢弃')
+                 '已对齐 origin/main，本地未提交修改已丢弃')
     return _fragment({
         'success': True,
         'stages': stages,
@@ -1110,7 +1110,7 @@ def render_update_submodule() -> str:
     except subprocess.TimeoutExpired:
         # 超时时克隆可能已进行到一半 —— 真变更,记 ok=False
         audit.record('update', '更新 lgtbot 子模块',
-                     '超时 (300s),可能留下半克隆', ok=False)
+                     '超时 (300s)，可能留下半克隆', ok=False)
         return _fragment({
             'success': False,
             'command': ' '.join(cmd),

@@ -133,8 +133,9 @@
   width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0;
   background: var(--panel-2); border: 1px solid var(--border); object-fit: cover;
 }
+/* 空行只放一段提示,块级排版让图标与文字同行 */
 .user-row.empty {
-  grid-template-columns: 1fr;
+  display: block;
   text-align: center; color: var(--text-faint); padding: 36px !important;
 }
 

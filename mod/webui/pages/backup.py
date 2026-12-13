@@ -152,7 +152,7 @@ async def restore_handler(request: 'web.Request') -> 'web.Response':
         return web.json_response({'success': False, 'message': f'恢复异常: {e}'})
     ok = bool(result.get('success'))
     audit.record('backup', '恢复备份',
-                 (f'{name},替换 {len(result.get("replaced_files") or [])} 文件'
+                 (f'{name}，替换 {len(result.get("replaced_files") or [])} 文件'
                   if ok else f'{name}; {result.get("message") or ""}'),
                  ok=ok)
     return web.json_response(result)

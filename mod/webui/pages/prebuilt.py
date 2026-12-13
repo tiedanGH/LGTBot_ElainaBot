@@ -89,11 +89,11 @@ def render_cancel() -> str:
     task = _download_task
     if task is not None and not task.done():
         task.cancel()
-        cancelled, msg = True, '正在取消下载,已删除未完成的文件'
+        cancelled, msg = True, '正在取消下载，已删除未完成的文件'
     else:
         prebuilt.cancel_cleanup()
         cancelled, msg = False, '已清理残留下载状态'
-    audit.record('build', '取消预编译下载', '' if cancelled else '(无活动下载,强制清理)',
+    audit.record('build', '取消预编译下载', '' if cancelled else '(无活动下载，强制清理)',
                  ok=True, src=audit.SRC_PANEL)
     return _fragment({'success': True, 'cancelled': cancelled, 'message': msg})
 

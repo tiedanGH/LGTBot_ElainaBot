@@ -174,7 +174,7 @@ def _create_backup() -> dict:
                         zf.write(tmp_db, arcname=arc_name)
                         included.append(arc_name)
                     else:
-                        skipped.append({'path': arc_name, 'reason': 'sqlite backup() 失败,跳过'})
+                        skipped.append({'path': arc_name, 'reason': 'sqlite backup() 失败，跳过'})
                 else:
                     try:
                         zf.write(abs_src, arcname=arc_name)
@@ -206,7 +206,7 @@ def _create_backup() -> dict:
             pass
         return {
             'success': False,
-            'message': '所有源文件都跳过(可能 SQLite 全锁住),备份未生成',
+            'message': '所有源文件都跳过(可能 SQLite 全锁住)，备份未生成',
             'included': [],
             'skipped': skipped,
         }

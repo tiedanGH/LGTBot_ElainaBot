@@ -2533,7 +2533,7 @@ async def lgtbot_planned_restart(event, match):
 
 @handler(_P_RESTART,
          name='框架重启',
-         desc='整进程 os.execv 重启,重新加载 C++ 引擎与全部游戏插件',
+         desc='整进程 os.execv 重启，重新加载 C++ 引擎与全部游戏插件',
          owner_only=True,
          event_types=_LGT_MSG_EVENTS,
          priority=100,

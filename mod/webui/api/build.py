@@ -170,8 +170,8 @@ async def compile_handler(request: 'web.Request') -> 'web.Response':
     if not target:
         return _err(400, '缺少 target 参数(桥接层请传 LGTBot_ElainaBot)', code='bad_request')
     if not page_build._validate_target_name(target):
-        return _err(400, f'target 名称非法: {target!r}(仅字母/数字/下划线/连字符,'
-                         f'1-63 字符,首字符为字母或下划线)', code='bad_request')
+        return _err(400, f'target 名称非法: {target!r}(仅字母/数字/下划线/连字符，'
+                         f'1-63 字符，首字符为字母或下划线)', code='bad_request')
 
     blocked = _not_ready_reason(page_build.get_build_state())
     if blocked:

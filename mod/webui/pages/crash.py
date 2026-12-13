@@ -339,9 +339,9 @@ async def delete_handler(request: 'web.Request') -> 'web.Response':
             failed.append(name)
     ok = bool(deleted) and not failed
     audit.record('cache', '删除崩溃转储',
-                 f'删除 {len(deleted)} 个' + (f',失败 {len(failed)} 个' if failed else ''),
+                 f'删除 {len(deleted)} 个' + (f'，失败 {len(failed)} 个' if failed else ''),
                  src=audit.SRC_PANEL, **audit.outcome(len(deleted), len(failed)))
-    msg = f'已删除 {len(deleted)} 个转储' + (f',{len(failed)} 个失败(不存在 / 名称非法)' if failed else '')
+    msg = f'已删除 {len(deleted)} 个转储' + (f'，{len(failed)} 个失败(不存在 / 名称非法)' if failed else '')
     return web.json_response({'success': ok, 'deleted': deleted, 'failed': failed, 'message': msg})
 
 
@@ -390,9 +390,9 @@ async def core_delete_handler(request: 'web.Request') -> 'web.Response':
     ok = bool(deleted) and not failed
     audit.record('cache', '删除游戏 core',
                  f'删除 {len(deleted)} 个，释放 {audit.fmt_mb(freed)}'
-                 + (f',失败 {len(failed)} 个' if failed else ''),
+                 + (f'，失败 {len(failed)} 个' if failed else ''),
                  src=audit.SRC_PANEL, **audit.outcome(len(deleted), len(failed)))
     msg = (f'已删除 {len(deleted)} 个 core 文件'
-           + (f',{len(failed)} 个失败(不存在 / 名称非法)' if failed else ''))
+           + (f'，{len(failed)} 个失败(不存在 / 名称非法)' if failed else ''))
     return web.json_response({'success': ok, 'deleted': deleted, 'failed': failed,
                               'freed_bytes': freed, 'message': msg})
