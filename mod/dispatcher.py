@@ -132,6 +132,10 @@ _NEW_GAME_RE = re.compile(r'^[/#]?(新游戏|随机游戏)')
 # 见 state.pending_new_game_name / callbacks.cb_match_event。「随机游戏」不含名字,不匹配。
 _NEW_GAME_NAME_RE = re.compile(r'^[/#]?新游戏\s+(\S+)')
 
+# 带游戏名的引擎指令:建房(新游戏)与查看游戏信息(规则、成就、配置);排行等战绩类指令不拦。
+_GAME_NAME_CMD_RE = re.compile(r'^[/#]?(?:新游戏|规则|成就|配置)\s+(\S+)')
+_RANDOM_GAME_RE = re.compile(r'^[/#]?随机游戏')
+
 
 def _capture_pending_game_name(content: str, event, gid: str, uid: str) -> None:
     """派发给引擎前,把「/新游戏 X …」的游戏名记到 state.pending_new_game_name[key]。
@@ -298,9 +302,14 @@ def _should_block_new_game(content: str) -> bool:
 
 
 def _is_disabled_game(content: str) -> bool:
-    """「/新游戏 X」的 X 是面板里停用的游戏 —— 引擎重启前它还在已加载列表里,要在这里拦下。"""
-    m = _NEW_GAME_NAME_RE.match(content)
+    """建房或查看游戏信息的指令带的是面板里停用的游戏:引擎重启前它还在已加载列表里,重启后引擎不再认识它,两种情况都在这里拦下。"""
+    m = _GAME_NAME_CMD_RE.match(content)
     return bool(m) and m.group(1) in game_switch.disabled_names()
+
+
+def _random_paused(content: str) -> bool:
+    """停用后引擎还没重启时,停用的游戏仍在引擎的随机池里,这期间暂停随机游戏。"""
+    return bool(_RANDOM_GAME_RE.match(content)) and bool(game_switch.loaded_disabled())
 
 
 _DISABLED_GAME_NOTICE = (
@@ -308,6 +317,21 @@ _DISABLED_GAME_NOTICE = (
     '\n'
     '此游戏已被管理员停用，暂时不可用，看看其他游戏吧。'
 )
+
+_RANDOM_PAUSED_NOTICE = (
+    '## 🚫 随机游戏暂不可用\n'
+    '\n'
+    '游戏列表更新中，请稍后再试，您也可以发送「/新游戏 游戏名」直接开局。'
+)
+
+
+def _game_gate(content: str) -> tuple[str, str]:
+    """停用游戏闸要回的提示与消息日志里的标记;不拦返回两个空串。"""
+    if _is_disabled_game(content):
+        return _DISABLED_GAME_NOTICE, '[游戏已停用提示]'
+    if _random_paused(content):
+        return _RANDOM_PAUSED_NOTICE, '[随机游戏暂停提示]'
+    return '', ''
 
 
 def _planned_restart_notice() -> str:
@@ -1814,11 +1838,12 @@ async def lgtbot_dispatch(event, match, *, _from_exclusive=False):
         await event.reply(_planned_restart_notice(), buttons=buttons.build_support_buttons())
         return
 
-    # 停用游戏闸:面板停用的游戏立即不能开局,无需引擎重启。
-    if _is_disabled_game(content):
+    # 停用游戏闸:面板停用的游戏立即不能开局、不能查看信息,无需引擎重启;停用后引擎重启前随机游戏暂停。
+    notice, mark = _game_gate(content)
+    if notice:
         page_logs.log_incoming(uid, gid if event.is_group else '', content)
-        page_logs.log_outgoing(gid or uid, not (event.is_group and gid), '[游戏已停用提示]')
-        await event.reply(_DISABLED_GAME_NOTICE, buttons=buttons.build_game_list_buttons())
+        page_logs.log_outgoing(gid or uid, not (event.is_group and gid), mark)
+        await event.reply(notice, buttons=buttons.build_game_list_buttons())
         return
 
     # 昵称写回:框架自身按「首见即定」记录 users.name,这里补"最新化" ——
@@ -1969,10 +1994,11 @@ async def lgtbot_interaction_dispatch(event, match):
         return
 
     # 停用游戏闸(与 lgtbot_dispatch 对称)
-    if _is_disabled_game(content):
+    notice, mark = _game_gate(content)
+    if notice:
         page_logs.log_incoming(uid, gid if event.is_group else '', content)
-        page_logs.log_outgoing(gid or uid, not (event.is_group and gid), '[游戏已停用提示]')
-        await event.reply(_DISABLED_GAME_NOTICE, buttons=buttons.build_game_list_buttons())
+        page_logs.log_outgoing(gid or uid, not (event.is_group and gid), mark)
+        await event.reply(notice, buttons=buttons.build_game_list_buttons())
         return
 
     # 昵称写回(与 lgtbot_dispatch 对称);INTERACTION 的 username 常为空,note_username 第一层闸直接返回。
@@ -2053,6 +2079,8 @@ def inject_message(uid: str, gid: str, content: str, src: str) -> str:
         raise InjectError(409, 'maintenance', '机器人即将重启更新，已暂停创建新游戏')
     if _is_disabled_game(content):
         raise InjectError(409, 'game_disabled', '该游戏已被管理员停用')
+    if _random_paused(content):
+        raise InjectError(409, 'random_paused', '游戏列表更新中，暂不支持随机游戏')
     page_logs.log_incoming(uid, gid, content, src=src)
     _remember_game_name(content, helpers.target_key(gid, False) if gid else helpers.target_key(uid, True))
     _prewarm_nickname(content, uid)

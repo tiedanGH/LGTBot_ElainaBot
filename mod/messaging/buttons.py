@@ -132,14 +132,14 @@ def build_game_action_buttons(game_name: str | None = None,
     `include_join_leave=True`(群聊默认)时,第一行是「加入 / 退出」;私信
     场景调用方传 False 跳过这一行,因为 DM 里玩家通常自己就是房主或经
     match_id 加入,/加入 这种群内简写并不适用。
-    `include_rule=True` 且游戏名已知时,追加一行 `/规则 <游戏名>` 按钮。
+    `include_rule=True` 且游戏名已知、不是停用的游戏时,追加一行 `/规则 <游戏名>` 按钮。
     两个开关都关掉且无游戏名时返回空列表,调用方负责跳过 pending_buttons
     的写入。
     """
     rows: list[list[dict]] = []
     if include_join_leave:
         rows.append([BTN_JOIN, BTN_LEAVE])
-    if include_rule and game_name:
+    if include_rule and game_name and game_name not in game_switch.disabled_names():
         rows.append([
             btn(f'📖 《{game_name}》规则', f'/规则 {game_name}', type=1, style=4),
         ])

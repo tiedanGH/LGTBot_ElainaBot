@@ -403,6 +403,7 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/message \
 | 403  | `disabled`           | 消息 API 已停用                                  |
 | 409  | `maintenance`        | 计划重启（手动模式）维护中，暂停创建新游戏                       |
 | 409  | `game_disabled`      | 该游戏已被管理员停用                                  |
+| 409  | `random_paused`      | 停用游戏后引擎还没重启，暂停随机游戏                          |
 | 500  | `dispatch_failed`    | 转发给引擎失败                                     |
 | 503  | `engine_unavailable` | 引擎未运行                                       |
 

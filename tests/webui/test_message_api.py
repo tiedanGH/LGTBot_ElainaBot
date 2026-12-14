@@ -260,7 +260,7 @@ async def test_api_forwards_group_and_private_messages_to_the_engine(api):
 
 
 async def test_engine_gates_apply_to_external_messages(api, monkeypatch):
-    """★ 引擎未运行 503;插件自己回复的指令与屏蔽指令 400;手动计划重启时建房 409;停用的游戏 409。关于、%中断与赞助功能关闭时的赞助支持照常交给引擎。"""
+    """★ 引擎未运行 503;插件自己回复的指令与屏蔽指令 400;手动计划重启时建房 409;停用的游戏 409,停用后引擎还没重启时随机游戏 409。关于、%中断与赞助功能关闭时的赞助支持照常交给引擎。"""
     token = await _create(api, UID)
     n = len(api.audits)
 
@@ -281,6 +281,9 @@ async def test_engine_gates_apply_to_external_messages(api, monkeypatch):
     state.set_planned_restart(False)
     monkeypatch.setattr(game_switch, 'disabled_names', lambda: {'五子棋'})
     assert await send('/新游戏 五子棋') == (409, 'game_disabled')
+    assert await send('/规则 五子棋') == (409, 'game_disabled')
+    monkeypatch.setattr(game_switch, 'loaded_disabled', lambda: ['gomoku'])
+    assert await send('/随机游戏') == (409, 'random_paused')
     monkeypatch.setattr(state, 'started', False)
     assert await send('/加入') == (503, 'engine_unavailable')
     assert [a[1][0] for a in api.sent] == ['/赞助支持', '/关于', '%中断', '/新游戏 五子棋', '/加入']

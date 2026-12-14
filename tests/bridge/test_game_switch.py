@@ -387,6 +387,24 @@ def test_disabled_games_leave_the_menu_and_rematch(layout, monkeypatch):
 
     assert buttons.build_game_over_buttons('LIE') == [[buttons.BTN_RECORD]]
     assert len(buttons.build_game_over_buttons('五子棋')[0]) == 2
+    assert buttons.build_game_action_buttons('LIE', include_rule=True) == [[buttons.BTN_JOIN, buttons.BTN_LEAVE]]      # 停用游戏的房间不挂规则按钮
+    assert len(buttons.build_game_action_buttons('五子棋', include_rule=True)) == 2
+
+
+def test_loaded_disabled_lists_games_the_running_engine_still_has(layout, monkeypatch):
+    """★ 已停用、但运行中的引擎启动时照样加载了的游戏;引擎没在跑、启动时已经不加载、或当前构建里没有的都不算。"""
+    for m in ('a', 'b', 'c'):
+        _game(layout, m)
+    game_switch.save_disabled({'a': 'A', 'b': 'B', 'gone': 'G'})
+    monkeypatch.setattr(boot, 'is_engine_running', lambda: False)
+    assert game_switch.loaded_disabled() == []
+    monkeypatch.setattr(boot, 'is_engine_running', lambda: True)
+    boot._get_persistent()[game_switch._APPLIED_KEY] = []
+    assert game_switch.loaded_disabled() == ['a', 'b']
+    boot._get_persistent()[game_switch._APPLIED_KEY] = ['a']
+    assert game_switch.loaded_disabled() == ['b']
+    boot._get_persistent()[game_switch._APPLIED_KEY] = ['a', 'b']
+    assert game_switch.loaded_disabled() == []
 
 
 # ──────── 读真 libgame.so(Linux only)─────────────────────────────────────

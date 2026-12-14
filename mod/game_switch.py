@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""游戏开关 —— 引擎照常全量编译,面板里停用的游戏启动时不加载,运行中拦下它们的开局指令。
+"""游戏开关 —— 引擎照常全量编译,面板里停用的游戏启动时不加载,运行中拦下带它们名字的建房与查看信息指令。
 
 引擎把 game_path 下的每个子目录都当成游戏加载,没有名单入口。每次 ``start()`` 之前,
 ``prepare_game_path`` 把启用的游戏拼成 ``<BUILD_DIR>/plugins_enabled/`` 交给引擎:
@@ -251,6 +251,14 @@ def applied_disabled() -> list[str] | None:
     return list(boot._get_persistent().get(_APPLIED_KEY) or [])
 
 
+def loaded_disabled() -> list[str]:
+    """已停用、但运行中的引擎启动时照样加载了的模块(停用后还没重启引擎);引擎没在跑返回空列表。"""
+    applied = applied_disabled()
+    if applied is None:
+        return []
+    return sorted((set(load_disabled()) - set(applied)) & set(_modules(boot.GAME_PATH)))
+
+
 # ──────── 面板 ────────────────────────────────────────────────────────────
 
 def panel_state() -> dict:
@@ -280,4 +288,4 @@ def save_selection(disabled: list[str]) -> tuple[bool, str, dict]:
     if new == old:
         return True, '停用名单没有变化', changes
     save_disabled(new)
-    return True, '已保存：开局拦截立即生效，游戏列表在重启 LGTBot 后更新', changes
+    return True, '已保存：开局与查看游戏信息立即拦截，游戏列表在重启 LGTBot 后更新', changes

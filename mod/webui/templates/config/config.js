@@ -592,7 +592,9 @@ function cfgGamesStatus(pending) {
   if (ch.disabled.length || ch.enabled.length) return ['有未保存的修改', 'warn'];
   if (!cfgGames.games.length) return ['', 'info'];
   if (!cfgGames.applied) return ['引擎未运行，保存的名单在下次启动时生效', 'info'];
-  if (pending.size) return [pending.size + ' 个游戏要重启 LGTBot 后才在游戏列表里更新（拦截已生效）', 'warn'];
+  /* 已停用、引擎还加载着的游戏还在随机池里,这期间随机游戏暂停 */
+  const paused = [...pending].some(m => cfgGames.saved.has(m));
+  if (pending.size) return [pending.size + ' 个游戏要重启 LGTBot 后才在游戏列表里更新（拦截已生效' + (paused ? '，随机游戏暂停' : '') + '）', 'warn'];
   return ['', 'info'];
 }
 
@@ -678,7 +680,7 @@ async function cfgGamesSave() {
   if (ch.enabled.length) lines.push('将恢复：' + ch.enabled.map(cfgGamesLabel).join('、'));
   const ok = await dashConfirm(
     '确认保存游戏开关？\n\n' + lines.join('\n') + '\n\n' +
-    '停用的游戏保存后立即不能开局，进行中的对局不受影响。\n重启 LGTBot 后游戏列表与随机游戏才会更新。',
+    '保存后立即不能开局，也不能查看规则、成就与配置，进行中的对局不受影响。\n重启 LGTBot 前仍会出现在游戏列表里，随机游戏暂停。',
     {level: 'warn', okText: '保存'}
   );
   if (!ok) return;

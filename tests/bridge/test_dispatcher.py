@@ -722,12 +722,13 @@ async def test_planned_restart_notice_carries_support_buttons(patched_downstream
 
 
 def test_disabled_game_check_matches_the_game_token(monkeypatch):
-    """停用游戏闸只认「新游戏 <名字>」的名字整词,其他指令与带同样前缀的游戏不拦。"""
+    """停用游戏闸认建房与查看信息(新游戏 / 规则 / 成就 / 配置)指令里的游戏名整词;排行、战绩、管理员指令与名字只是前缀相同的游戏不拦。"""
     from plugins.LGTBot_ElainaBot.mod import game_switch
     monkeypatch.setattr(game_switch, 'disabled_names', lambda: frozenset({'LIE'}))
     hit = dispatcher._is_disabled_game
-    assert hit('/新游戏 LIE') and hit('新游戏 LIE 单机') and hit('#新游戏  LIE')
-    for content in ('/新游戏 LIE2', '/新游戏', '/规则 LIE', '/随机游戏', '/新游戏 五子棋'):
+    for content in ('/新游戏 LIE', '新游戏 LIE 单机', '#新游戏  LIE', '/规则 LIE', '/规则 LIE 文字', '/规则 LIE 某指令', '/成就 LIE', '/配置 LIE', '/配置 LIE 图片'):
+        assert hit(content), content
+    for content in ('/新游戏 LIE2', '/新游戏', '/规则 五子棋', '/随机游戏', '/新游戏 五子棋', '/排行 LIE', '/排行大图 LIE', '/战绩', '%配置 LIE 某配置 1', '%计分 LIE 开启'):
         assert not hit(content), content
 
 
@@ -752,6 +753,46 @@ async def test_disabled_game_never_reaches_the_engine(patched_downstream, engine
     assert engine_calls == []
 
     ev = _mock_event(is_group=True, group_id='G1', user_id='U1', content='/新游戏 五子棋', message_id='M2')
+    ev.reply = AsyncMock()
+    await dispatcher.lgtbot_dispatch(ev, None)
+    assert len(engine_calls) == 1
+
+
+async def test_disabled_game_info_never_reaches_the_engine(patched_downstream, engine_calls, monkeypatch):
+    """★ 停用游戏的规则 / 成就 / 配置同样回停用提示、不派发;排行照常进引擎。"""
+    from plugins.LGTBot_ElainaBot.mod import game_switch
+    _state.started = True
+    monkeypatch.setattr(game_switch, 'disabled_names', lambda: frozenset({'LIE'}))
+    for i, content in enumerate(('/规则 LIE', '/成就 LIE', '/配置 LIE 文字')):
+        ev = _mock_event(is_group=True, group_id='G1', user_id='U1', content=content, message_id=f'M{i}')
+        ev.reply = AsyncMock()
+        await dispatcher.lgtbot_dispatch(ev, None)
+        assert ev.reply.await_args.args[0] == dispatcher._DISABLED_GAME_NOTICE, content
+    assert engine_calls == []
+    ev = _mock_event(is_group=True, group_id='G1', user_id='U1', content='/排行 LIE', message_id='M9')
+    ev.reply = AsyncMock()
+    await dispatcher.lgtbot_dispatch(ev, None)
+    assert len(engine_calls) == 1
+
+
+async def test_random_game_pauses_until_the_engine_drops_disabled_games(patched_downstream, engine_calls, monkeypatch):
+    """★ 停用后引擎还没重启时,停用的游戏仍在引擎的随机池里:随机游戏回暂停提示、不派发,消息与按钮两条路径都拦;引擎重启后照常进引擎。"""
+    from plugins.LGTBot_ElainaBot.mod import game_switch
+    _state.started = True
+    loaded = ['lie']
+    monkeypatch.setattr(game_switch, 'loaded_disabled', lambda: loaded)
+    for i, content in enumerate(('/随机游戏', '/随机游戏 双人')):
+        ev = _mock_event(is_group=True, group_id='G1', user_id='U1', content=content, message_id=f'M{i}')
+        ev.reply = AsyncMock()
+        await dispatcher.lgtbot_dispatch(ev, None)
+        assert ev.reply.await_args.args[0] == dispatcher._RANDOM_PAUSED_NOTICE, content
+    ev = _mock_event(is_direct=True, user_id='U1', content='/随机游戏 单机', event_id='E1')
+    ev.reply = AsyncMock()
+    await dispatcher.lgtbot_interaction_dispatch(ev, None)
+    assert ev.reply.await_args.args[0] == dispatcher._RANDOM_PAUSED_NOTICE
+    assert engine_calls == []
+    loaded.clear()
+    ev = _mock_event(is_group=True, group_id='G1', user_id='U1', content='/随机游戏', message_id='M9')
     ev.reply = AsyncMock()
     await dispatcher.lgtbot_dispatch(ev, None)
     assert len(engine_calls) == 1
