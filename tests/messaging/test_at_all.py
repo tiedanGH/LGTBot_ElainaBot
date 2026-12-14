@@ -336,10 +336,22 @@ async def test_reservation_takes_the_day_even_before_its_time(sender, one_day):
     assert scheduler.at_all_reserved(GID, '2026-11-29') == [item]
     err = await _refused()
     assert (err.status, err.code) == (429, 'at_all_limit') and '预约' in err.message
+    from datetime import datetime
+    assert datetime.fromtimestamp(item['send_at']).strftime('%H:%M:%S') in err.message      # 预约可以指定到秒,提示里的时刻也写到秒
     with pytest.raises(at_all.AtAllError) as ei:
         await at_all.reserve(GID, '再来一条', time.time() + 7200)
     assert ei.value.code == 'at_all_limit'
     assert sender.sent == []
+
+
+async def test_reservation_audit_writes_the_send_time_to_the_second(sender, monkeypatch):
+    """预约记一条审计,发送时间写到秒:API 可以把预约指定到秒。"""
+    from datetime import datetime
+    audits = []
+    monkeypatch.setattr(at_all.audit, 'record', lambda *a, **k: audits.append(a))
+    send_at = int(time.time()) + 3600
+    await at_all.reserve(GID, '晚上开赛', send_at)
+    assert audits == [('schedule', '预约 @全体成员', f'群 {GID}，' + datetime.fromtimestamp(send_at).strftime('%Y-%m-%d %H:%M:%S'))]
 
 
 async def test_reservation_on_another_day_leaves_today_alone(sender):

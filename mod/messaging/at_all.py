@@ -45,7 +45,7 @@ def _check_quota(gid: str, day: str, exclude: str = '') -> None:
     if used + len(reserved) < DAILY_LIMIT:
         return
     if reserved:
-        when = datetime.fromtimestamp(reserved[0]['send_at']).strftime('%H:%M')
+        when = datetime.fromtimestamp(reserved[0]['send_at']).strftime('%H:%M:%S')
         scope = '该群今日' if day == today else f'该群 {day[5:]}'
         raise AtAllError(429, 'at_all_limit', f'{scope}已有 {when} 的 @全体成员 预约，次数已用完（每天 {DAILY_LIMIT} 次）')
     raise AtAllError(429, 'at_all_limit', f'该群今日的 @全体成员 次数已用完（每天 {DAILY_LIMIT} 次）')

@@ -21,7 +21,8 @@ function reviewFmtTime(ts) {
          String(d.getMonth() + 1).padStart(2, '0') + '-' +
          String(d.getDate()).padStart(2, '0') + ' ' +
          String(d.getHours()).padStart(2, '0') + ':' +
-         String(d.getMinutes()).padStart(2, '0');
+         String(d.getMinutes()).padStart(2, '0') + ':' +
+         String(d.getSeconds()).padStart(2, '0');
 }
 
 /* 状态提示:成功 / 失败 / 警告在文字前放对应图标;空文字即清空 */

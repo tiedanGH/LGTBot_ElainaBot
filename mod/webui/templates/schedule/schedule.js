@@ -22,11 +22,12 @@ async function schedPost(route, body) {
   return r.json();
 }
 
-/* epoch 秒 → 今天 / 明天 HH:MM,其余带月日 */
-function schedFmt(ts) {
+/* epoch 秒 → 今天 / 明天 HH:MM,其余带月日;sec 为真时带秒,用于已发生的时刻与能指定到秒的 @全体成员 预约,其余计划中的不带 */
+function schedFmt(ts, sec) {
   if (!ts) return '—';
   const d = new Date(ts * 1000);
-  const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') +
+             (sec ? ':' + String(d.getSeconds()).padStart(2, '0') : '');
   const today = new Date();
   const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
   if (d.toDateString() === today.toDateString()) return '今天 ' + hm;
@@ -44,7 +45,7 @@ function schedLast(last, running) {
   if (running) return '<span class="sched-state run"><svg class="ui-icon"><use href="#i-hourglass"/></svg>执行中</span>';
   if (!last || !last.ts) return '<span class="sched-state">尚未执行</span>';
   const kind = last.ok === true ? ['ok', 'i-check-circle'] : last.ok === false ? ['err', 'i-alert'] : ['run', 'i-hourglass'];
-  return '<span class="sched-state ' + kind[0] + '"><svg class="ui-icon"><use href="#' + kind[1] + '"/></svg>' + escapeHtml(schedFmt(last.ts)) + '</span>' +
+  return '<span class="sched-state ' + kind[0] + '"><svg class="ui-icon"><use href="#' + kind[1] + '"/></svg>' + escapeHtml(schedFmt(last.ts, true)) + '</span>' +
     (last.detail ? '<span class="sched-detail">' + escapeHtml(last.detail) + '</span>' : '');
 }
 
@@ -89,8 +90,8 @@ function schedSubRow(s) {
 function schedAtRow(r) {
   return '<div class="sched-row sched-at" data-id="' + escapeHtml(r.id) + '">' +
     '<div class="sched-main">' + schedGroup(r.gid) + '<div class="sched-content" title="' + escapeHtml(r.content) + '">' + escapeHtml(r.content) + '</div></div>' +
-    '<div class="sched-status"><div>发送 <span class="sched-next">' + escapeHtml(schedFmt(r.send_at)) + '</span></div>' +
-      '<div>预约于 ' + escapeHtml(schedFmt(r.created_at)) + (r.src ? ' · ' + escapeHtml(r.src) : '') + '</div></div>' +
+    '<div class="sched-status"><div>发送 <span class="sched-next">' + escapeHtml(schedFmt(r.send_at, true)) + '</span></div>' +
+      '<div>预约于 ' + escapeHtml(schedFmt(r.created_at, true)) + (r.src ? ' · ' + escapeHtml(r.src) : '') + '</div></div>' +
     '<div class="sched-actions"><button class="dash-btn dash-btn-small dash-btn-danger" type="button" data-act="at-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消预约</span></button></div>' +
     '</div>';
 }
@@ -98,7 +99,7 @@ function schedAtRow(r) {
 function schedHistRow(h) {
   return '<div class="sched-row sched-hist">' +
     '<div class="sched-main">' + schedGroup(h.gid) + '<div class="sched-content" title="' + escapeHtml(h.content) + '">' + escapeHtml(h.content) + '</div></div>' +
-    '<div class="sched-status"><div>预约 ' + escapeHtml(schedFmt(h.send_at)) + '</div><div>' + schedLast({ts: h.ts, ok: h.ok, detail: h.detail}, false) + '</div></div>' +
+    '<div class="sched-status"><div>预约 ' + escapeHtml(schedFmt(h.send_at, true)) + '</div><div>' + schedLast({ts: h.ts, ok: h.ok, detail: h.detail}, false) + '</div></div>' +
     '</div>';
 }
 

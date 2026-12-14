@@ -38,13 +38,10 @@ function auditFmtRelative(ts) {
   const d = new Date(ts * 1000);
   const today = new Date();
   const yesterday = new Date(today.getTime() - 86400000);
-  const hhmm = String(d.getHours()).padStart(2, '0') + ':' +
-               String(d.getMinutes()).padStart(2, '0');
-  if (d.toDateString() === today.toDateString()) return `今天 ${hhmm}`;
-  if (d.toDateString() === yesterday.toDateString()) return `昨天 ${hhmm}`;
-  return d.getFullYear() + '-' +
-         String(d.getMonth() + 1).padStart(2, '0') + '-' +
-         String(d.getDate()).padStart(2, '0') + ' ' + hhmm;
+  const full = auditFmtTime(ts);
+  if (d.toDateString() === today.toDateString()) return `今天 ${full.slice(11)}`;
+  if (d.toDateString() === yesterday.toDateString()) return `昨天 ${full.slice(11)}`;
+  return full;
 }
 
 /* cat 短码 → {icon, label};未知短码回退问号图标 + 原文 */

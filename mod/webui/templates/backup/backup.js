@@ -33,7 +33,7 @@ function backupFmtTime(ts) {
          String(d.getSeconds()).padStart(2, '0');
 }
 
-/* 相对时间:刚刚 / N 分钟前 / 今天 HH:MM / 昨天 HH:MM,更早的给完整时间 */
+/* 相对时间:刚刚 / N 分钟前 / 今天 HH:MM:SS / 昨天 HH:MM:SS,更早的给完整时间 */
 function backupFmtRelative(ts) {
   if (!ts) return '—';
   const now = Math.floor(Date.now() / 1000);
@@ -45,10 +45,9 @@ function backupFmtRelative(ts) {
   const isToday = d.toDateString() === today.toDateString();
   const yesterday = new Date(today.getTime() - 86400000);
   const isYesterday = d.toDateString() === yesterday.toDateString();
-  const hhmm = String(d.getHours()).padStart(2, '0') + ':' +
-               String(d.getMinutes()).padStart(2, '0');
-  if (isToday) return `今天 ${hhmm}`;
-  if (isYesterday) return `昨天 ${hhmm}`;
+  const hms = backupFmtTime(ts).slice(11);
+  if (isToday) return `今天 ${hms}`;
+  if (isYesterday) return `昨天 ${hms}`;
   return backupFmtTime(ts);
 }
 
