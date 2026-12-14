@@ -13,7 +13,7 @@ Web 面板「插件管理」里可独立 toggle 的子模块,而这里**关闭�
     dispatcher        ``@handler`` 注册(消息派发 + INTERACTION + 管理指令)
     game_switch       游戏开关:启动前拼出只含启用游戏的视图目录 + 运行中拦截开局
     messaging/        发送链路:quota(被动配额)/ buttons(按钮模板)/ uploader(图床上传)/log_attribution(push 日志归属 + 发送失败计数)/ at_all(@全体成员)
-    users/            userinfo(主框架用户数据只读门面)/ nickname_review(昵称 AI 审核)
+    users/            userinfo(主框架用户数据只读门面)/ nickname_review(昵称 AI 审核)/ titles(玩家头衔)/ points(玩家胜点)
     stats/            metrics(运行指标 + lgtbot.db 统计查询)/ stats_image(统计卡片渲染)
     announce/         notice(更新公告分段)/ urgent(紧急公告)
     ops/              audit(操作审计)/ backup(数据备份)/ prebuilt + _prebuilt_swap(预编译包)/corefile(游戏 core 文件解析)

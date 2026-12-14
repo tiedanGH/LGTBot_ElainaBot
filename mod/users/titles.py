@@ -1239,7 +1239,7 @@ def draw_rules(gid: str, openid: str = '') -> str:
     group = f'开放群聊：{groups}' + (('（包括本群）' if gid in cfg['groups'] else '（不包括本群）') if gid else '（私信不能获取）')
     limit = cfg['daily_limit']
     times = f'今日剩余：{max(limit - used, 0)} / {limit}' if openid else f'每日上限：{limit}'
-    return '\n'.join([f'{times}（仅计分胜利）', PER_WIN_RULE, mode, f'获取概率：{cfg["chance"]:g}%', f'活动头衔概率：{cfg["event_chance"]:g}%', f'颜色概率：{shades}', group])
+    return '\n'.join([f'{times}（计分第一名）', PER_WIN_RULE, mode, f'获取概率：{cfg["chance"]:g}%', f'活动头衔概率：{cfg["event_chance"]:g}%', f'颜色概率：{shades}', group])
 
 
 def player_label(openid: str) -> str:

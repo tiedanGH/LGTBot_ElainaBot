@@ -11,17 +11,20 @@
     配置外的颜色抽不到;可重复模式下已获得的照样抽到并加数量(套装先补齐、整套都有才各加一,系列从全部成员里给一个),数量到上限为止;
     不重复模式下已获得的不再抽到,套装给全部未获得的成员,系列给一个,都已获得时标集齐;原本没有头衔的顺带装备
   · 结算后:抽取群里的计分对局(game_over)才打标记,结算广播发完才抽,并列第一各发一条 @ 提示,用完次数的不发;私信、不记录的结算、非抽取群都不抽
+  · 胜点:胜点开放群聊里的第一名获得胜点,写在同一条头衔获取提示里,开放群聊与头衔获取分开;全员同分的平局按引擎库判定,不发
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
+from datetime import datetime
 
 import pytest
 
-from plugins.LGTBot_ElainaBot.mod import callbacks, state
-from plugins.LGTBot_ElainaBot.mod.users import titles
+from plugins.LGTBot_ElainaBot.mod import boot, callbacks, state
+from plugins.LGTBot_ElainaBot.mod.users import points, titles
+from plugins.LGTBot_ElainaBot.tests.stats.test_metrics import _make_db
 
 U1 = '0123456789ABCDEF0123456789ABCDEF'
 U2 = 'FEDCBA9876543210FEDCBA9876543210'
@@ -38,6 +41,8 @@ def _titles_files(tmp_path, monkeypatch):
                              ('_draw_counts', 'draw_counts.json', dict)):
         monkeypatch.setattr(titles, attr, titles._JsonFile(str(tmp_path / name), kind))
     monkeypatch.setattr(titles, '_today', lambda: '2026-11-27')
+    for attr, name, kind in (('_points', 'points.json', dict), ('_config', 'points_config.json', dict), ('_daily', 'points_daily.json', dict)):
+        monkeypatch.setattr(points, attr, titles._JsonFile(str(tmp_path / name), kind))
 
 
 class _Rng:
@@ -274,7 +279,7 @@ def test_draw_remaining_counts_down_and_is_none_while_draws_are_off(monkeypatch)
 def test_draw_rules_list_chances_colours_and_groups():
     assert titles.draw_rules(G1) == '当前未开启头衔获取'                  # 默认没有抽取群
     _config(groups=[G1, G2], colors=[{'color': '蓝', 'percent': 90}, {'color': '紫', 'percent': 10}])
-    assert titles.draw_rules(G1).split('\n') == ['每日上限：3（仅计分胜利）', titles.PER_WIN_RULE, '获取模式：可重复', '获取概率：2.5%', '活动头衔概率：60%',
+    assert titles.draw_rules(G1).split('\n') == ['每日上限：3（计分第一名）', titles.PER_WIN_RULE, '获取模式：可重复', '获取概率：2.5%', '活动头衔概率：60%',
                                                  '颜色概率：$\\textcolor{#2980B9}{\\text{蓝}}$ 90%、$\\textcolor{#8E44AD}{\\text{紫}}$ 10%', '开放群聊：2 个（包括本群）']
     assert titles.draw_rules(U1).endswith('开放群聊：2 个（不包括本群）') and titles.draw_rules('').endswith('开放群聊：2 个（私信不能获取）')
     _config(groups=[G1, G2], repeat=False)
@@ -296,14 +301,14 @@ def test_draw_rules_name_groups_by_their_notes():
 def test_draw_rules_show_the_players_remaining_draws_today(monkeypatch):
     _setup_library()
     _config(daily_limit=2, chance=50)
-    assert titles.draw_rules(G1, U1).split('\n')[:3] == ['今日剩余：2 / 2（仅计分胜利）', titles.PER_WIN_RULE, '获取模式：可重复']
+    assert titles.draw_rules(G1, U1).split('\n')[:3] == ['今日剩余：2 / 2（计分第一名）', titles.PER_WIN_RULE, '获取模式：可重复']
     titles.draw(U1, _Rng(0.9))
-    assert titles.draw_rules(G1, U1).split('\n')[0] == '今日剩余：1 / 2（仅计分胜利）' and titles.draw_rules('', U2).split('\n')[0] == '今日剩余：2 / 2（仅计分胜利）'
+    assert titles.draw_rules(G1, U1).split('\n')[0] == '今日剩余：1 / 2（计分第一名）' and titles.draw_rules('', U2).split('\n')[0] == '今日剩余：2 / 2（计分第一名）'
     titles.draw(U1, _Rng(0.9))
-    assert titles.draw_rules(G2, U1).split('\n')[0] == '今日剩余：0 / 2（仅计分胜利）'
-    assert titles.draw_rules(G1).split('\n')[0] == '每日上限：2（仅计分胜利）'      # 不知道发送者时只写上限
+    assert titles.draw_rules(G2, U1).split('\n')[0] == '今日剩余：0 / 2（计分第一名）'
+    assert titles.draw_rules(G1).split('\n')[0] == '每日上限：2（计分第一名）'      # 不知道发送者时只写上限
     monkeypatch.setattr(titles, '_today', lambda: '2026-11-28')
-    assert titles.draw_rules(G1, U1).split('\n')[0] == '今日剩余：2 / 2（仅计分胜利）'
+    assert titles.draw_rules(G1, U1).split('\n')[0] == '今日剩余：2 / 2（计分第一名）'
     _config(chance=0)
     assert titles.draw_rules(G1, U1) == '当前未开启头衔获取'
 
@@ -434,6 +439,20 @@ def sent(monkeypatch):
     callbacks._drawn_matches.clear()
 
 
+@pytest.fixture
+def engine_db():
+    """用例前后删掉引擎库,让 latest_match_winners 照实查 _make_db 建的库。"""
+    def _wipe():
+        try:
+            os.remove(boot.DB_PATH)
+        except OSError:
+            pass
+    _wipe()
+    os.makedirs(os.path.dirname(boot.DB_PATH), exist_ok=True)
+    yield
+    _wipe()
+
+
 async def _game_over(target_id=G1, is_uid=False, kind='game_over'):
     """一局结算:打标记 → 发结算广播 → 等调度出去的抽取任务跑完(查库与抽取在线程池里,最多等 1 秒)。"""
     callbacks.cb_match_event(target_id, is_uid, kind, '五子棋')
@@ -487,6 +506,51 @@ async def test_titles_won_in_one_round_are_audited_once(monkeypatch, sent):
     a = '🎉 恭喜您获得头衔：$\\textcolor{#2980B9}{\\text{A}}$'
     msgs = [e[1] for e in sent[1:] if e[0] == G1]
     assert msgs == [f'<@{U1}>\n本次胜利获取 3 次：\n{a}\n{a}（重复）\n未获得头衔\n今日获取次数已用完']
+
+
+async def test_points_ride_in_the_same_notice_as_the_title_draw(monkeypatch, sent):
+    """★ 开放群聊的第一名同时获得胜点,写在头衔获取提示的最后一行;头衔今日次数用完后只发胜点一条;两样都没有时不提示。"""
+    _setup_library()
+    _config(groups=[G1], daily_limit=1)
+    assert points.set_config({'reset': '00:00', 'values': [1, 2], 'groups': [G1]}) is None
+    mids = iter([7, 8, 9])
+    monkeypatch.setattr(callbacks.metrics, 'latest_match_winners', lambda g: (next(mids), [U1], 2))
+    monkeypatch.setattr(titles, '_rng', _Rng(0.5))                    # 没获得头衔
+    await _game_over(G1)
+    assert [e[1] for e in sent[1:] if e[0] == G1] == [f'<@{U1}>\n本次胜利未获得头衔，今日获取次数已用完\n胜点 +1（今日第 1 次），当前 1']
+    sent.clear()
+    await _game_over(G1)                                              # 头衔次数用完:只发胜点
+    assert [e[1] for e in sent[1:] if e[0] == G1] == [f'<@{U1}>\n胜点 +2（今日第 2 次），当前 3']
+    sent.clear()
+    await _game_over(G1)                                              # 胜点也超出配置:不提示
+    assert [e for e in sent[1:] if e[0] == G1] == [] and points.all_points() == {U1: 3}
+
+
+async def test_points_and_title_draws_use_their_own_open_groups(monkeypatch, sent):
+    """★ 胜点与头衔获取的开放群聊分开:只是胜点开放群聊的群只发胜点,只是头衔开放群聊的群只获取头衔;并列第一各自计一次。"""
+    _setup_library()
+    _config(groups=[G2], daily_limit=3)
+    assert points.set_config({'reset': '00:00', 'values': [5], 'groups': [G1]}) is None
+    monkeypatch.setattr(callbacks.metrics, 'latest_match_winners', lambda g: (7, [U1, U2], 4))
+    await _game_over(G1)
+    assert [e[1] for e in sent[1:] if e[0] == G1] == [f'<@{U1}>\n胜点 +5（今日第 1 次），当前 5', f'<@{U2}>\n胜点 +5（今日第 1 次），当前 5']
+    sent.clear()
+    monkeypatch.setattr(callbacks.metrics, 'latest_match_winners', lambda g: (8, [U1], 2))
+    monkeypatch.setattr(titles, '_rng', _Rng(0.5))
+    await _game_over(G2)
+    assert [e[1] for e in sent[1:] if e[0] == G2] == [f'<@{U1}>\n本次胜利未获得头衔，今日还可获取 2 次'] and points.all_points() == {U1: 5, U2: 5}
+
+
+async def test_points_skip_matches_where_everyone_ties(engine_db, sent):
+    """★ 按引擎库里的真实对局判定:全员同分的平局没有第一名,不发胜点;有人分数不同时并列第一照常都发。"""
+    assert points.set_config({'reset': '00:00', 'values': [5], 'groups': [G1, G2]}) is None
+    fresh = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    _make_db([('五子棋', fresh, G1, [U1, U2, U3]), ('五子棋', fresh, G2, [(U1, 5), (U2, 5), (U3, 1)])])
+    await _game_over(G1)
+    await _game_over(G2)
+    assert [e for e in sent if e[0] == G1] == [(G1, '游戏结束，公布分数：')]
+    assert [e[1] for e in sent if e[0] == G2][1:] == [f'<@{U1}>\n胜点 +5（今日第 1 次），当前 5', f'<@{U2}>\n胜点 +5（今日第 1 次），当前 5']
+    assert points.all_points() == {U1: 5, U2: 5}
 
 
 @pytest.mark.parametrize('target_id, is_uid, kind', [

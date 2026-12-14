@@ -187,7 +187,7 @@ mod/quota: fix race                            # 不要带路径
 | `dispatcher`  | `@handler` 注册（消息派发 + INTERACTION）                                                                                                                            |
 | `game_switch` | 游戏开关（启动前拼出只含启用游戏的视图目录 + 开局拦截）                                                                                                                                |
 | `messaging/`  | 发送链路：`quota`（被动消息引用配额）/ `buttons`（按钮模板）/ `uploader`（图床上传）/ `log_attribution`（类级 monkey-patch `MessageSender`，push 归类为「LGTBot 消息派发」+ 发送失败计数）/ `at_all`（@全体成员） |
-| `users/`      | `userinfo`（主框架用户数据只读门面；昵称缓存 + 变化时写回）/ `nickname_review`（昵称审核）/ `titles`（玩家头衔）/ `titles_image`（头衔图片）                                                          |
+| `users/`      | `userinfo`（主框架用户数据只读门面；昵称缓存 + 变化时写回）/ `nickname_review`（昵称审核）/ `titles`（玩家头衔）/ `titles_image`（头衔图片）/ `points`（玩家胜点）                                          |
 | `stats/`      | `metrics`（运行指标 + lgtbot.db 统计查询）/ `stats_image`（统计卡片渲染）                                                                                                      |
 | `announce/`   | `notice`（更新公告分段）/ `urgent`（紧急公告）                                                                                                                             |
 | `ops/`        | `audit`（操作审计）/ `backup`（数据备份）/ `prebuilt` + `_prebuilt_swap`（预编译包）/ `corefile`（游戏 core 文件解析）                                                                 |
@@ -208,6 +208,10 @@ mod/quota: fix race                            # 不要带路径
 - 描述只写最终行为；不保留中间尝试（试过又放弃的写法、排查过程），diff 里看不出来的取舍一律不提
 - 不提老版本的行为，只有老版本的重要改动或踩过的坑可以提
 - 中文注释 OK，与现有风格一致即可
+
+### 面板界面
+
+- 提示类文字（字段说明、弹窗与区块里的提示）在电脑端最好显示在一行内：文案尽量精简，放不下时适当加宽弹窗或容器
 
 ### 测试
 

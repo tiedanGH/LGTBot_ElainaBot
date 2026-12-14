@@ -76,6 +76,9 @@ def _collect_sources() -> list[tuple[str, str, str]]:
         ('data/titles/limited.json',    os.path.join(boot.DATA_DIR, 'titles', 'limited.json'),    'plain'),
         ('data/titles/sets.json',       os.path.join(boot.DATA_DIR, 'titles', 'sets.json'),       'plain'),
         ('data/titles/draw.json',       os.path.join(boot.DATA_DIR, 'titles', 'draw.json'),       'plain'),
+        # 胜点:玩家胜点 + 胜点配置(当天计次不备份)
+        ('data/points/points.json',     os.path.join(boot.DATA_DIR, 'points', 'points.json'),     'plain'),
+        ('data/points/config.json',     os.path.join(boot.DATA_DIR, 'points', 'config.json'),     'plain'),
         # 定时任务的设置与执行记录
         ('data/schedule.json',          os.path.join(boot.DATA_DIR, 'schedule.json'),             'plain'),
     ]

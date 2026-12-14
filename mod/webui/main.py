@@ -13,7 +13,7 @@ LGTBot WebUI 入口 —— 注册「LGTBot 机器人」侧边栏页面并组装�
   · 面板标签:仪表盘(``page_dashboard``)/ 指标面板(``page_metrics``)/
     配置管理(``page_config``)/ 引擎编译(``page_build``)/ 数据备份
     (``page_backup``)/ 消息日志(``page_logs``)/ 操作审计(``page_audit``)/
-    用户数据(``page_users``)/ 头衔系统(``page_titles``)/ 定时任务(``page_schedule``);各自的 HTML / JS / 数据生成都委托给对应模块,
+    用户数据(``page_users``)/ 头衔系统(``page_titles``)/ 胜点商店(``page_points``)/ 定时任务(``page_schedule``);各自的 HTML / JS / 数据生成都委托给对应模块,
     本文件只做组装
 
 HTML / CSS / JS 在 ``templates/main/`` 的 ``main.html`` / ``main.css`` /
@@ -48,7 +48,7 @@ from ..stats import metrics
 from .api import at_all as at_all_api, build as build_api, message as message_api, restart as restart_api
 from .pages import (audit as page_audit, backup as page_backup, build as page_build,
                     config as page_config, crash as page_crash, dashboard as page_dashboard,
-                    logs as page_logs, metrics as page_metrics, prebuilt as page_prebuilt,
+                    logs as page_logs, metrics as page_metrics, points as page_points, prebuilt as page_prebuilt,
                     review as page_review, schedule as page_schedule, titles as page_titles, users as page_users)
 
 
@@ -211,6 +211,17 @@ _SCHEDULE_ROUTES = (
     ('POST', _SCHEDULE_SUB_ROUTE, page_schedule.subscription_handler),
     ('POST', _SCHEDULE_AT_ALL_ROUTE, page_schedule.at_all_cancel_handler),
 )
+# 胜点:刷新、找玩家、保存配置、调整胜点
+_POINTS_LIST_ROUTE   = '/api/ext/lgtbot/points/list'
+_POINTS_SEARCH_ROUTE = '/api/ext/lgtbot/points/search'
+_POINTS_CONFIG_ROUTE = '/api/ext/lgtbot/points/config'
+_POINTS_APPLY_ROUTE  = '/api/ext/lgtbot/points/apply'
+_POINTS_ROUTES = (
+    ('GET', _POINTS_LIST_ROUTE, page_points.list_handler),
+    ('GET', _POINTS_SEARCH_ROUTE, page_points.search_handler),
+    ('POST', _POINTS_CONFIG_ROUTE, page_points.config_handler),
+    ('POST', _POINTS_APPLY_ROUTE, page_points.apply_handler),
+)
 
 # 所有「不该出现在侧边栏列表」的 key —— filter wrap 据此过滤
 _HIDDEN_KEYS = frozenset({
@@ -312,6 +323,7 @@ def _render_html() -> str:
             .replace('__CRASH_CSS__', page_crash.TAB_CSS)
             .replace('__PREBUILT_CSS__', page_prebuilt.TAB_CSS)
             .replace('__TITLES_CSS__', page_titles.TAB_CSS)
+            .replace('__POINTS_CSS__', page_points.TAB_CSS)
             .replace('__SCHEDULE_CSS__', page_schedule.TAB_CSS)
             .replace('__DASHBOARD_HTML__', page_dashboard.TAB_HTML)
             .replace('__METRICS_HTML__', page_metrics.TAB_HTML)
@@ -325,6 +337,7 @@ def _render_html() -> str:
             .replace('__CRASH_HTML__', page_crash.TAB_HTML)
             .replace('__PREBUILT_HTML__', page_prebuilt.TAB_HTML)
             .replace('__TITLES_HTML__', page_titles.TAB_HTML)
+            .replace('__POINTS_HTML__', page_points.TAB_HTML)
             .replace('__SCHEDULE_HTML__', page_schedule.TAB_HTML)
             .replace('__DASHBOARD_DATA__', page_dashboard.get_data())
             .replace('__METRICS_DATA__', page_metrics.get_data())
@@ -337,6 +350,7 @@ def _render_html() -> str:
             .replace('__CRASH_DATA__', page_crash.get_data())
             .replace('__PREBUILT_DATA__', page_prebuilt.get_data())
             .replace('__TITLES_DATA__', page_titles.get_data())
+            .replace('__POINTS_DATA__', page_points.get_data())
             .replace('__SCHEDULE_DATA__', page_schedule.get_data())
             .replace('__MAIN_JS__', _MAIN_JS)
             .replace('__DASHBOARD_JS__', page_dashboard.TAB_JS)
@@ -374,6 +388,11 @@ def _render_html() -> str:
                      .replace('__TITLES_GRANT_ROUTE__', _TITLES_GRANT_ROUTE)
                      .replace('__TITLES_SETS_ROUTE__', _TITLES_SETS_ROUTE)
                      .replace('__TITLES_DRAW_ROUTE__', _TITLES_DRAW_ROUTE))
+            .replace('__POINTS_JS__', page_points.TAB_JS
+                     .replace('__POINTS_LIST_ROUTE__', _POINTS_LIST_ROUTE)
+                     .replace('__POINTS_SEARCH_ROUTE__', _POINTS_SEARCH_ROUTE)
+                     .replace('__POINTS_CONFIG_ROUTE__', _POINTS_CONFIG_ROUTE)
+                     .replace('__POINTS_APPLY_ROUTE__', _POINTS_APPLY_ROUTE))
             .replace('__SCHEDULE_JS__', page_schedule.TAB_JS
                      .replace('__SCHEDULE_LIST_ROUTE__', _SCHEDULE_LIST_ROUTE)
                      .replace('__SCHEDULE_SYSTEM_ROUTE__', _SCHEDULE_SYSTEM_ROUTE)
@@ -654,7 +673,7 @@ def register():
     web_pages.register_route('POST', _TITLES_GRANT_ROUTE, page_titles.grant_handler, auth=True)
     web_pages.register_route('POST', _TITLES_SETS_ROUTE, page_titles.sets_handler, auth=True)
     web_pages.register_route('POST', _TITLES_DRAW_ROUTE, page_titles.draw_handler, auth=True)
-    for method, route, fn in _SCHEDULE_ROUTES:
+    for method, route, fn in _SCHEDULE_ROUTES + _POINTS_ROUTES:
         web_pages.register_route(method, route, fn, auth=True)
 
     _ensure_get_pages_filters_hidden()
@@ -709,5 +728,5 @@ def unregister():
     web_pages.unregister_route('POST', _TITLES_GRANT_ROUTE)
     web_pages.unregister_route('POST', _TITLES_SETS_ROUTE)
     web_pages.unregister_route('POST', _TITLES_DRAW_ROUTE)
-    for method, route, _fn in _SCHEDULE_ROUTES:
+    for method, route, _fn in _SCHEDULE_ROUTES + _POINTS_ROUTES:
         web_pages.unregister_route(method, route)

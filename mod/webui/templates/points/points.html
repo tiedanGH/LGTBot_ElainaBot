@@ -1,0 +1,37 @@
+<div class="points">
+
+  <!-- ──── 玩家胜点:标题右侧放持有人数、获取配置与批量调整;勾选的玩家可一键加入批量调整 ──── -->
+  <section class="dash-section">
+    <div class="dash-section-header">
+      <div class="points-head-left">
+        <h2 class="dash-section-title"><svg class="ui-icon title-icon"><use href="#i-users"/></svg><span>玩家胜点</span><span id="points-player-count" class="title-count" title="持有胜点的玩家">0</span></h2>
+        <button id="points-config-open" class="dash-btn dash-btn-small points-config-open" type="button"><svg class="ui-icon btn-icon"><use href="#i-sparkle"/></svg><span class="btn-label">获取配置</span></button>
+        <button id="points-batch-open" class="dash-btn dash-btn-small" type="button"><svg class="ui-icon btn-icon"><use href="#i-list"/></svg><span class="btn-label">批量调整</span></button>
+        <span id="points-config-summary" class="points-summary"></span>
+      </div>
+      <div class="points-head-actions">
+        <span id="points-msg" class="points-msg"></span>
+        <button class="dash-btn dash-btn-small" type="button" data-act="refresh"><svg class="ui-icon btn-icon"><use href="#i-refresh"/></svg><span class="btn-label">刷新</span></button>
+      </div>
+    </div>
+    <div class="points-toolbar">
+      <div class="points-search-wrap">
+        <svg class="ui-icon btn-icon"><use href="#i-search"/></svg>
+        <input id="points-filter" class="points-input" type="text" placeholder="按昵称或 OpenID 筛选" autocomplete="off">
+      </div>
+      <label class="points-check-all"><input type="checkbox" data-act="check-all" disabled><span>全选</span></label>
+      <button class="dash-btn dash-btn-small" type="button" data-act="batch-checked" disabled><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">加入批量调整</span></button>
+    </div>
+    <div id="points-players"></div>
+  </section>
+
+  <!-- 获取配置弹窗:内容由 points.js 渲染 -->
+  <div id="points-config-backdrop" class="points-modal-backdrop" hidden>
+    <div id="points-config" class="points-modal points-config-modal" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- 批量调整弹窗:内容由 points.js 渲染 -->
+  <div id="points-batch-backdrop" class="points-modal-backdrop" hidden>
+    <div id="points-batch" class="points-modal" role="dialog" aria-modal="true"></div>
+  </div>
+</div>

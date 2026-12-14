@@ -59,6 +59,7 @@ CATEGORIES = {
     'update':  ('#i-upgrade', '更新维护'),
     'cache':   ('#i-broom', '缓存清理'),
     'title':   ('#i-title', '头衔系统'),
+    'points':  ('#i-medal', '胜点商店'),
     'schedule': ('#i-clock', '定时任务'),
     'backup':  ('#i-backup', '数据备份'),
     'match':   ('#i-gamepad', '对局干预'),
