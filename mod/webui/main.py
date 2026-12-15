@@ -9,7 +9,7 @@ LGTBot WebUI 入口 —— 注册「LGTBot 机器人」侧边栏页面并组装�
     子模块 update / 清理各缓存 / 引擎编译启停),通过 wrap ``web_pages.get_pages``
     从侧边栏列表过滤;前端用 ``fetch(apiUrl(key))`` 触发，响应是单 HTML 片段
     (``<div id="msg">`` / ``<pre id="result">``),JS 用 DOMParser 解析。
-  · 顶部标题栏右侧放「重启 LGTBot」按钮(整页通用，不属于任一标签)
+  · 顶部标题栏右侧放页面设置、主题、计划重启与「重启 LGTBot」按钮(整页通用，不属于任一标签);页面设置只管顶部隐藏哪些标签,存 data/webui.json
   · 面板标签:仪表盘(``page_dashboard``)/ 指标面板(``page_metrics``)/
     配置管理(``page_config``)/ 引擎编译(``page_build``)/ 数据备份
     (``page_backup``)/ 消息日志(``page_logs``)/ 操作审计(``page_audit``)/
@@ -37,12 +37,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import html
+import json
 import os
+import re
 
 from aiohttp import web
 
 from core.plugin import web_pages
-from .. import state as _plugin_state
+from .. import boot, state as _plugin_state
 from ..ops import audit
 from ..stats import metrics
 from .api import at_all as at_all_api, build as build_api, message as message_api, restart as restart_api
@@ -222,6 +224,8 @@ _POINTS_ROUTES = (
     ('POST', _POINTS_CONFIG_ROUTE, page_points.config_handler),
     ('POST', _POINTS_APPLY_ROUTE, page_points.apply_handler),
 )
+# 页面设置(右上角齿轮):保存顶部隐藏的标签
+_SETTINGS_ROUTE = '/api/ext/lgtbot/settings'
 
 # 所有「不该出现在侧边栏列表」的 key —— filter wrap 据此过滤
 _HIDDEN_KEYS = frozenset({
@@ -286,6 +290,45 @@ _MAIN_CSS = _load('main/main.css')
 _MAIN_JS = _load('main/main.js')
 # 图标 sprite —— 整页只内联一份,各处用 use 元素按 id 引用
 _ICON_SPRITE = _load('main/icons.svg')
+
+
+# ──────── 页面设置(右上角齿轮) ─────────────────────────────────────────────
+# 只是页面显示偏好:存 data/webui.json 各设备共用,修改不记审计
+
+_SETTINGS_PATH = os.path.join(boot.DATA_DIR, 'webui.json')
+# 标签栏里的全部标签,按模板顺序;仪表盘不能隐藏
+_TAB_IDS = tuple(re.findall(r'<button class="tab[^"]*" data-tab="(\w+)"', _MAIN_HTML))
+_HIDEABLE_TABS = frozenset(_TAB_IDS) - {'dashboard'}
+
+
+def _hidden_tabs() -> list:
+    """顶部隐藏的标签,按标签栏顺序;文件缺失或损坏时全部显示。"""
+    try:
+        with open(_SETTINGS_PATH, 'r', encoding='utf-8') as f:
+            tabs = json.load(f).get('hidden_tabs')
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [t for t in _TAB_IDS if t in _HIDEABLE_TABS and t in tabs] if isinstance(tabs, list) else []
+
+
+async def settings_handler(request) -> 'web.Response':
+    """``POST /api/ext/lgtbot/settings`` body ``{hidden_tabs: [...]}`` —— 保存顶部隐藏的标签;仪表盘不能隐藏,不记审计。"""
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    tabs = body.get('hidden_tabs') if isinstance(body, dict) else None
+    if not isinstance(tabs, list) or not all(isinstance(t, str) and t in _HIDEABLE_TABS for t in tabs):
+        return web.json_response({'success': False, 'message': '页面设置格式错误'}, status=400)
+    hidden = [t for t in _TAB_IDS if t in tabs]
+    try:
+        tmp = _SETTINGS_PATH + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump({'hidden_tabs': hidden}, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, _SETTINGS_PATH)
+    except OSError:
+        return web.json_response({'success': False, 'message': '页面设置保存失败'}, status=500)
+    return web.json_response({'success': True, 'hidden_tabs': hidden})
 
 
 # 站标在插件根的 _images/ 下
@@ -401,7 +444,9 @@ def _render_html() -> str:
                      .replace('__SCHEDULE_AT_ALL_ROUTE__', _SCHEDULE_AT_ALL_ROUTE))
             .replace('__PAGE_KEY__', PAGE_KEY)
             .replace('__RESTART_ROUTE__', _RESTART_PANEL_ROUTE)
-            .replace('__PLANNED_ON__', '1' if _plugin_state.is_planned_restart() else '0'))
+            .replace('__PLANNED_ON__', '1' if _plugin_state.is_planned_restart() else '0')
+            .replace('__SETTINGS_ROUTE__', _SETTINGS_ROUTE)
+            .replace('__HIDDEN_TABS__', ','.join(_hidden_tabs())))
 
 
 # ──────── 重启 / 计划重启端点(面板按钮 GET) ───────────────────────────────
@@ -675,6 +720,7 @@ def register():
     web_pages.register_route('POST', _TITLES_DRAW_ROUTE, page_titles.draw_handler, auth=True)
     for method, route, fn in _SCHEDULE_ROUTES + _POINTS_ROUTES:
         web_pages.register_route(method, route, fn, auth=True)
+    web_pages.register_route('POST', _SETTINGS_ROUTE, settings_handler, auth=True)
 
     _ensure_get_pages_filters_hidden()
 
@@ -730,3 +776,4 @@ def unregister():
     web_pages.unregister_route('POST', _TITLES_DRAW_ROUTE)
     for method, route, _fn in _SCHEDULE_ROUTES + _POINTS_ROUTES:
         web_pages.unregister_route(method, route)
+    web_pages.unregister_route('POST', _SETTINGS_ROUTE)

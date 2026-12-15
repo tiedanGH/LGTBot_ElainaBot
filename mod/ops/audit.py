@@ -54,7 +54,7 @@ WARN = 'warn'         # 成功了,但带警告
 # cat 短码 → (图标 id, 中文标签)。后端只存短码,webui/pages/audit 把此映射随 payload 下发,前端据此渲染类别徽标与筛选按钮。
 CATEGORIES = {
     'build':   ('#i-build', '引擎编译'),
-    'restart': ('#i-restart', '重启'),
+    'restart': ('#i-restart', '引擎重启'),
     'config':  ('#i-config', '配置变更'),
     'update':  ('#i-upgrade', '更新维护'),
     'cache':   ('#i-broom', '缓存清理'),
@@ -62,9 +62,8 @@ CATEGORIES = {
     'points':  ('#i-medal', '胜点商店'),
     'schedule': ('#i-clock', '定时任务'),
     'backup':  ('#i-backup', '数据备份'),
-    'match':   ('#i-gamepad', '对局干预'),
     'message': ('#i-logs', '消息 API'),
-    'bind':    ('#i-bot', '机器人绑定'),
+    'match':   ('#i-gamepad', '对局干预'),
 }
 
 # 单 asyncio loop 下各入口天然串行;锁防从引擎工作线程记录。

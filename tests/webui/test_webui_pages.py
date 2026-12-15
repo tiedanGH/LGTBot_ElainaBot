@@ -9,6 +9,7 @@ page_logs)+ webui/main.py 的注册与惰性 HTML 契约。
      ``<script>`` 标签,整个面板 JS 崩掉(日志正文完全是用户可控内容)。
   3. register / unregister 对称性 —— 新增端点忘了登记进 ``_HIDDEN_KEYS`` 会
      漏进侧边栏;忘了 unregister_route 会在插件卸载后留下野路由。
+  4. 页面设置 —— 隐藏标签的保存校验、读回与容错,仪表盘不能隐藏,修改不记审计。
 
 aiohttp 是 webui 的顶层 import,dev 机可能没装 → importorskip 守卫(同 test_build_api)。
 """
@@ -841,3 +842,51 @@ async def test_threaded_route_keeps_the_event_loop_running():
     assert resp.text == '<pre id="result">{}</pre>' and resp.content_type == 'text/html'
     assert seen['thread'] is not threading.main_thread()
     assert len(ticks) >= 10                     # 0.4s 里每 20ms 一次,卡住的话只会有 1 次
+
+
+class _JsonReq:
+    """只带 JSON 请求体的请求替身;传异常时模拟请求体不是 JSON。"""
+
+    def __init__(self, body):
+        self._body = body
+
+    async def json(self):
+        if isinstance(self._body, Exception):
+            raise self._body
+        return self._body
+
+
+async def test_page_settings_hide_tabs_without_audit(_clean_registry, tmp_path, monkeypatch):
+    """★ 页面设置:隐藏的标签按标签栏顺序去重保存,页面据此隐藏;仪表盘、未知标签与格式不对的请求被拒;修改不记审计,路由要登录态。"""
+    wm = _main()
+    path = tmp_path / 'webui.json'
+    monkeypatch.setattr(wm, '_SETTINGS_PATH', str(path))
+    records = []
+    monkeypatch.setattr(audit, 'record', lambda *a, **k: records.append(a))
+    html = wm._render_html()
+    assert '__SETTINGS_ROUTE__' not in html and '__HIDDEN_TABS__' not in html and f"'{wm._SETTINGS_ROUTE}'" in html
+    resp = await wm.settings_handler(_JsonReq({'hidden_tabs': ['users', 'prebuilt', 'prebuilt']}))
+    assert resp.status == 200 and json.loads(resp.text) == {'success': True, 'hidden_tabs': ['prebuilt', 'users']}
+    assert json.loads(path.read_text(encoding='utf-8')) == {'hidden_tabs': ['prebuilt', 'users']}
+    assert "'prebuilt,users'.split(',')" in wm._render_html()
+    for body in ({'hidden_tabs': ['dashboard']}, {'hidden_tabs': ['nope']}, {'hidden_tabs': 'prebuilt'}, ['prebuilt'], ValueError('not json')):
+        resp = await wm.settings_handler(_JsonReq(body))
+        assert resp.status == 400 and json.loads(resp.text)['success'] is False
+    assert wm._hidden_tabs() == ['prebuilt', 'users'] and records == []
+    wm.register()
+    assert _clean_registry._routes[('POST', wm._SETTINGS_ROUTE)]['auth'] is True
+    wm.unregister()
+    assert ('POST', wm._SETTINGS_ROUTE) not in _clean_registry._routes
+
+
+def test_page_settings_ignore_broken_file_and_unknown_tabs(tmp_path, monkeypatch):
+    """★ 设置文件缺失、损坏或形状不对时全部显示;文件里的仪表盘与未知标签不生效,其余按标签栏顺序。"""
+    wm = _main()
+    path = tmp_path / 'webui.json'
+    monkeypatch.setattr(wm, '_SETTINGS_PATH', str(path))
+    assert wm._hidden_tabs() == []
+    for text in ('{oops', '[1, 2]', '{"hidden_tabs": "users"}'):
+        path.write_text(text, encoding='utf-8')
+        assert wm._hidden_tabs() == []
+    path.write_text(json.dumps({'hidden_tabs': ['users', 'dashboard', 'nope', 'metrics']}), encoding='utf-8')
+    assert wm._hidden_tabs() == ['metrics', 'users']

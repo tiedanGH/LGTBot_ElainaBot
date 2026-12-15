@@ -96,7 +96,7 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
   stroke-linecap: round; stroke-linejoin: round;
 }
 #restart-btn .ui-icon { width: 16px; height: 16px; }
-.tab-icon { width: 17px; height: 17px; margin-right: 6px; vertical-align: -4px; }
+.tab-icon { width: 17px; height: 17px; margin-right: 5px; vertical-align: -4px; }
 /* 行内小标题(桥接层 / 子模块那种 <b>)同样要 flex 对齐 */
 .dash-inline-title { display: inline-flex; align-items: center; gap: 6px; }
 /* 按钮 / 区块标题里的图标比顶栏小一号,跟 13px 正文配平 */
@@ -171,23 +171,21 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
 .icon-btn:hover { background: var(--hover); border-color: var(--border-2); }
 
 /* ───── 标签导航 ───── */
+/* 溢出时不显示滚动条:手机手指滑动,电脑按住拖动或用滚轮横向滚动(main.js) */
 .tabs {
-  display: flex; gap: 4px; margin-bottom: 14px;
+  display: flex; gap: 2px; margin-bottom: 14px;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
   overflow-y: hidden;                  /* 显式锁定纵向不滚动 */
   flex-wrap: nowrap;
   -webkit-overflow-scrolling: touch;   /* iOS Safari 惯性滚动 */
-  scrollbar-width: thin;               /* Firefox */
+  scrollbar-width: none;
+  user-select: none;
 }
-/* WebKit 滚动条做得细一点,避免在 tab 行下方占太多视觉空间 */
-.tabs::-webkit-scrollbar { height: 4px; }
-.tabs::-webkit-scrollbar-track { background: transparent; }
-.tabs::-webkit-scrollbar-thumb {
-  background: var(--scroll-thumb); border-radius: 2px;
-}
+.tabs::-webkit-scrollbar { display: none; }
+.tabs.dragging, .tabs.dragging .tab { cursor: grabbing; }
 .tabs .tab {
-  background: transparent; border: none; padding: 9px 18px;
+  background: transparent; border: none; padding: 9px 12px;
   cursor: pointer; font-size: 13px; color: var(--text-muted);
   border-bottom: 2px solid transparent; margin-bottom: -1px;
   transition: color .15s, border-color .15s;
@@ -394,6 +392,48 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
   border-radius: 0 0 7px 7px;
 }
 
+/* ───── 页面设置弹窗(右上角齿轮):层级低于公共确认框 ───── */
+.settings-backdrop {
+  position: fixed; inset: 0; z-index: 9000;
+  background: rgba(0, 0, 0, .5);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.settings-backdrop[hidden] { display: none; }
+.settings-modal {
+  width: 100%; max-width: 560px; max-height: 88vh;
+  display: flex; flex-direction: column;
+  background: var(--panel); color: var(--text);
+  border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .35);
+}
+.settings-head { display: flex; align-items: center; gap: 10px; padding: 16px 18px 12px; border-bottom: 1px solid var(--border); }
+.settings-heading { flex: 1 1 auto; font-size: 15px; font-weight: 600; }
+.settings-close {
+  flex: 0 0 auto; width: 30px; height: 30px; border-radius: 6px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 1px solid transparent; color: var(--text-muted);
+}
+.settings-close:hover { background: var(--hover); border-color: var(--border); color: var(--text); }
+.settings-body { padding: 14px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.settings-label { font-size: 13px; font-weight: 600; }
+.settings-hint { margin: 0; font-size: 12px; color: var(--text-muted); }
+.settings-tabs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin-top: 4px; }
+.settings-tab {
+  display: flex; align-items: center; gap: 8px; padding: 7px 10px; font-size: 13px; cursor: pointer; user-select: none;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2);
+}
+.settings-tab:hover { border-color: var(--border-2); }
+.settings-tab input { margin: 0; accent-color: var(--accent); }
+.settings-tab .ui-icon { width: 16px; height: 16px; color: var(--text-muted); }
+.settings-tab.locked { cursor: default; opacity: .7; }
+.settings-foot {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap;
+  padding: 12px 18px; border-top: 1px solid var(--border);
+  background: var(--panel-2); border-radius: 0 0 10px 10px;
+}
+.settings-msg { flex: 1 1 160px; font-size: 12px; }
+.settings-msg:empty { display: none; }
+
 /* ───── 危险按钮 ─────
    .dash-btn-danger:红色调,用于不可逆 / 破坏性操作,与 warn 区分开 */
 .dash-btn-danger {
@@ -423,8 +463,11 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
    这里只放跨 tab 通用的窄屏调整,各 tab 自己的细节写在各自 CSS 的 @media 里。
    ═════════════════════════════════════════════════════════════════════════ */
 @media (max-width: 600px) {
-  /* 顶部导航 / 内容滚动区:padding 收紧 */
-  .tabs .tab { font-size: 11px; padding: 7px 10px; }
+  /* 顶部导航 / 内容滚动区:padding 收紧,标签再窄一些 */
+  .tabs .tab { font-size: 11px; padding: 7px 7px; }
+  .tab-icon { width: 15px; height: 15px; margin-right: 4px; vertical-align: -3px; }
+  .settings-backdrop { padding: 10px; }
+  .settings-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sticky-top { padding: 16px 12px 0; }
   .page-content { padding: 0 12px 12px; }
 

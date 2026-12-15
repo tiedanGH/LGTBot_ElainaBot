@@ -96,15 +96,6 @@ function setTabCleanBadge(id, bytes) {
   if (el) el.classList.toggle('on', (bytes || 0) > TAB_CLEAN_THRESHOLD);
 }
 
-/* ──── 全屏按钮──── 在新窗口打开本页面的独立全屏视图。
-   脱离侧边栏 iframe 外壳整页铺满;token 透传保证新窗口里各 action fetch 仍鉴权通过。 */
-const _fullscreenBtn = document.getElementById('fullscreen-btn');
-if (_fullscreenBtn) {
-  _fullscreenBtn.addEventListener('click', () => {
-    window.open(apiUrl(PAGE_KEY), '_blank', 'noopener');
-  });
-}
-
 /* 换按钮的图标与文案 —— 按钮里是 <svg> + <span class="btn-label"> 两段 */
 function setBtnIcon(btn, iconId, label) {
   if (!btn) return;
@@ -137,13 +128,144 @@ function clearBtnBusy(btn) {
 }
 
 /* ──── 标签切换 ──── */
+const TABS_BAR = document.querySelector('.tabs');
+
 document.querySelectorAll('.tabs .tab').forEach(btn => {
   btn.addEventListener('click', () => {
     const t = btn.dataset.tab;
     document.querySelectorAll('.tabs .tab').forEach(b => b.classList.toggle('active', b === btn));
     document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + t));
+    tabsReveal(btn);
   });
 });
+
+/* 点到只露出一半的标签时把它滚进视野 */
+function tabsReveal(btn) {
+  const bar = TABS_BAR.getBoundingClientRect(), tab = btn.getBoundingClientRect();
+  if (tab.left < bar.left) TABS_BAR.scrollBy({left: tab.left - bar.left - 24, behavior: 'smooth'});
+  else if (tab.right > bar.right) TABS_BAR.scrollBy({left: tab.right - bar.right + 24, behavior: 'smooth'});
+}
+
+/* ──── 标签栏溢出时的横向滚动 ──── 不显示滚动条:滚轮转成横向,也可按住拖动 */
+TABS_BAR.addEventListener('wheel', ev => {
+  if (TABS_BAR.scrollWidth <= TABS_BAR.clientWidth || Math.abs(ev.deltaX) >= Math.abs(ev.deltaY)) return;
+  ev.preventDefault();
+  TABS_BAR.scrollLeft += ev.deltaY * (ev.deltaMode === 1 ? 20 : 1);
+}, {passive: false});
+
+let tabsDrag = null;
+TABS_BAR.addEventListener('mousedown', ev => {
+  if (ev.button === 0 && TABS_BAR.scrollWidth > TABS_BAR.clientWidth) tabsDrag = {x: ev.clientX, left: TABS_BAR.scrollLeft, moved: false};
+});
+window.addEventListener('mousemove', ev => {
+  if (!tabsDrag) return;
+  /* 在窗口外松开的收不到 mouseup,回来时按键已经松了 */
+  if (!(ev.buttons & 1)) {
+    tabsDrag = null;
+    TABS_BAR.classList.remove('dragging');
+    return;
+  }
+  const dx = ev.clientX - tabsDrag.x;
+  /* 移动几个像素以内仍算点击 */
+  if (!tabsDrag.moved && Math.abs(dx) < 5) return;
+  tabsDrag.moved = true;
+  TABS_BAR.classList.add('dragging');
+  TABS_BAR.scrollLeft = tabsDrag.left - dx;
+});
+window.addEventListener('mouseup', () => {
+  if (tabsDrag && tabsDrag.moved) {
+    /* 拖动松手后紧跟的 click 不切换标签;click 与 mouseup 同一轮派发,下一轮撤掉拦截 */
+    const eat = ev => { ev.stopPropagation(); ev.preventDefault(); };
+    TABS_BAR.addEventListener('click', eat, true);
+    setTimeout(() => TABS_BAR.removeEventListener('click', eat, true), 0);
+    TABS_BAR.classList.remove('dragging');
+  }
+  tabsDrag = null;
+});
+
+/* ──── 页面设置 ──── 顶部隐藏哪些标签,存在服务端各设备共用;仪表盘始终显示,修改不记审计 */
+const SETTINGS_ROUTE = '__SETTINGS_ROUTE__';
+let pageHiddenTabs = new Set('__HIDDEN_TABS__'.split(',').filter(Boolean));
+
+function applyHiddenTabs() {
+  document.querySelectorAll('.tabs .tab').forEach(btn => {
+    btn.hidden = btn.dataset.tab !== 'dashboard' && pageHiddenTabs.has(btn.dataset.tab);
+  });
+  /* 正在看的标签被隐藏时回到仪表盘 */
+  const active = document.querySelector('.tabs .tab.active');
+  if (active && active.hidden) document.querySelector('.tabs .tab[data-tab="dashboard"]').click();
+}
+
+/* 标签名不含「清理」「实时」等角标 */
+function tabLabel(btn) {
+  return [...btn.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join('').trim();
+}
+
+function settingsOpen() {
+  const items = [...document.querySelectorAll('.tabs .tab')].map(btn => {
+    const locked = btn.dataset.tab === 'dashboard';
+    const item = document.createElement('label');
+    item.className = 'settings-tab' + (locked ? ' locked' : '');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.dataset.tab = btn.dataset.tab;
+    box.checked = locked || !pageHiddenTabs.has(btn.dataset.tab);
+    box.disabled = locked;
+    const icon = btn.querySelector('.tab-icon').cloneNode(true);
+    icon.setAttribute('class', 'ui-icon');
+    item.append(box, icon, tabLabel(btn));
+    return item;
+  });
+  document.getElementById('settings-tabs').replaceChildren(...items);
+  document.getElementById('settings-msg').innerHTML = '';
+  document.getElementById('settings-backdrop').hidden = false;
+}
+
+function settingsClose() {
+  document.getElementById('settings-backdrop').hidden = true;
+}
+
+async function settingsSave(btn) {
+  const hidden = [...document.querySelectorAll('#settings-tabs input:not(:checked)')].map(box => box.dataset.tab);
+  setBtnBusy(btn, '保存中……');
+  try {
+    const r = await fetch(SETTINGS_ROUTE + TOKEN_QS, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({hidden_tabs: hidden}), cache: 'no-store',
+    });
+    const d = await r.json();
+    if (!d.success) throw new Error(d.message || '保存失败');
+    pageHiddenTabs = new Set(d.hidden_tabs);
+    applyHiddenTabs();
+    settingsClose();
+  } catch (err) {
+    const msg = document.getElementById('settings-msg');
+    msg.innerHTML = statusHtml(err.message, 'err');
+    msg.className = 'settings-msg dash-msg-err';
+  } finally {
+    clearBtnBusy(btn);
+  }
+}
+
+document.getElementById('settings-btn').addEventListener('click', settingsOpen);
+(function () {
+  const backdrop = document.getElementById('settings-backdrop');
+  backdrop.addEventListener('mousedown', ev => {
+    if (ev.target === backdrop) settingsClose();
+  });
+  backdrop.addEventListener('click', ev => {
+    const el = ev.target.closest('[data-act]');
+    if (!el || el.disabled) return;
+    if (el.dataset.act === 'settings-cancel') settingsClose();
+    else if (el.dataset.act === 'settings-save') settingsSave(el);
+  });
+  /* 公共确认框开着时 Esc 归它处理 */
+  document.addEventListener('keydown', ev => {
+    if (ev.key !== 'Escape' || backdrop.hidden) return;
+    if (!document.getElementById('dash-modal-backdrop').classList.contains('hidden')) return;
+    settingsClose();
+  });
+})();
+applyHiddenTabs();
 
 /* ──── 顶部全宽横幅(重启按钮反馈用)──── */
 function showBanner(msg, isWarning) {

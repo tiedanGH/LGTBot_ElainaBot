@@ -1563,7 +1563,7 @@ async def bind_bot_handler(request: 'web.Request') -> 'web.Response':
             status=400,
         )
     ok, msg = _config.persist_bind_bot_appid(appid)
-    audit.record('bind', '换绑机器人',
+    audit.record('config', '换绑机器人',
                  f'→ {appid}' + ('' if ok else f'; {msg}'), ok=ok)
     return web.json_response({
         'success': ok,

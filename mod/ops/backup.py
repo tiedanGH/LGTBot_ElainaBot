@@ -81,6 +81,8 @@ def _collect_sources() -> list[tuple[str, str, str]]:
         ('data/points/config.json',     os.path.join(boot.DATA_DIR, 'points', 'config.json'),     'plain'),
         # 定时任务的设置与执行记录
         ('data/schedule.json',          os.path.join(boot.DATA_DIR, 'schedule.json'),             'plain'),
+        # 面板设置:顶部隐藏的标签
+        ('data/webui.json',             os.path.join(boot.DATA_DIR, 'webui.json'),                'plain'),
     ]
     return [(arc, abs_p, kind) for arc, abs_p, kind in candidates
             if os.path.isfile(abs_p)]

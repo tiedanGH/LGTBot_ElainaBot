@@ -53,7 +53,7 @@ __ICON_SPRITE__
     <div class="topbar">
       <h1><img class="topbar-logo" src="__LOGO_DATA_URI__" alt="">LGTBot 机器人</h1>
       <div class="topbar-actions">
-        <button id="fullscreen-btn" class="icon-btn" title="新窗口全屏打开"><svg class="ui-icon"><use href="#i-fullscreen"/></svg></button>
+        <button id="settings-btn" class="icon-btn" title="页面设置"><svg class="ui-icon"><use href="#i-gear"/></svg></button>
         <button id="theme-toggle" class="icon-btn" title="主题：自动（跟随主面板）"><svg class="ui-icon"><use href="#i-theme-auto"/></svg></button>
         <button id="planned-restart-btn" class="restart-btn planned-btn" title="切换维护模式：暂停创建新游戏"><svg class="ui-icon"><use href="#i-maintenance"/></svg><span id="planned-restart-label">计划重启</span></button>
         <button id="restart-btn" class="restart-btn" title="重启 LGTBot 引擎 (整进程重载 C++)"><svg class="ui-icon"><use href="#i-restart"/></svg><span>重启 LGTBot</span></button>
@@ -133,6 +133,26 @@ __REVIEW_HTML__
 
     <div id="tab-users" class="tab-pane">
 __USERS_HTML__
+    </div>
+  </div>
+
+  <!-- 页面设置弹窗:勾选顶部显示哪些标签,列表由 main.js 按标签栏生成 -->
+  <div id="settings-backdrop" class="settings-backdrop" hidden>
+    <div class="settings-modal" role="dialog" aria-modal="true">
+      <div class="settings-head">
+        <span class="settings-heading">页面设置</span>
+        <button class="settings-close" type="button" data-act="settings-cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="settings-body">
+        <div class="settings-label">顶部标签</div>
+        <p class="settings-hint">取消勾选的标签不在顶部显示，仪表盘始终显示</p>
+        <div id="settings-tabs" class="settings-tabs"></div>
+      </div>
+      <div class="settings-foot">
+        <span id="settings-msg" class="settings-msg"></span>
+        <button class="dash-btn dash-btn-small" type="button" data-act="settings-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>
+        <button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="settings-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>
+      </div>
     </div>
   </div>
 

@@ -227,8 +227,8 @@ def test_file_status_empty():
 
 
 def test_file_status_matches_file():
-    audit.record('bind', '换绑机器人', '→ 10001')
-    audit.record('bind', '换绑机器人', '→ 10002')
+    audit.record('config', '换绑机器人', '→ 10001')
+    audit.record('config', '换绑机器人', '→ 10002')
     st = audit.file_status()
     entries = _read_file()
     assert st['count'] == 2

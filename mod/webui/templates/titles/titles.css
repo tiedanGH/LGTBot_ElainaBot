@@ -425,6 +425,13 @@ select.titles-level-select option { font-weight: 400; }
   .titles-add-wrap { flex-wrap: wrap; }
   #titles-add-openid { flex: 1 0 100%; }
   .titles-level-actions { margin-left: 0; flex-wrap: wrap; flex-shrink: 1; min-width: 0; }
+  /* 颜色 / 分类:标题与新增、编辑按钮一行,胶囊换到下一行 */
+  .titles-level-bar { align-items: center; }
+  .titles-bar-label { padding-top: 0; }
+  .titles-level-bar .titles-level-chips { order: 1; flex-basis: 100%; }
+  .titles-level-bar .titles-level-actions { margin-left: auto; }
+  /* 头衔库按钮两行:新增头衔与新增限定头衔一行,新建套装与系列一行 */
+  #titles-lib-actions { display: grid; grid-template-columns: repeat(2, max-content); }
   /* 提示单独占一行,按钮留在同一行 */
   .titles-edit-actions .titles-edit-msg { order: 1; flex-basis: 100%; }
   .titles-modal-backdrop { padding: 10px; }

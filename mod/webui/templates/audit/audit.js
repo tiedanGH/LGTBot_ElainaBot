@@ -44,10 +44,10 @@ function auditFmtRelative(ts) {
   return full;
 }
 
-/* cat 短码 → {icon, label};未知短码回退问号图标 + 原文 */
+/* cat 短码 → {icon, label};不在类别表里的显示问号图标与「未知类别」 */
 function auditCatInfo(cat) {
   const info = (auditData && auditData.categories) ? auditData.categories[cat] : null;
-  return info || { icon: '#i-help', label: cat || '未知' };
+  return info || { icon: '#i-help', label: '未知类别' };
 }
 
 function auditCatHtml(info, cat) {
