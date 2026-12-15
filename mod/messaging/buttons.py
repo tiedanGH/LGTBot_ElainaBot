@@ -101,6 +101,11 @@ BTN_SUBSCRIBE_STATS = btn('🔔 订阅统计', '订阅统计 23:00', style=1, ad
 BTN_MY_TITLES       = btn('🏅 我的头衔', '/头衔 我的', style=1)
 BTN_TITLE_EQUIP     = btn('🎖️ 装备头衔', '/头衔 装备 ', style=4)
 BTN_TITLE_UNEQUIP   = btn('🎗️ 卸下头衔', '/头衔 卸下 ', style=4)
+# 胜点商店与背包:type=2 回填;「购买物品」「使用物品」末尾留空格
+BTN_SHOP            = btn('🛒 查看商店', '/商店', style=1)
+BTN_BACKPACK        = btn('🎒 我的背包', '/背包', style=1)
+BTN_SHOP_BUY        = btn('🛍️ 购买物品', '/商店 购买 ', style=1)
+BTN_BAG_USE         = btn('🎁 使用物品', '/背包 使用 ', style=4)
 # 赞助入口(type=1 callback:点击直接触发「赞助支持」)
 BTN_SPONSOR         = btn('❤️ 赞助支持', '赞助支持', type=1, style=1, group='sponsor')
 # 链接按钮(点击跳外部 URL,不依赖 bot 进程存活)
@@ -323,6 +328,11 @@ def build_more_features_buttons() -> list[list[dict]]:
     if SPONSOR_ENABLED:
         rows.append([BTN_SPONSOR])
     return rows
+
+
+def build_bought_buttons(name: str) -> list[list[dict]]:
+    """「商店 购买」成功的回复底部:「立即使用」回填使用刚买的这件,旁边挂「我的背包」。"""
+    return [[btn('🎁 立即使用', f'/背包 使用 {name}', style=4), BTN_BACKPACK]]
 
 
 def build_title_equip_buttons(fill: dict | None = None) -> list[list[dict]]:

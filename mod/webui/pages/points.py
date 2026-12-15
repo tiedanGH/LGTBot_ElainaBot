@@ -1,13 +1,13 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""「胜点商店」标签 —— 玩家胜点的查看与编辑,获取配置(重置时间、当天第几次第一获得的胜点、开放群聊)与批量调整(为多位玩家分别增加 / 减少 / 设定)两个弹窗。
+"""「胜点商店」标签 —— 上方商店(商品格子 + 编辑商品弹窗),下方玩家背包(每张卡片写胜点与背包物品,编辑背包弹窗),另有获取配置与批量调整两个弹窗。
 
 Python 侧职责:
   · ``TAB_HTML`` / ``TAB_CSS`` / ``TAB_JS`` 从 ``templates/points/`` 加载
   · ``get_data()`` 首屏 payload
-  · ``list`` / ``search`` / ``config`` / ``apply`` 四条真路由(``*_handler``);改动类接口都回完整 payload,前端整页重绘
+  · ``list`` / ``search`` / ``config`` / ``apply`` / ``products`` / ``backpack`` 六条真路由(``*_handler``);改动类接口都回完整 payload,前端整页重绘
 
-数据与规则都在 ``users.points``,这里只做请求解析、审计与组装。
+数据与规则在 ``users.points``(胜点)与 ``users.shop``(商品、背包),这里只做请求解析、审计与组装。
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import time
 from aiohttp import web
 
 from ...ops import audit
-from ...users import points, titles, userinfo
+from ...users import points, shop, titles, userinfo
 
 _TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'templates')
 
@@ -38,10 +38,16 @@ def _player(uid: str, **extra) -> dict:
     return {'openid': uid, 'name': userinfo.get_name(uid), 'avatar': userinfo.avatar_url(uid), **extra}
 
 
+def _pack_options() -> dict:
+    """编辑商品时可选的分类与颜色(能上架的才列,见 ``titles.pack_ok``),按预设顺序。"""
+    return {'category': [c['name'] for c in titles.categories() if titles.pack_ok('category', c['name'])],
+            'color': [c['name'] for c in titles.colors() if titles.pack_ok('color', c['name'])]}
+
+
 def _payload() -> dict:
-    """首屏与各接口共用的完整 payload;玩家按胜点从高到低,同分按昵称。"""
-    pts, counts = points.all_points(), points.today_counts()
-    players = [_player(uid, points=v, today=counts.get(uid, 0)) for uid, v in pts.items()]
+    """首屏与各接口共用的完整 payload;玩家是有胜点或背包里有东西的,按胜点从高到低,同分按昵称;商品与物品带 ``shop.describe`` 的字段,``pack_flavors`` 是可选分类此刻的头衔包类型。"""
+    pts, counts, bags, opts = points.all_points(), points.today_counts(), shop.all_backpacks(), _pack_options()
+    players = [_player(uid, points=pts.get(uid, 0), today=counts.get(uid, 0), items=[shop.describe(it) for it in bags.get(uid, [])]) for uid in {**pts, **bags}]
     players.sort(key=lambda p: (-p['points'], not p['name'], p['name'], p['openid']))
     return {
         'config': points.config(),
@@ -50,6 +56,11 @@ def _payload() -> dict:
         'points_max': points.POINTS_MAX,
         'batch_max': points.BATCH_MAX,
         'players': players,
+        'products': [shop.describe(p) for p in shop.products()],
+        'pack_options': opts,
+        'pack_flavors': {name: titles.pack_state('category', name)[0] for name in opts['category']},
+        'colors': {c['name']: c['hex'] for c in titles.colors()},
+        'shop_max': {'products': shop.PRODUCTS_MAX, 'price': shop.PRICE_MAX, 'items': shop.ITEMS_MAX, 'count': shop.COUNT_MAX, 'name': shop.NAME_MAX},
         'query_time': int(time.time()),
     }
 
@@ -138,3 +149,68 @@ async def apply_handler(request) -> 'web.Response':
         audit.record('points', '调整胜点', (f'共 {len(changed)} 人：' if len(changed) > 1 else '') + detail)
     message = f'已调整 {len(changed)} 位玩家的胜点' if changed else '胜点没有变化'
     return web.json_response({'success': True, 'message': message, **_payload()})
+
+
+def _product_label(p: dict) -> str:
+    return f'「{p["name"]} · {p["value"]} · {p["price"]} 胜点」'
+
+
+def _products_diff(before: list, after: list) -> str:
+    """商品审计详情:按名称对比新增 / 下架 / 修改,留下的几件先后变了记「调整排序」。"""
+    b, a = {p['name']: p for p in before}, {p['name']: p for p in after}
+    parts = [_join('上架', [_product_label(p) for n, p in a.items() if n not in b]),
+             _join('下架', [_product_label(p) for n, p in b.items() if n not in a]),
+             _join('修改', [f'{_product_label(b[n])} → {_product_label(p)}' for n, p in a.items() if n in b and b[n] != p])]
+    if [n for n in b if n in a] != [n for n in a if n in b]:
+        parts.append('调整排序')
+    return '；'.join(x for x in parts if x)
+
+
+async def products_handler(request) -> 'web.Response':
+    """``POST /api/ext/lgtbot/points/products`` body ``{products: [{kind, value, name, price}]}`` —— 整份覆盖商店商品,行序即序号;有变化才记审计。"""
+    body = await _json_body(request)
+    if body is None:
+        return _fail('请求体不是 JSON 对象')
+    before = shop.products()
+    err = shop.set_products(body.get('products'))
+    if err:
+        return _fail(err)
+    diff = _products_diff(before, shop.products())
+    if diff:
+        audit.record('points', '编辑商店商品', diff)
+    return web.json_response({'success': True, 'message': '商品已保存' if diff else '商品没有变化', **_payload()})
+
+
+def _backpack_diff(before: list, after: list) -> str:
+    """背包审计详情:新增 / 移除的物品与改了数量的物品。"""
+    key = lambda it: (it['kind'], it['value'], it['name'])
+    b, a = {key(x): x for x in before}, {key(x): x for x in after}
+    count = lambda it: f'「{it["name"]}」' + (f' ×{it["count"]}' if it['count'] > 1 else '')
+    parts = [_join('新增', [count(x) for k, x in a.items() if k not in b]),
+             _join('移除', [count(x) for k, x in b.items() if k not in a]),
+             _join('改数量', [f'「{x["name"]}」 {b[k]["count"]} → {x["count"]}' for k, x in a.items() if k in b and b[k]['count'] != x['count']])]
+    return '；'.join(x for x in parts if x)
+
+
+async def backpack_handler(request) -> 'web.Response':
+    """``POST /api/ext/lgtbot/points/backpack`` body ``{openid, points, items: [{kind, value, name, count}]}`` —— 保存一位玩家的胜点与背包(背包整份覆盖,行序即序号);两样都校验通过才写,有变化才记审计。"""
+    body = await _json_body(request)
+    if body is None:
+        return _fail('请求体不是 JSON 对象')
+    openid, value = str(body.get('openid') or '').strip(), body.get('points')
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= points.POINTS_MAX:
+        return _fail(f'胜点应为 0–{points.POINTS_MAX} 的整数')
+    before = shop.backpack(openid)
+    err = shop.set_backpack(openid, body.get('items'))
+    if err:
+        return _fail(err)
+    diff = _backpack_diff(before, shop.backpack(openid))
+    if diff:
+        audit.record('points', '编辑背包', f'{titles.player_label(openid)}：{diff}')
+    changed, err = points.apply_changes([{'openid': openid, 'op': 'set', 'value': value}])
+    if err:
+        return _fail(err)
+    if changed:
+        c = changed[0]
+        audit.record('points', '调整胜点', f'{titles.player_label(openid)} {c["before"]} → {c["after"]}')
+    return web.json_response({'success': True, 'message': '背包已保存' if diff or changed else '背包没有变化', **_payload()})

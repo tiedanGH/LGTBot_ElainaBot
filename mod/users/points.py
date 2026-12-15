@@ -162,6 +162,36 @@ def today_counts(now: datetime | None = None) -> dict:
         return _counts_unlocked(_day(_config_unlocked()['reset'], now))
 
 
+def balance(openid: str) -> int:
+    with _lock:
+        return _balance(_points.load(), openid)
+
+
+def _save_balance_unlocked(openid: str, value: int) -> None:
+    raw = _points.load()
+    pts = {k: _balance(raw, k) for k in raw}
+    pts[openid] = value
+    _points.save({k: v for k, v in pts.items() if v})
+
+
+def spend(openid: str, amount: int) -> int | None:
+    """商店购买扣胜点:够扣时扣掉并返回剩下的胜点,不够或数额不合法返回 None、不改。"""
+    if _int(amount, 0, POINTS_MAX) is None:
+        return None
+    with _lock:
+        left = _balance(_points.load(), openid) - amount
+        if left < 0:
+            return None
+        _save_balance_unlocked(openid, left)
+    return left
+
+
+def refund(openid: str, amount: int) -> None:
+    """退回 ``spend`` 扣掉的胜点(买到的东西没能放进背包时)。"""
+    with _lock:
+        _save_balance_unlocked(openid, min(_balance(_points.load(), openid) + amount, POINTS_MAX))
+
+
 def apply_changes(rows) -> tuple[list, str | None]:
     """面板调整胜点:``rows`` 每项 ``{openid, op, value}``,``op`` 见 ``OPS``;全部校验通过才一起写盘。
 

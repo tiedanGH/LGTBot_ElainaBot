@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""「胜点」面板接口测试 —— 首屏数据、找玩家、保存配置、调整胜点四条路由与审计。
+"""「胜点商店」面板接口测试 —— 首屏数据、找玩家、保存配置、调整胜点、编辑商品、编辑背包六条路由与审计。
 
 aiohttp 是 webui 的顶层 import,dev 机可能没装 → importorskip 守卫(同 test_webui_pages)。
 """
@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from plugins.LGTBot_ElainaBot.mod.users import points, titles
+from plugins.LGTBot_ElainaBot.mod.users import points, shop, titles
 
 U1 = '0123456789ABCDEF0123456789ABCDEF'
 U2 = 'FEDCBA9876543210FEDCBA9876543210'
@@ -29,8 +29,11 @@ def pp(tmp_path, monkeypatch, audits):
     from plugins.LGTBot_ElainaBot.mod.webui.pages import points as page_points
     for attr, name, kind in (('_points', 'points.json', dict), ('_config', 'config.json', dict), ('_daily', 'daily.json', dict)):
         monkeypatch.setattr(points, attr, titles._JsonFile(str(tmp_path / name), kind))
-    for attr, name, kind in (('_draw', 'draw.json', dict), ('_colors', 'colors.json', list)):
+    for attr, name, kind in (('_draw', 'draw.json', dict), ('_colors', 'colors.json', list), ('_categories', 'categories.json', list), ('_library', 'library.json', list),
+                             ('_limited', 'limited.json', list), ('_sets', 'sets.json', list), ('_players', 'titles.json', dict)):
         monkeypatch.setattr(titles, attr, titles._JsonFile(str(tmp_path / name), kind))
+    for attr, name, kind in (('_products', 'products.json', list), ('_backpacks', 'backpacks.json', dict)):
+        monkeypatch.setattr(shop, attr, titles._JsonFile(str(tmp_path / name), kind))
     monkeypatch.setattr(page_points.userinfo, 'get_name', lambda uid: {U1: '铁蛋'}.get(uid, ''))
     monkeypatch.setattr(page_points.userinfo, 'avatar_url', lambda uid: '')
     monkeypatch.setattr(page_points.userinfo, 'search_users', lambda q, limit=20: [{'openid': U1, 'name': '铁蛋', 'avatar': ''}] if '铁' in q else [])
@@ -103,3 +106,44 @@ def test_payload_sorts_players_and_counts_today(pp):
     data = json.loads(pp.get_data())
     assert data['config'] == points.config()
     assert [(p['openid'], p['points'], p['today']) for p in data['players']] == [(U2, 2, 2), (U1, 1, 1)]
+
+
+def _t(name, color='蓝', category='长期'):
+    return {'name': name, 'color': color, 'category': category}
+
+
+async def test_products_handler_saves_and_audits_changes(pp, audits):
+    """★ 编辑商品:不合法整份拒绝;上架、下架、修改与调整排序写进审计详情,没有变化不记;回来的商品带头衔包类型与能否使用,可选的分类含只有限定头衔的(限定包),颜色不含只有限定头衔的。"""
+    assert titles.set_categories([{'name': '长期'}, {'name': '活动'}, {'name': '典藏'}, {'name': '赛季'}]) is None
+    assert titles.set_library([_t('A'), _t('E', '红', '活动')]) is None
+    assert titles.save_title({'orig': '', 'limited': True, 'name': 'L', 'color': '紫', 'category': '典藏'})[1] is None
+    resp = await pp.products_handler(_Req({'products': [{'kind': 'color', 'value': '紫', 'name': '', 'price': 9}]}))
+    assert resp.status == 400 and audits == [] and shop.products() == []
+    body = _body(await pp.products_handler(_Req({'products': [{'kind': 'category', 'value': '长期', 'name': '', 'price': 30}]})))
+    assert body['success'] and body['message'] == '商品已保存' and body['pack_options'] == {'category': ['长期', '活动', '典藏'], 'color': ['红', '蓝']}
+    assert body['pack_flavors'] == {'长期': 'long', '活动': 'event', '典藏': 'limited'}
+    assert body['products'] == [{'kind': 'category', 'value': '长期', 'name': '长期头衔包', 'price': 30, 'flavor': 'long', 'usable': True}]
+    assert audits == [('points', '编辑商店商品', '上架 「长期头衔包 · 长期 · 30 胜点」')]
+    rows = [{'kind': 'color', 'value': '红', 'name': '', 'price': 50}, {'kind': 'category', 'value': '长期', 'name': '', 'price': 40}]
+    body = _body(await pp.products_handler(_Req({'products': rows})))
+    assert [p['name'] for p in body['products']] == ['红色头衔包', '长期头衔包']
+    assert audits[-1] == ('points', '编辑商店商品', '上架 「红色头衔包 · 红 · 50 胜点」；修改 「长期头衔包 · 长期 · 30 胜点」 → 「长期头衔包 · 长期 · 40 胜点」')
+    body = _body(await pp.products_handler(_Req({'products': rows})))
+    assert body['message'] == '商品没有变化' and len(audits) == 2
+
+
+async def test_backpack_handler_saves_points_and_items_with_audit(pp, audits):
+    """★ 编辑背包:胜点与物品一起保存,物品的新增 / 移除 / 改数量与胜点变化各记一条审计;胜点或物品不合法整份拒绝、什么都不写;只有背包的玩家也会列出。"""
+    pack = {'kind': 'category', 'value': '长期', 'name': '长期头衔包', 'count': 2}
+    for body in ({'openid': U1, 'points': -1, 'items': []}, {'openid': U1, 'points': 5, 'items': [dict(pack, count=0)]}):
+        assert (await pp.backpack_handler(_Req(body))).status == 400
+    assert audits == [] and shop.backpack(U1) == [] and points.balance(U1) == 0
+    body = _body(await pp.backpack_handler(_Req({'openid': U1, 'points': 12, 'items': [pack, {'kind': 'custom', 'value': '', 'name': '徽章', 'count': 1}]})))
+    assert body['success'] and body['message'] == '背包已保存'
+    assert audits == [('points', '编辑背包', f'铁蛋 ({U1})：新增 「长期头衔包」 ×2、「徽章」'), ('points', '调整胜点', f'铁蛋 ({U1}) 0 → 12')]
+    body = _body(await pp.backpack_handler(_Req({'openid': U2, 'points': 0, 'items': [{'kind': 'custom', 'value': '', 'name': '钥匙', 'count': 3}]})))
+    assert [(p['openid'], p['points'], [it['name'] for it in p['items']]) for p in body['players']] == [(U1, 12, ['长期头衔包', '徽章']), (U2, 0, ['钥匙'])]
+    audits.clear()
+    body = _body(await pp.backpack_handler(_Req({'openid': U1, 'points': 12, 'items': [dict(pack, count=5)]})))
+    assert audits == [('points', '编辑背包', f'铁蛋 ({U1})：移除 「徽章」；改数量 「长期头衔包」 2 → 5')]
+    assert _body(await pp.backpack_handler(_Req({'openid': U1, 'points': 12, 'items': [dict(pack, count=5)]})))['message'] == '背包没有变化'

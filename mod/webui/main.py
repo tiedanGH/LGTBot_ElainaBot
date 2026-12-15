@@ -214,16 +214,20 @@ _SCHEDULE_ROUTES = (
     ('POST', _SCHEDULE_SUB_ROUTE, page_schedule.subscription_handler),
     ('POST', _SCHEDULE_AT_ALL_ROUTE, page_schedule.at_all_cancel_handler),
 )
-# 胜点:刷新、找玩家、保存配置、调整胜点
+# 胜点商店:刷新、找玩家、保存配置、调整胜点、保存商品、保存背包
 _POINTS_LIST_ROUTE   = '/api/ext/lgtbot/points/list'
 _POINTS_SEARCH_ROUTE = '/api/ext/lgtbot/points/search'
 _POINTS_CONFIG_ROUTE = '/api/ext/lgtbot/points/config'
 _POINTS_APPLY_ROUTE  = '/api/ext/lgtbot/points/apply'
+_POINTS_PRODUCTS_ROUTE = '/api/ext/lgtbot/points/products'
+_POINTS_BACKPACK_ROUTE = '/api/ext/lgtbot/points/backpack'
 _POINTS_ROUTES = (
     ('GET', _POINTS_LIST_ROUTE, page_points.list_handler),
     ('GET', _POINTS_SEARCH_ROUTE, page_points.search_handler),
     ('POST', _POINTS_CONFIG_ROUTE, page_points.config_handler),
     ('POST', _POINTS_APPLY_ROUTE, page_points.apply_handler),
+    ('POST', _POINTS_PRODUCTS_ROUTE, page_points.products_handler),
+    ('POST', _POINTS_BACKPACK_ROUTE, page_points.backpack_handler),
 )
 # 页面设置(右上角齿轮):保存顶部隐藏的标签
 _SETTINGS_ROUTE = '/api/ext/lgtbot/settings'
@@ -437,7 +441,9 @@ def _render_html() -> str:
                      .replace('__POINTS_LIST_ROUTE__', _POINTS_LIST_ROUTE)
                      .replace('__POINTS_SEARCH_ROUTE__', _POINTS_SEARCH_ROUTE)
                      .replace('__POINTS_CONFIG_ROUTE__', _POINTS_CONFIG_ROUTE)
-                     .replace('__POINTS_APPLY_ROUTE__', _POINTS_APPLY_ROUTE))
+                     .replace('__POINTS_APPLY_ROUTE__', _POINTS_APPLY_ROUTE)
+                     .replace('__POINTS_PRODUCTS_ROUTE__', _POINTS_PRODUCTS_ROUTE)
+                     .replace('__POINTS_BACKPACK_ROUTE__', _POINTS_BACKPACK_ROUTE))
             .replace('__SCHEDULE_JS__', page_schedule.TAB_JS
                      .replace('__SCHEDULE_LIST_ROUTE__', _SCHEDULE_LIST_ROUTE)
                      .replace('__SCHEDULE_SYSTEM_ROUTE__', _SCHEDULE_SYSTEM_ROUTE)

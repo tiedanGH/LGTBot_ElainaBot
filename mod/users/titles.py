@@ -1194,16 +1194,91 @@ def draw(openid: str, rng=None) -> dict | None:
 
 def _draw_once_unlocked(openid: str, cfg: dict, rng, remaining: int) -> dict:
     """获取一次(调用方持锁、已占好今日次数),``remaining`` 是这一局之后的今日剩余次数。"""
-    res = {'remaining': remaining, 'hit': False, 'titles': [], 'dup': False, 'group': None, 'complete': False}
     if rng.random() * 100 >= cfg['chance']:
-        return res
-    res['hit'] = True
+        return {'remaining': remaining, 'hit': False, 'titles': [], 'dup': False, 'group': None, 'complete': False}
+    return dict(_grant_unlocked(openid, cfg, rng), remaining=remaining)
+
+
+PACK_KINDS = {'category': '分类', 'color': '颜色'}
+# 头衔包此刻的类型,随头衔库与限定库实时变化
+PACK_FLAVORS = {'long': '长期头衔包', 'event': '活动头衔包', 'limited': '限定头衔包', 'color': '颜色头衔包'}
+
+
+def _unit(t: dict) -> dict:
+    return {'kind': 'title', 'name': t['name'], 'titles': [t['name']], 'color': t['color'], 'category': t['category']}
+
+
+def _pack_unlocked(kind: str, value: str) -> tuple:
+    """头衔包此刻的 ``(类型, 能开出的抽取单位, 头衔表, 获取配置)``(调用方持锁)。
+
+    颜色包与分类里有库内头衔的分类包只开头衔库里的:颜色包按活动头衔概率选池,分类包按颜色概率选;长期分类是 long,其余分类是 event。
+    分类里只有限定头衔时是 limited,在该分类的限定头衔里均匀随机;范围里一个头衔都没有时单位为空。
+    """
+    cfg = _draw_config_unlocked()
     lib = _library_unlocked()
     by_name = {t['name']: t for t in lib}
+    units = _draw_units(lib, _sets_unlocked(by_name))
+    if kind == 'color':
+        return 'color', [u for u in units if u['color'] == value], by_name, dict(cfg, colors=[{'color': value, 'percent': 100}])
+    flavor = 'long' if value == LONG_CATEGORY else 'event'
+    units = [u for u in units if u['category'] == value]
+    if units:
+        return flavor, units, by_name, cfg
+    lim = [t for t in _limited_unlocked(set(by_name)) if t['category'] == value]
+    if not lim:
+        return flavor, [], by_name, cfg
+    # 每种颜色按它有几个头衔加权,颜色里再随机一个,合起来每个限定头衔机会相等
+    weight: dict = {}
+    for t in lim:
+        weight[t['color']] = weight.get(t['color'], 0) + 1
+    return 'limited', [_unit(t) for t in lim], {t['name']: t for t in lim}, dict(cfg, colors=[{'color': c, 'percent': n} for c, n in weight.items()])
+
+
+def _pack_usable(units: list, cfg: dict) -> bool:
+    """配置外的颜色不参与,剩下还有单位才开得出。"""
+    weighted = {c['color'] for c in cfg['colors']}
+    return any(u['color'] in weighted for u in units)
+
+
+def pack_ok(kind: str, value: str) -> bool:
+    """能不能上架这种头衔包:颜色包要头衔库里有这个颜色的头衔(只有限定头衔不算),分类包要这个分类下有头衔(只有限定头衔时是限定包)。"""
+    if kind not in PACK_KINDS:
+        return False
+    with _lock:
+        return bool(_pack_unlocked(kind, value)[1])
+
+
+def pack_state(kind: str, value: str) -> tuple[str, bool]:
+    """头衔包此刻的类型(``PACK_FLAVORS`` 的键)与能不能开出头衔。"""
+    with _lock:
+        flavor, units, _catalog, cfg = _pack_unlocked(kind, value)
+    return flavor, _pack_usable(units, cfg)
+
+
+def open_pack(openid: str, kind: str, value: str, rng=None) -> dict | None:
+    """打开头衔包发一个头衔,范围与类型见 ``_pack_unlocked``:只有限定包开得出限定头衔;可不可重复随获取配置。
+
+    返回同 ``draw_win`` 的一次结果(没有 ``remaining``,``hit`` 恒为真,另带 ``flavor``),不重复模式下范围内都已获得时 ``complete`` 为真、什么也不发;范围里没有可获得的头衔时返回 None。
+    """
+    rng = rng or _rng
+    with _lock:
+        flavor, units, catalog, cfg = _pack_unlocked(kind, value)
+        if not _pack_usable(units, cfg):
+            return None
+        return dict(_grant_unlocked(openid, cfg, rng, units, catalog), flavor=flavor)
+
+
+def _grant_unlocked(openid: str, cfg: dict, rng, units: list | None = None, by_name: dict | None = None) -> dict:
+    """按获取配置选一个抽取单位发给玩家(调用方持锁);``units`` / ``by_name`` 不给时是整个头衔库,头衔包给它的范围。选不到时 ``complete`` 为真、什么也不发。"""
+    res = {'hit': True, 'titles': [], 'dup': False, 'group': None, 'complete': False}
+    if units is None:
+        lib = _library_unlocked()
+        by_name = {t['name']: t for t in lib}
+        units = _draw_units(lib, _sets_unlocked(by_name))
     data = dict(_players.load())
     rec = _clean_record(data.get(openid)) or {'titles': [], 'equipped': []}
     counts = {t['name']: _count(t) for t in rec['titles']}
-    unit = _pick_unit(_draw_units(lib, _sets_unlocked(by_name)), set(counts), cfg, rng)
+    unit = _pick_unit(units, set(counts), cfg, rng)
     if unit is None:
         res['complete'] = True
         return res

@@ -1,18 +1,19 @@
 /* ──── 胜点商店 tab ────
- * 玩家胜点(筛选 / 行内编辑 / 勾选后加入批量调整),获取配置与批量调整两个弹窗;改动接口都回完整 payload,整页重绘。
+ * 上方商店(商品格子、编辑商品弹窗),下方玩家背包(卡片写胜点与背包物品,编辑背包弹窗;筛选、勾选后加入批量调整),另有获取配置与批量调整两个弹窗;改动接口都回完整 payload,整页重绘。
  * escapeHtml / statusHtml / TOKEN_QS / OPENID_RE / dashConfirm / setBtnBusy 由 main.js 提供。 */
 
 const POINTS_LIST_ROUTE = '__POINTS_LIST_ROUTE__';
 const POINTS_SEARCH_ROUTE = '__POINTS_SEARCH_ROUTE__';
 const POINTS_CONFIG_ROUTE = '__POINTS_CONFIG_ROUTE__';
 const POINTS_APPLY_ROUTE = '__POINTS_APPLY_ROUTE__';
+const POINTS_PRODUCTS_ROUTE = '__POINTS_PRODUCTS_ROUTE__';
+const POINTS_BACKPACK_ROUTE = '__POINTS_BACKPACK_ROUTE__';
 /* 玩家表一次最多画这么多行,其余靠筛选找 */
 const POINTS_ROWS_SHOWN = 500;
 const POINTS_OPS = {add: '增加', sub: '减少', set: '设为'};
 
 let pointsData = null;
 let pointsChecked = new Set();
-let pointsEditing = null;
 /* 获取配置弹窗的草稿 {reset, values, groups, dirty, msg};null 为关闭 */
 let pointsConfigEdit = null;
 /* 批量调整弹窗:开关、各行 {openid, name, avatar, points, op, value}、统一操作的输入 */
@@ -62,12 +63,14 @@ function pointsApplyData(d) {
   pointsData = d;
   const current = new Map(d.players.map(p => [p.openid, p.points]));
   pointsChecked = new Set([...pointsChecked].filter(id => current.has(id)));
-  if (pointsEditing && !current.has(pointsEditing)) pointsEditing = null;
   /* 批量行里的「当前」跟着最新数据走,没有胜点的就是 0 */
   pointsBatch.forEach(r => { r.points = current.get(r.openid) || 0; });
   pointsRenderSummary();
+  shopRenderProducts();
   pointsRenderPlayers();
   if (pointsBatchOpen) pointsRenderBatch();
+  shopRenderEdit();
+  bagRenderEdit();
 }
 
 async function pointsRefresh(btn) {
@@ -113,26 +116,22 @@ function pointsRenderSummary() {
 
 // ──── 玩家胜点 ────
 
-/* 编辑时输入框与保存 / 取消另起一行,不挤占昵称 */
+/* 上面一行勾选、玩家、胜点与编辑,下面一行行排背包物品;不能使用的物品虚线框 */
 function pointsPlayerCard(p) {
   const id = escapeHtml(p.openid);
-  const editing = pointsEditing === p.openid;
   const checked = pointsChecked.has(p.openid);
   const stat = '<div class="points-stat"><div><span class="points-stat-label">胜点</span><span class="points-val">' + escapeHtml(String(p.points)) + '</span></div>' +
     '<div class="points-today">今日第一 ' + escapeHtml(String(p.today || 0)) + ' 次</div></div>';
-  const tail = editing
-    ? '<div class="points-card-edit"><input class="pcfg-input points-value" type="number" min="0" step="1" data-edit="' + id + '" value="' + escapeHtml(String(p.points)) + '">' +
-      '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="edit-save" data-id="' + id + '"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
-      '<button class="dash-btn dash-btn-small" type="button" data-act="edit-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button></div>'
-    : '<button class="dash-btn dash-btn-small" type="button" data-act="edit" data-id="' + id + '"><svg class="ui-icon btn-icon"><use href="#i-edit"/></svg><span class="btn-label">编辑</span></button>';
-  return '<div class="points-card' + (checked ? ' checked' : '') + (editing ? ' editing' : '') + '">' +
-    '<input class="points-card-check" type="checkbox" data-act="check" data-id="' + id + '"' + (checked ? ' checked' : '') + '>' +
-    pointsWho(p) + stat + tail + '</div>';
+  const items = p.items || [];
+  return '<div class="points-card' + (checked ? ' checked' : '') + '"><div class="points-card-head">' +
+    '<input class="points-card-check" type="checkbox" data-act="check" data-id="' + id + '"' + (checked ? ' checked' : '') + '>' + pointsWho(p) + stat +
+    '<button class="dash-btn dash-btn-small" type="button" data-act="bag-edit" data-id="' + id + '"><svg class="ui-icon btn-icon"><use href="#i-edit"/></svg><span class="btn-label">编辑</span></button></div>' +
+    '<div class="bag-chips">' + (items.length ? items.map(bagChip).join('') : '<span class="bag-empty">背包是空的</span>') + '</div></div>';
 }
 
 function pointsShownPlayers() {
   const q = (document.getElementById('points-filter').value || '').trim().toLowerCase();
-  return pointsData.players.filter(p => !q || (p.name || '').toLowerCase().includes(q) || p.openid.toLowerCase().includes(q));
+  return pointsData.players.filter(p => !q || (p.name || '').toLowerCase().includes(q) || p.openid.toLowerCase().includes(q) || (p.items || []).some(it => it.name.toLowerCase().includes(q)));
 }
 
 function pointsRenderPlayers() {
@@ -144,31 +143,13 @@ function pointsRenderPlayers() {
   box.innerHTML = shown.length
     ? '<div class="points-grid">' + shown.map(pointsPlayerCard).join('') + '</div>' +
       (list.length > shown.length ? '<div class="points-more">共 ' + list.length + ' 位玩家，只显示前 ' + shown.length + ' 位，其余请筛选查找</div>' : '')
-    : '<div class="points-empty">' + (all.length ? '没有匹配的玩家' : '还没有玩家获得胜点') + '</div>';
+    : '<div class="points-empty">' + (all.length ? '没有匹配的玩家' : '还没有玩家有胜点或背包物品') + '</div>';
   const checkAll = document.querySelector('#tab-points [data-act="check-all"]');
   checkAll.disabled = !shown.length;
   checkAll.checked = shown.length > 0 && shown.every(p => pointsChecked.has(p.openid));
   const btn = document.querySelector('#tab-points [data-act="batch-checked"]');
   btn.disabled = !pointsChecked.size;
   setBtnIcon(btn, '#i-plus', pointsChecked.size ? '加入批量调整（' + pointsChecked.size + '）' : '加入批量调整');
-}
-
-async function pointsEditSave(openid, btn) {
-  const p = pointsData.players.find(x => x.openid === openid);
-  const input = [...document.querySelectorAll('#points-players [data-edit]')].find(el => el.dataset.edit === openid);
-  const raw = input ? input.value.trim() : '';
-  if (!p || !/^\d+$/.test(raw)) {
-    pointsShowMsg('points-msg', '胜点应为不小于 0 的整数', 'err');
-    return;
-  }
-  const value = Number(raw);
-  if (value === p.points) {
-    pointsEditing = null;
-    pointsRenderPlayers();
-    return;
-  }
-  if (!await dashConfirm('确认修改胜点？\n\n' + pointsLabel(p) + '：' + p.points + ' → ' + value, {level: 'warn', okText: '修改'})) return;
-  await pointsSubmit([{openid, op: 'set', value}], btn, 'points-msg', () => { pointsEditing = null; });
 }
 
 // ──── 获取配置弹窗 ────
@@ -499,6 +480,415 @@ async function pointsOnBatchClick(ev) {
   }
 }
 
+// ──── 商品图标:几何与机器人图片里的一致(users/shop_image.py) ────
+
+const SHOP_KINDS = {category: '分类头衔包', color: '颜色头衔包'};
+/* 头衔包此刻的类型(后端 shop.describe 附上的 flavor),随头衔库与限定库实时变化 */
+const SHOP_FLAVORS = {long: '长期头衔包', event: '活动头衔包', limited: '限定头衔包', color: '颜色头衔包'};
+/* 分类包三张卡片的颜色:前、左后、右后,取头衔颜色的默认值(从左到右:长期紫蓝粉、活动蓝粉红、限定黄红橙) */
+const SHOP_FAN = {
+  long: ['#2980B9', '#8E44AD', '#E84393'],
+  event: ['#E84393', '#2980B9', '#E74C3C'],
+  limited: ['#E74C3C', '#F1C40F', '#FF8C00'],
+};
+
+function shopRgb(hex) {
+  const m = /^#?([0-9a-fA-F]{6})$/.exec(String(hex || ''));
+  const n = m ? parseInt(m[1], 16) : 0x808080;
+  return [n >> 16 & 255, n >> 8 & 255, n & 255];
+}
+
+function shopMix(hex, to, k) {
+  const a = shopRgb(hex), b = shopRgb(to);
+  return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * k).toString(16).padStart(2, '0')).join('');
+}
+
+function shopLuma(hex) {
+  const c = shopRgb(hex);
+  return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+}
+
+/* 卡片上问号的颜色:亮底用深色,暗底用白色 */
+function shopOn(hex) {
+  return shopLuma(hex) > 160 ? '#1F2433' : '#FFFFFF';
+}
+
+/* 草稿行的类型:颜色包恒为 color,分类包查后端给的 pack_flavors,查不到沿用原来的 */
+function shopFlavor(r) {
+  if (r.kind === 'color') return 'color';
+  if (r.kind !== 'category') return '';
+  return ((pointsData && pointsData.pack_flavors) || {})[r.value] || r.flavor || 'event';
+}
+
+/* 粗问号,h 是字高,几何与机器人图片一致(shop_image._qmark_path):圆弧钩子、斜向中线的竖笔、圆点;角度同 PIL(逆时针为正,负的向右偏),SVG 里取反 */
+function shopQmark(cx, cy, h, rot, fill) {
+  const r = 0.24 * h, oy = cy - 0.195 * h;
+  const at = a => (cx + r * Math.cos(a * Math.PI / 180)).toFixed(2) + ' ' + (oy + r * Math.sin(a * Math.PI / 180)).toFixed(2);
+  return '<g transform="rotate(' + (-rot) + ' ' + cx + ' ' + cy + ')">' +
+    '<path d="M' + at(170) + ' A' + r.toFixed(2) + ' ' + r.toFixed(2) + ' 0 1 1 ' + at(410) + ' L' + cx + ' ' + (cy + 0.08 * h).toFixed(2) + ' L' + cx + ' ' + (cy + 0.14 * h).toFixed(2) +
+    '" fill="none" stroke="' + fill + '" stroke-width="' + (0.22 * h).toFixed(2) + '" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<circle cx="' + cx + '" cy="' + (cy + 0.42 * h).toFixed(2) + '" r="' + (0.115 * h).toFixed(2) + '" fill="' + fill + '"/></g>';
+}
+
+/* 一张白边圆角卡片,绕底部中点转 angle 度(逆时针为正,同 PIL) */
+function shopCard(x, y, w, h, fill, marks, angle, shadow) {
+  let s = '<g' + (angle ? ' transform="rotate(' + (-angle) + ' 50 98)"' : '') + '>';
+  if (shadow) s += '<rect x="' + (x + 3) + '" y="' + (y + 3) + '" width="' + w + '" height="' + h + '" rx="8" fill="#000000" fill-opacity="0.18"/>';
+  s += '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="8" fill="' + fill + '" stroke="#FFFFFF" stroke-width="3"/>';
+  return s + marks.map(m => shopQmark(...m)).join('') + '</g>';
+}
+
+/* 分类包三张散开的卡片,颜色包一张该颜色的卡片,自定义与认不出的物品画灰色问号方块;颜色先规整成 #rrggbb,数据里的颜色不原样拼进 SVG */
+function shopIconSvg(item, size) {
+  const flavor = item.flavor !== undefined ? item.flavor : shopFlavor(item);
+  let s = '<svg class="shop-icon" viewBox="0 0 100 100" width="' + size + '" height="' + size + '" aria-hidden="true">';
+  if (SHOP_FAN[flavor]) {
+    const [front, left, right] = SHOP_FAN[flavor];
+    const mark = shopOn(front);
+    s += shopCard(27, 15, 46, 65, left, [[50, 32, 16, 14, shopOn(left)]], 20) +
+      shopCard(27, 15, 46, 65, right, [[50, 32, 16, -18, shopOn(right)]], -20) +
+      shopCard(27, 15, 46, 65, front, [[50, 49, 40, -12, mark], [64, 23, 12, 18, shopMix(front, mark, 0.6)]], 0, true);
+  } else if (flavor === 'color') {
+    const c = shopMix(((pointsData && pointsData.colors) || {})[item.value] || '#808080', '#000000', 0);
+    const mark = shopOn(c);
+    s += shopCard(27, 14, 46, 68, c, [[49, 49, 40, -12, mark], [64, 23, 12, 18, shopMix(c, mark, 0.6)]], 0, true);
+  } else {
+    s += '<rect x="22" y="22" width="62" height="62" rx="15" fill="#000000" fill-opacity="0.18"/>' +
+      '<rect x="19" y="19" width="62" height="62" rx="15" fill="#9CA3AF" stroke="#FFFFFF" stroke-width="3"/>' + shopQmark(50, 50, 40, 0, '#FFFFFF');
+  }
+  return s + '</svg>';
+}
+
+/* 物品此刻的类型名;头衔包没有可获得的头衔时是「无法使用」,自定义与认不出的是「不可使用」 */
+function shopStateLabel(it) {
+  if (it.usable) return SHOP_FLAVORS[it.flavor] || SHOP_KINDS[it.kind] || '';
+  return it.flavor ? '无法使用' : '不可使用';
+}
+
+// ──── 商店:商品格子 ────
+
+function shopRenderProducts() {
+  const list = pointsData.products || [];
+  document.getElementById('shop-product-count').textContent = String(list.length);
+  document.getElementById('shop-products').innerHTML = list.length
+    ? '<div class="shop-grid">' + list.map((p, i) => '<div class="shop-tile' + (p.usable ? '' : ' unusable') + '"><span class="shop-index">' + (i + 1) + '</span>' + shopIconSvg(p, 64) +
+      '<div class="shop-name">' + escapeHtml(p.name) + '</div><div class="shop-price">' + escapeHtml(String(p.price)) + ' 胜点</div>' +
+      '<div class="shop-scope">' + escapeHtml(SHOP_FLAVORS[p.flavor] || SHOP_KINDS[p.kind] || '') + ' · ' + escapeHtml(p.value) + (p.usable ? '' : ' · <span class="shop-off">无法使用</span>') + '</div></div>').join('') + '</div>'
+    : '<div class="points-empty">商店里还没有商品，点「编辑商品」上架头衔包</div>';
+}
+
+// ──── 编辑商品弹窗:上架、修改、下架,拖动排序 ────
+
+/* 商品草稿 {rows: [{kind, value, name, price}], dirty, msg};名称空着保存时用默认名;价格存输入框原文;null 为关闭 */
+let shopEdit = null;
+
+function shopDefaultName(r) {
+  return r.value ? (r.kind === 'color' ? r.value + '色头衔包' : r.value + '头衔包') : '';
+}
+
+function shopOpenEdit() {
+  shopEdit = {rows: (pointsData.products || []).map(p => ({kind: p.kind, value: p.value, name: p.name, price: String(p.price), flavor: p.flavor})), dirty: false, msg: null};
+  shopRenderEdit();
+}
+
+async function shopCloseEdit() {
+  if (shopEdit && shopEdit.dirty && !await dashConfirm('商品还没有保存，确定放弃修改？', {level: 'warn', okText: '放弃修改'})) return;
+  shopEdit = null;
+  shopRenderEdit();
+}
+
+/* 可选的分类 / 颜色只列能上架的;已上架但已经选不了的保留在最前,保存时由后端拦下 */
+function shopValueSelect(r) {
+  const opts = ((pointsData.pack_options || {})[r.kind] || []).slice();
+  if (r.value && !opts.includes(r.value)) opts.unshift(r.value);
+  return '<select class="pcfg-input shop-edit-value" data-field="value">' + (opts.length ? '' : '<option value="">没有可选的' + (r.kind === 'color' ? '颜色' : '分类') + '</option>') +
+    opts.map(v => '<option value="' + escapeHtml(v) + '"' + (v === r.value ? ' selected' : '') + '>' + escapeHtml(v) + '</option>').join('') + '</select>';
+}
+
+function shopRenderEdit() {
+  const backdrop = document.getElementById('shop-edit-backdrop');
+  const box = document.getElementById('shop-edit');
+  const e = shopEdit;
+  backdrop.hidden = !e;
+  if (!e) {
+    box.innerHTML = '';
+    return;
+  }
+  const max = pointsData.shop_max || {};
+  const rows = e.rows.map((r, i) => '<div class="sort-row shop-edit-row" data-row="' + i + '">' + sortGrip() + shopIconSvg({kind: r.kind, value: r.value, flavor: shopFlavor(r)}, 30) +
+    '<select class="pcfg-input shop-edit-kind" data-field="kind">' +
+      Object.entries(SHOP_KINDS).map(([k, label]) => '<option value="' + k + '"' + (k === r.kind ? ' selected' : '') + '>' + label + '</option>').join('') + '</select>' +
+    shopValueSelect(r) +
+    '<input class="pcfg-input shop-edit-name" type="text" data-field="name" maxlength="' + escapeHtml(String(max.name || 12)) + '" placeholder="' + escapeHtml(shopDefaultName(r)) + '" value="' + escapeHtml(r.name) + '" autocomplete="off">' +
+    '<span class="shop-edit-price"><input class="pcfg-input" type="number" min="1" step="1" data-field="price" value="' + escapeHtml(r.price) + '"><span>胜点</span></span>' +
+    '<button class="dash-btn dash-btn-small shop-row-del" type="button" data-act="shop-del" title="下架"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg></button></div>').join('');
+  const opts = pointsData.pack_options || {};
+  const canAdd = (opts.category || []).length || (opts.color || []).length;
+  const full = e.rows.length >= (max.products || 50);
+  const msg = e.msg || ['', 'info'];
+  renderKeepScroll(box, pointsModalHead('编辑商品', 'shop-cancel') +
+    '<div class="points-modal-body">' +
+      '<p class="points-hint">拖动左侧把手排序，序号即购买时的序号。只有限定头衔的分类是限定包，只有限定头衔的颜色不能上架</p>' +
+      (rows ? '<div class="sort-list">' + rows + '</div>' : '<div class="points-empty">还没有商品</div>') +
+      '<div><button class="dash-btn dash-btn-small" type="button" data-act="shop-add"' + (!canAdd ? ' disabled title="头衔库里还没有头衔"' : full ? ' disabled title="商品已达上限"' : '') + '>' +
+        '<svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">上架商品</span></button></div>' +
+    '</div>' +
+    '<div class="points-modal-foot">' +
+      '<span id="shop-edit-msg" class="points-msg dash-msg-' + msg[1] + '">' + statusHtml(msg[0], msg[1]) + '</span>' +
+      '<button class="dash-btn dash-btn-small" type="button" data-act="shop-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
+      '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="shop-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
+    '</div>', '.points-modal-body');
+}
+
+function shopEditMsg(text, kind) {
+  shopEdit.msg = [text, kind];
+  pointsShowMsg('shop-edit-msg', text, kind);
+}
+
+async function shopSaveEdit(btn) {
+  const e = shopEdit;
+  const rows = [];
+  for (const [i, r] of e.rows.entries()) {
+    if (!r.value) {
+      shopEditMsg('第 ' + (i + 1) + ' 个商品还没有选' + (r.kind === 'color' ? '颜色' : '分类'), 'err');
+      return;
+    }
+    if (!/^\d+$/.test(r.price.trim()) || Number(r.price) < 1) {
+      shopEditMsg('第 ' + (i + 1) + ' 个商品的价格应为正整数', 'err');
+      return;
+    }
+    rows.push({kind: r.kind, value: r.value, name: r.name.trim(), price: Number(r.price)});
+  }
+  setBtnBusy(btn, '保存中……');
+  try {
+    const data = await pointsPost(POINTS_PRODUCTS_ROUTE, {products: rows});
+    if (!data.success) {
+      shopEditMsg(data.message || '保存失败', 'err');
+      return;
+    }
+    shopEdit = null;
+    pointsApplyData(data);
+    pointsShowMsg('shop-msg', data.message, 'ok');
+  } catch (err) {
+    shopEditMsg('请求失败：' + err.message, 'err');
+  } finally {
+    clearBtnBusy(btn);
+  }
+}
+
+async function shopOnEditClick(ev) {
+  const el = ev.target.closest('[data-act]');
+  const e = shopEdit;
+  if (!el || el.disabled || !e) return;
+  if (el.dataset.act === 'shop-add') {
+    const opts = pointsData.pack_options || {};
+    const kind = (opts.category || []).length ? 'category' : 'color';
+    e.rows.push({kind, value: (opts[kind] || [])[0] || '', name: '', price: '10'});
+    e.dirty = true;
+    shopRenderEdit();
+  } else if (el.dataset.act === 'shop-del') {
+    e.rows.splice(+el.closest('.sort-row').dataset.row, 1);
+    e.dirty = true;
+    shopRenderEdit();
+  } else if (el.dataset.act === 'shop-cancel') {
+    await shopCloseEdit();
+  } else if (el.dataset.act === 'shop-save') {
+    await shopSaveEdit(el);
+  }
+}
+
+/* 名称与价格只改草稿;换了类型或范围就重绘,名称还是原来的默认名时跟着换成新的默认名 */
+function shopOnEditInput(ev) {
+  const e = shopEdit;
+  const t = ev.target;
+  const row = t.closest('.sort-row');
+  if (!e || !row || !t.dataset.field) return;
+  const r = e.rows[+row.dataset.row];
+  e.dirty = true;
+  if (t.dataset.field === 'name' || t.dataset.field === 'price') {
+    r[t.dataset.field] = t.value;
+    return;
+  }
+  if (ev.type !== 'change') return;
+  const oldDefault = shopDefaultName(r);
+  if (t.dataset.field === 'kind') {
+    r.kind = t.value;
+    r.value = ((pointsData.pack_options || {})[r.kind] || [])[0] || '';
+  } else {
+    r.value = t.value;
+  }
+  if (r.name.trim() === oldDefault) r.name = '';
+  shopRenderEdit();
+}
+
+// ──── 编辑背包弹窗:胜点、物品数量与排序,添加商店里的商品或自定义物品 ────
+
+/* 背包草稿 {openid, name, avatar, today, points, items: [{kind, value, name, count}], pick, custom, addCount, dirty, msg};数值存输入框原文;null 为关闭 */
+let bagEdit = null;
+
+function bagChip(it) {
+  return '<span class="bag-chip' + (it.usable ? '' : ' unusable') + '" title="' + escapeHtml(shopStateLabel(it)) + '">' + shopIconSvg(it, 18) +
+    '<span class="bag-chip-name">' + escapeHtml(it.name) + '</span>' + (it.count > 1 ? '<span class="bag-chip-n">×' + escapeHtml(String(it.count)) + '</span>' : '') + '</span>';
+}
+
+function bagOpenEdit(openid) {
+  const p = pointsData.players.find(x => x.openid === openid);
+  if (!p) return;
+  bagEdit = {openid, name: p.name, avatar: p.avatar, today: p.today, points: String(p.points), items: (p.items || []).map(it => Object.assign({}, it, {count: String(it.count)})),
+             pick: (pointsData.products || []).length ? '0' : 'custom', custom: '', addCount: '1', dirty: false, msg: null};
+  bagRenderEdit();
+}
+
+async function bagCloseEdit() {
+  if (bagEdit && bagEdit.dirty && !await dashConfirm('背包还没有保存，确定放弃修改？', {level: 'warn', okText: '放弃修改'})) return;
+  bagEdit = null;
+  bagRenderEdit();
+}
+
+function bagRenderEdit() {
+  const backdrop = document.getElementById('bag-edit-backdrop');
+  const box = document.getElementById('bag-edit');
+  const e = bagEdit;
+  backdrop.hidden = !e;
+  if (!e) {
+    box.innerHTML = '';
+    return;
+  }
+  const max = pointsData.shop_max || {};
+  const rows = e.items.map((it, i) => '<div class="sort-row bag-edit-row" data-row="' + i + '">' + sortGrip() + shopIconSvg(it, 30) +
+    (it.kind === 'custom'
+      ? '<input class="pcfg-input bag-edit-name" type="text" data-field="name" maxlength="' + escapeHtml(String(max.name || 12)) + '" value="' + escapeHtml(it.name) + '" autocomplete="off">'
+      : '<span class="bag-edit-name">' + escapeHtml(it.name) + '</span>') +
+    '<span class="bag-edit-kind">' + escapeHtml(shopStateLabel(it)) + '</span>' +
+    '<span class="bag-edit-count">×<input class="pcfg-input" type="number" min="1" step="1" data-field="count" value="' + escapeHtml(it.count) + '"></span>' +
+    '<button class="dash-btn dash-btn-small shop-row-del" type="button" data-act="bag-del" title="移除"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg></button></div>').join('');
+  const picks = (pointsData.products || []).map((p, i) => '<option value="' + i + '"' + (e.pick === String(i) ? ' selected' : '') + '>' + escapeHtml(p.name) + '</option>').join('') +
+    '<option value="custom"' + (e.pick === 'custom' ? ' selected' : '') + '>自定义物品（不可使用）</option>';
+  const msg = e.msg || ['', 'info'];
+  renderKeepScroll(box, pointsModalHead('编辑背包', 'bag-cancel') +
+    '<div class="points-modal-body">' +
+      '<div class="bag-edit-who">' + pointsWho(e) + '<span class="bag-edit-points">胜点<input class="pcfg-input points-value" type="number" min="0" step="1" data-field="points" value="' + escapeHtml(e.points) + '"></span>' +
+        '<span class="points-today">今日第一 ' + escapeHtml(String(e.today || 0)) + ' 次</span></div>' +
+      '<p class="points-hint">拖动左侧把手排序，序号即使用时的序号；头衔包有可获得的头衔时才能使用，自定义物品不能使用</p>' +
+      (rows ? '<div class="sort-list">' + rows + '</div>' : '<div class="points-empty">背包是空的</div>') +
+      '<div class="bag-add"><select class="pcfg-input" data-field="pick">' + picks + '</select>' +
+        (e.pick === 'custom' ? '<input class="pcfg-input bag-add-name" type="text" data-field="custom" maxlength="' + escapeHtml(String(max.name || 12)) + '" placeholder="物品名称" value="' + escapeHtml(e.custom) + '" autocomplete="off">' : '') +
+        '<span class="bag-edit-count">×<input class="pcfg-input" type="number" min="1" step="1" data-field="addCount" value="' + escapeHtml(e.addCount) + '"></span>' +
+        '<button class="dash-btn dash-btn-small" type="button" data-act="bag-add"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">放入背包</span></button></div>' +
+    '</div>' +
+    '<div class="points-modal-foot">' +
+      '<span id="bag-edit-msg" class="points-msg dash-msg-' + msg[1] + '">' + statusHtml(msg[0], msg[1]) + '</span>' +
+      '<button class="dash-btn dash-btn-small" type="button" data-act="bag-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
+      '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="bag-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
+    '</div>', '.points-modal-body');
+}
+
+function bagEditMsg(text, kind) {
+  bagEdit.msg = [text, kind];
+  pointsShowMsg('bag-edit-msg', text, kind);
+}
+
+/* 放进背包:同一种物品(类型、范围、名称都一样)加数量,否则排到最后 */
+function bagAdd() {
+  const e = bagEdit;
+  const n = e.addCount.trim();
+  if (!/^\d+$/.test(n) || Number(n) < 1) {
+    bagEditMsg('数量应为正整数', 'err');
+    return;
+  }
+  let item;
+  if (e.pick === 'custom') {
+    if (!e.custom.trim()) {
+      bagEditMsg('请填写物品名称', 'err');
+      return;
+    }
+    item = {kind: 'custom', value: '', name: e.custom.trim(), flavor: '', usable: false};
+  } else {
+    const p = (pointsData.products || [])[+e.pick];
+    if (!p) return;
+    item = {kind: p.kind, value: p.value, name: p.name, flavor: p.flavor, usable: p.usable};
+  }
+  const same = e.items.find(it => it.kind === item.kind && it.value === item.value && it.name === item.name);
+  if (same) same.count = String((Number(same.count) || 0) + Number(n));
+  else e.items.push(Object.assign(item, {count: n}));
+  e.custom = '';
+  e.dirty = true;
+  bagRenderEdit();
+}
+
+async function bagSaveEdit(btn) {
+  const e = bagEdit;
+  if (!/^\d+$/.test(e.points.trim())) {
+    bagEditMsg('胜点应为不小于 0 的整数', 'err');
+    return;
+  }
+  const items = [];
+  for (const [i, it] of e.items.entries()) {
+    if (!/^\d+$/.test(it.count.trim()) || Number(it.count) < 1) {
+      bagEditMsg('第 ' + (i + 1) + ' 个物品的数量应为正整数', 'err');
+      return;
+    }
+    if (!it.name.trim()) {
+      bagEditMsg('第 ' + (i + 1) + ' 个物品还没有名称', 'err');
+      return;
+    }
+    items.push({kind: it.kind, value: it.value || '', name: it.name.trim(), count: Number(it.count)});
+  }
+  setBtnBusy(btn, '保存中……');
+  try {
+    const data = await pointsPost(POINTS_BACKPACK_ROUTE, {openid: e.openid, points: Number(e.points), items});
+    if (!data.success) {
+      bagEditMsg(data.message || '保存失败', 'err');
+      return;
+    }
+    bagEdit = null;
+    pointsApplyData(data);
+    pointsShowMsg('points-msg', data.message, 'ok');
+  } catch (err) {
+    bagEditMsg('请求失败：' + err.message, 'err');
+  } finally {
+    clearBtnBusy(btn);
+  }
+}
+
+async function bagOnEditClick(ev) {
+  const el = ev.target.closest('[data-act]');
+  const e = bagEdit;
+  if (!el || el.disabled || !e) return;
+  if (el.dataset.act === 'bag-add') {
+    bagAdd();
+  } else if (el.dataset.act === 'bag-del') {
+    e.items.splice(+el.closest('.sort-row').dataset.row, 1);
+    e.dirty = true;
+    bagRenderEdit();
+  } else if (el.dataset.act === 'bag-cancel') {
+    await bagCloseEdit();
+  } else if (el.dataset.act === 'bag-save') {
+    await bagSaveEdit(el);
+  }
+}
+
+/* 输入只改草稿;换了要放入的物品才重绘(自定义物品要多一个名称框) */
+function bagOnEditInput(ev) {
+  const e = bagEdit;
+  const t = ev.target;
+  const f = t.dataset.field;
+  if (!e || !f) return;
+  const row = t.closest('.sort-row');
+  if (row) {
+    e.items[+row.dataset.row][f] = t.value;
+    e.dirty = true;
+  } else if (f === 'pick') {
+    if (ev.type === 'change') {
+      e.pick = t.value;
+      bagRenderEdit();
+    }
+  } else {
+    e[f] = t.value;
+    if (f === 'points') e.dirty = true;
+  }
+}
+
 // ──── 玩家列表的事件 ────
 
 async function pointsOnListClick(ev) {
@@ -515,16 +905,8 @@ async function pointsOnListClick(ev) {
   } else if (act === 'check-all') {
     pointsShownPlayers().slice(0, POINTS_ROWS_SHOWN).forEach(p => (el.checked ? pointsChecked.add(p.openid) : pointsChecked.delete(p.openid)));
     pointsRenderPlayers();
-  } else if (act === 'edit') {
-    pointsEditing = el.dataset.id;
-    pointsRenderPlayers();
-    const input = [...document.querySelectorAll('#points-players [data-edit]')].find(i => i.dataset.edit === pointsEditing);
-    if (input) input.focus();
-  } else if (act === 'edit-cancel') {
-    pointsEditing = null;
-    pointsRenderPlayers();
-  } else if (act === 'edit-save') {
-    await pointsEditSave(el.dataset.id, el);
+  } else if (act === 'bag-edit') {
+    bagOpenEdit(el.dataset.id);
   } else if (act === 'batch-checked') {
     const picked = pointsData.players.filter(p => pointsChecked.has(p.openid));
     pointsBatchOpen = true;
@@ -546,16 +928,26 @@ document.addEventListener('DOMContentLoaded', () => {
     console.warn('[points] load failed:', e);
     return;
   }
-  box.querySelector('.dash-section').addEventListener('click', pointsOnListClick);
+  document.getElementById('points-bag-section').addEventListener('click', pointsOnListClick);
   document.getElementById('points-filter').addEventListener('input', pointsRenderPlayers);
-  document.getElementById('points-players').addEventListener('keydown', ev => {
-    if (ev.key === 'Enter' && ev.target.dataset.edit) {
-      ev.preventDefault();
-      /* 确认框是同步弹出的,不拦住冒泡会被同一个回车直接确认 */
-      ev.stopPropagation();
-      const save = document.querySelector('#points-players [data-act="edit-save"]');
-      if (save) pointsEditSave(ev.target.dataset.edit, save);
-    }
+  document.getElementById('shop-edit-open').addEventListener('click', shopOpenEdit);
+  const shopBox = document.getElementById('shop-edit');
+  shopBox.addEventListener('click', shopOnEditClick);
+  shopBox.addEventListener('input', shopOnEditInput);
+  shopBox.addEventListener('change', shopOnEditInput);
+  sortableRows(shopBox, '.points-modal-body', order => {
+    shopEdit.rows = order.map(i => shopEdit.rows[i]);
+    shopEdit.dirty = true;
+    shopRenderEdit();
+  });
+  const bagBox = document.getElementById('bag-edit');
+  bagBox.addEventListener('click', bagOnEditClick);
+  bagBox.addEventListener('input', bagOnEditInput);
+  bagBox.addEventListener('change', bagOnEditInput);
+  sortableRows(bagBox, '.points-modal-body', order => {
+    bagEdit.items = order.map(i => bagEdit.items[i]);
+    bagEdit.dirty = true;
+    bagRenderEdit();
   });
   document.getElementById('points-config-open').addEventListener('click', pointsOpenConfig);
   document.getElementById('points-batch-open').addEventListener('click', pointsOpenBatch);
@@ -576,7 +968,7 @@ document.addEventListener('DOMContentLoaded', () => {
   /* 滚动事件不冒泡,在捕获阶段接住弹窗里的滚动 */
   batch.addEventListener('scroll', ev => { if (ev.target !== document.getElementById('points-add-results')) pointsPlaceResults(); }, true);
   window.addEventListener('resize', pointsPlaceResults);
-  for (const [id, close] of [['points-config-backdrop', pointsCloseConfig], ['points-batch-backdrop', pointsCloseBatch]]) {
+  for (const [id, close] of [['points-config-backdrop', pointsCloseConfig], ['points-batch-backdrop', pointsCloseBatch], ['shop-edit-backdrop', shopCloseEdit], ['bag-edit-backdrop', bagCloseEdit]]) {
     const backdrop = document.getElementById(id);
     backdrop.addEventListener('mousedown', ev => {
       if (ev.target === backdrop) close();
@@ -584,10 +976,12 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   /* Esc 先收起候选,再关弹窗;公共确认框开着时归它处理。捕获阶段注册:main.js 的冒泡监听会先把确认框关掉,晚了就判断不出来 */
   document.addEventListener('keydown', ev => {
-    if (ev.key !== 'Escape' || (!pointsConfigEdit && !pointsBatchOpen)) return;
+    if (ev.key !== 'Escape' || (!pointsConfigEdit && !pointsBatchOpen && !shopEdit && !bagEdit)) return;
     if (!document.getElementById('dash-modal-backdrop').classList.contains('hidden')) return;
     const results = document.getElementById('points-add-results');
     if (results && !results.hidden) pointsHideResults();
+    else if (shopEdit) shopCloseEdit();
+    else if (bagEdit) bagCloseEdit();
     else if (pointsConfigEdit) pointsCloseConfig();
     else pointsCloseBatch();
   }, true);

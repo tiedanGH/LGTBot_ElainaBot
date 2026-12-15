@@ -103,6 +103,8 @@ def test_create_backup_produces_zip_with_expected_content():
     from plugins.LGTBot_ElainaBot.mod import game_switch
     game_switch.save_disabled({'backup_probe': '备份探针'})
     _make_plain_file(os.path.join(boot.DATA_DIR, 'webui.json'), '{"hidden_tabs": []}')
+    _make_plain_file(os.path.join(boot.DATA_DIR, 'shop', 'products.json'), '[]')
+    _make_plain_file(os.path.join(boot.DATA_DIR, 'shop', 'backpacks.json'), '{}')
     from plugins.LGTBot_ElainaBot.mod.users import titles
     _make_plain_file(titles._players.path, '{}')
     _make_plain_file(titles._colors.path, '[]')
@@ -127,6 +129,7 @@ def test_create_backup_produces_zip_with_expected_content():
     assert 'data/update_notice.txt' in names
     assert 'data/games_disabled.json' in names       # 游戏开关名单
     assert 'data/webui.json' in names                # 面板设置
+    assert 'data/shop/products.json' in names and 'data/shop/backpacks.json' in names     # 商店商品与玩家背包
     assert 'data/titles/titles.json' in names        # 玩家头衔、颜色、分类、头衔库、限定库、套装与系列、抽取配置
     assert 'data/titles/colors.json' in names
     assert 'data/titles/categories.json' in names

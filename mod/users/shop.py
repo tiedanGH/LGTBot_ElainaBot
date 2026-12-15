@@ -1,0 +1,242 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""胜点商店与背包 —— 商店里用胜点买头衔包,买到的先放进背包,在背包里使用;胜点在 points,开头衔包在 titles。
+
+数据在 ``data/shop/``:
+  · ``products.json`` 商店商品 ``[{kind, value, name, price}]``,行序即商店里的序号
+  · ``backpacks.json`` 玩家背包 ``{openid: [{kind, value, name, count}]}``,背包空了不留
+
+``kind``:``category`` 分类头衔包(``value`` 是分类)、``color`` 颜色头衔包(``value`` 是颜色),是哪一种头衔包、能不能使用都按头衔库与限定库实时判断(见 ``titles.pack_state``)。
+背包里另有面板发的 ``custom`` 自定义物品,它和认不出的物品一样不能使用。商品下架、改名、改价都不影响已经放进背包的物品。
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+
+from .. import boot
+from ..helpers import valid_openid
+from . import points, titles
+from .titles import _JsonFile
+
+PACK_KINDS = {'category': '分类头衔包', 'color': '颜色头衔包'}
+CUSTOM = 'custom'
+NAME_MAX = 12
+PRICE_MAX = 1000000
+PRODUCTS_MAX = 50
+ITEMS_MAX = 100
+COUNT_MAX = 999
+
+_DIR = os.path.join(boot.DATA_DIR, 'shop')
+_products = _JsonFile(os.path.join(_DIR, 'products.json'), list)
+_backpacks = _JsonFile(os.path.join(_DIR, 'backpacks.json'), dict)
+# 两个文件共用一把锁;锁内会再拿 points / titles 的锁,那两边从不回头调本模块
+_lock = threading.Lock()
+
+
+def data_dir() -> str:
+    return _DIR
+
+
+def default_name(kind: str, value: str) -> str:
+    """商品没起名字时的默认名:分类包「长期头衔包」,颜色包「红色头衔包」。"""
+    return f'{value}色头衔包' if kind == 'color' else f'{value}头衔包'
+
+
+def describe(item: dict) -> dict:
+    """物品或商品附上此刻的 ``flavor``(头衔包类型,见 ``titles.PACK_FLAVORS``;自定义与认不出的为空)与 ``usable``(有可获得的头衔才能使用),图片与面板据此画图标、标能否使用。"""
+    if item.get('kind') not in PACK_KINDS:
+        return dict(item, flavor='', usable=False)
+    flavor, ok = titles.pack_state(item['kind'], item.get('value', ''))
+    return dict(item, flavor=flavor, usable=ok)
+
+
+def _int(v, lo: int, hi: int) -> int | None:
+    if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+        return None
+    return v
+
+
+def _find(items: list, ref: str):
+    """按序号(从 1 起)或名称找一项,序号越界再按名称找。"""
+    ref = ref.strip()
+    if ref.isdecimal() and 1 <= int(ref) <= len(items):
+        return items[int(ref) - 1]
+    return next((x for x in items if x['name'] == ref), None)
+
+
+def _same(a: dict, b: dict) -> bool:
+    return (a['kind'], a['value'], a['name']) == (b['kind'], b['value'], b['name'])
+
+
+# ──────── 商店商品 ────────────────────────────────────────────────────────
+
+def _products_unlocked() -> list[dict]:
+    """读到的商品规整成合法形状,丢掉坏项与重名的。"""
+    out, names = [], set()
+    for p in _products.load():
+        if (isinstance(p, dict) and p.get('kind') in PACK_KINDS and isinstance(p.get('value'), str) and not titles._check_text(p.get('name'), '名称', NAME_MAX)
+                and _int(p.get('price'), 1, PRICE_MAX) is not None and p['name'].strip() not in names):
+            names.add(p['name'].strip())
+            out.append({'kind': p['kind'], 'value': p['value'], 'name': p['name'].strip(), 'price': p['price']})
+    return out
+
+
+def products() -> list[dict]:
+    """商店商品(副本),行序即序号。"""
+    with _lock:
+        return _products_unlocked()
+
+
+def set_products(rows) -> str | None:
+    """面板保存:整份覆盖商店商品,行序即序号;名称留空用默认名;分类下一个头衔都没有、或颜色只有限定头衔时不能上架(见 ``titles.pack_ok``)。不合法时返回原因(不写盘)。"""
+    if not isinstance(rows, list):
+        return '商品格式错误'
+    if len(rows) > PRODUCTS_MAX:
+        return f'商品最多 {PRODUCTS_MAX} 个'
+    out, names = [], set()
+    for i, r in enumerate(rows, 1):
+        if not isinstance(r, dict) or r.get('kind') not in PACK_KINDS or not isinstance(r.get('value'), str):
+            return f'第 {i} 个商品格式错误'
+        kind, value = r['kind'], r['value']
+        if not titles.pack_ok(kind, value):
+            return f'第 {i} 个商品：' + ('这个颜色只有限定头衔或还没有头衔' if kind == 'color' else '这个分类下还没有头衔')
+        name = r.get('name') or ''
+        if isinstance(name, str) and not name.strip():
+            name = default_name(kind, value)
+        err = titles._check_text(name, '商品名称', NAME_MAX)
+        if err:
+            return f'第 {i} 个商品：{err}'
+        name = name.strip()
+        if name in names:
+            return f'商品「{name}」重复'
+        if _int(r.get('price'), 1, PRICE_MAX) is None:
+            return f'第 {i} 个商品的价格应为 1–{PRICE_MAX} 的整数'
+        names.add(name)
+        out.append({'kind': kind, 'value': value, 'name': name, 'price': r['price']})
+    with _lock:
+        _products.save(out)
+    return None
+
+
+# ──────── 背包 ────────────────────────────────────────────────────────────
+
+def _clean_items(raw) -> list[dict]:
+    """背包物品规整:名称合法、数量 1–999;同一种物品只留第一个;认不出的 kind 原样留着(显示为不能使用)。"""
+    out = []
+    for it in raw if isinstance(raw, list) else []:
+        if (isinstance(it, dict) and isinstance(it.get('kind'), str) and not titles._check_text(it.get('name'), '名称', NAME_MAX)
+                and _int(it.get('count', 1), 1, COUNT_MAX) is not None):
+            item = {'kind': it['kind'], 'value': it['value'] if isinstance(it.get('value'), str) else '', 'name': it['name'].strip(), 'count': it.get('count', 1)}
+            if not any(_same(x, item) for x in out):
+                out.append(item)
+    return out
+
+
+def _bag_unlocked(openid: str) -> list[dict]:
+    return _clean_items(_backpacks.load().get(openid))
+
+
+def _save_bag_unlocked(openid: str, items: list) -> None:
+    data = dict(_backpacks.load())
+    if items:
+        data[openid] = items
+    else:
+        data.pop(openid, None)
+    _backpacks.save(data)
+
+
+def backpack(openid: str) -> list[dict]:
+    """玩家的背包(副本),行序即序号。"""
+    with _lock:
+        return _bag_unlocked(openid)
+
+
+def all_backpacks() -> dict:
+    """全部玩家的背包 ``{openid: 物品}``(副本),空背包不列。"""
+    with _lock:
+        out = {uid: _clean_items(raw) for uid, raw in _backpacks.load().items()}
+    return {uid: items for uid, items in out.items() if items}
+
+
+def set_backpack(openid, items) -> str | None:
+    """面板保存一位玩家的背包:整份覆盖,行序即序号;可以放头衔包与不能使用的自定义物品,已有的认不出的物品原样保留。不合法时返回原因(不写盘)。"""
+    if not valid_openid(openid):
+        return 'OpenID 应为 32 位字母或数字'
+    if not isinstance(items, list):
+        return '背包格式错误'
+    if len(items) > ITEMS_MAX:
+        return f'背包最多放 {ITEMS_MAX} 种物品'
+    out = []
+    for i, it in enumerate(items, 1):
+        if not isinstance(it, dict) or not isinstance(it.get('kind'), str) or not it['kind'] or not isinstance(it.get('value', ''), str):
+            return f'第 {i} 个物品格式错误'
+        if it['kind'] in PACK_KINDS and not it.get('value'):
+            return f'第 {i} 个物品格式错误'
+        err = titles._check_text(it.get('name'), '物品名称', NAME_MAX)
+        if err:
+            return f'第 {i} 个物品：{err}'
+        if _int(it.get('count'), 1, COUNT_MAX) is None:
+            return f'第 {i} 个物品的数量应为 1–{COUNT_MAX} 的整数'
+        item = {'kind': it['kind'], 'value': '' if it['kind'] == CUSTOM else it.get('value', ''), 'name': it['name'].strip(), 'count': it['count']}
+        if any(_same(x, item) for x in out):
+            return f'物品「{item["name"]}」重复'
+        out.append(item)
+    with _lock:
+        _save_bag_unlocked(openid, out)
+    return None
+
+
+# ──────── 购买与使用 ──────────────────────────────────────────────────────
+
+def buy(openid: str, ref: str) -> tuple[dict | None, str]:
+    """「商店 购买 序号/名称」:扣胜点、把商品放进背包,返回 ``({product, points, count}, '')``,``points`` 是剩下的胜点,``count`` 是背包里这种物品的数量。
+
+    找不到商品 ``'missing'``;胜点不够 ``'poor'``(结果带 ``product`` 与当前 ``points``);背包放不下 ``'full'``。后两种不扣胜点。
+    """
+    with _lock:
+        p = _find(_products_unlocked(), ref)
+        if p is None:
+            return None, 'missing'
+        bag = _bag_unlocked(openid)
+        item = {'kind': p['kind'], 'value': p['value'], 'name': p['name'], 'count': 1}
+        same = next((x for x in bag if _same(x, item)), None)
+        if (same is None and len(bag) >= ITEMS_MAX) or (same is not None and same['count'] >= COUNT_MAX):
+            return {'product': p}, 'full'
+        left = points.spend(openid, p['price'])
+        if left is None:
+            return {'product': p, 'points': points.balance(openid)}, 'poor'
+        if same is None:
+            bag.append(same := item)
+        else:
+            same['count'] += 1
+        try:
+            _save_bag_unlocked(openid, bag)
+        except Exception:
+            points.refund(openid, p['price'])
+            raise
+        return {'product': p, 'points': left, 'count': same['count']}, ''
+
+
+def use(openid: str, ref: str, rng=None) -> tuple[dict | None, str]:
+    """「背包 使用 序号/名称」:打开头衔包发一个头衔并扣掉一个,返回 ``({item, result, left}, '')``,``result`` 同 ``titles.open_pack``,``left`` 是剩下几个。
+
+    找不到 ``'missing'``;自定义与认不出的物品 ``'unusable'``;头衔包此刻没有可获得的头衔 ``'empty'``;不重复模式下都已获得 ``'complete'``。这几种不扣物品,除 ``'missing'`` 外结果带 ``item``。
+    """
+    with _lock:
+        bag = _bag_unlocked(openid)
+        it = _find(bag, ref)
+        if it is None:
+            return None, 'missing'
+        if it['kind'] not in PACK_KINDS:
+            return {'item': it}, 'unusable'
+        res = titles.open_pack(openid, it['kind'], it['value'], rng)
+        if res is None:
+            return {'item': it}, 'empty'
+        if res['complete']:
+            return {'item': it}, 'complete'
+        it['count'] -= 1
+        left = it['count']
+        _save_bag_unlocked(openid, [x for x in bag if x['count']])
+        return {'item': it, 'result': res, 'left': left}, ''

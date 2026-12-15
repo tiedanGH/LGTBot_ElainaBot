@@ -79,6 +79,9 @@ def _collect_sources() -> list[tuple[str, str, str]]:
         # 胜点:玩家胜点 + 胜点配置(当天计次不备份)
         ('data/points/points.json',     os.path.join(boot.DATA_DIR, 'points', 'points.json'),     'plain'),
         ('data/points/config.json',     os.path.join(boot.DATA_DIR, 'points', 'config.json'),     'plain'),
+        # 胜点商店:商品 + 玩家背包
+        ('data/shop/products.json',     os.path.join(boot.DATA_DIR, 'shop', 'products.json'),     'plain'),
+        ('data/shop/backpacks.json',    os.path.join(boot.DATA_DIR, 'shop', 'backpacks.json'),    'plain'),
         # 定时任务的设置与执行记录
         ('data/schedule.json',          os.path.join(boot.DATA_DIR, 'schedule.json'),             'plain'),
         # 面板设置:顶部隐藏的标签

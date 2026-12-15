@@ -65,16 +65,6 @@
 /* 新增限定头衔与限定库批量编辑:虚线边框 */
 .titles-limited-add, .titles-limited-batch { border-style: dashed; }
 
-/* ── 拖动排序:行首把手,鼠标与触屏都按住拖 ── */
-.titles-drag {
-  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 26px;
-  color: var(--text-faint); cursor: grab; touch-action: none; user-select: none;
-}
-.titles-drag:hover { color: var(--text-muted); }
-.titles-drag .ui-icon { width: 16px; height: 16px; }
-.titles-sort-list { display: flex; flex-direction: column; gap: 4px; }
-.titles-sort-row.dragging { position: relative; z-index: 1; border-color: var(--accent); box-shadow: 0 4px 14px rgba(0, 0, 0, .18); }
-.titles-sort-row.dragging .titles-drag { cursor: grabbing; color: var(--accent); }
 /* 行尾删除只留图标 */
 .titles-row-del { flex: 0 0 auto; padding: 4px 6px; }
 

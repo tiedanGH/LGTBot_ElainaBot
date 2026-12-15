@@ -183,6 +183,73 @@ window.addEventListener('mouseup', () => {
   tabsDrag = null;
 });
 
+/* ──── 拖动排序(头衔与胜点商店的弹窗共用) ────
+   行首放 sortGrip() 把手,行带 sort-row 与 data-row(行号),同一组行包在 sort-list 里;按住把手上下拖,鼠标与触屏通用,只在所在的 sort-list 里移动,
+   贴近 scrollSel 滚动区的上下边缘时自动滚动;松手后顺序变了才按新的行号顺序回调 onDone */
+function sortGrip() {
+  return '<span class="sort-grip" title="拖动排序"><svg class="ui-icon"><use href="#i-grip"/></svg></span>';
+}
+
+function sortableRows(box, scrollSel, onDone) {
+  box.addEventListener('pointerdown', ev => {
+    const grip = ev.target.closest('.sort-grip');
+    if (!grip || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
+    const row = grip.closest('.sort-row');
+    const list = row.parentElement;
+    const scroller = box.querySelector(scrollSel);
+    const order = () => [...box.querySelectorAll('.sort-row')].map(r => +r.dataset.row);
+    const before = order().join();
+    let y = ev.clientY;
+    ev.preventDefault();
+    grip.setPointerCapture(ev.pointerId);
+    row.classList.add('dragging');
+    const place = () => {
+      const next = [...list.children].find(r => r !== row && y < r.getBoundingClientRect().top + r.offsetHeight / 2);
+      if (next) {
+        if (row.nextElementSibling !== next) list.insertBefore(row, next);
+      } else if (list.lastElementChild !== row) {
+        list.appendChild(row);
+      }
+    };
+    let raf = 0;
+    const tick = () => {
+      const b = scroller.getBoundingClientRect();
+      const d = y < b.top + 40 ? y - b.top - 40 : y > b.bottom - 40 ? y - b.bottom + 40 : 0;
+      if (d) {
+        scroller.scrollTop += Math.max(-16, Math.min(16, d / 2));
+        place();
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    const move = e => {
+      y = e.clientY;
+      place();
+    };
+    const end = () => {
+      cancelAnimationFrame(raf);
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', end);
+      grip.removeEventListener('pointercancel', end);
+      row.classList.remove('dragging');
+      const after = order();
+      if (after.join() !== before) onDone(after);
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+  });
+}
+
+/* 重绘弹窗内容时保住 scrollSel 滚动区的位置,长列表里删一行不会跳回顶部 */
+function renderKeepScroll(box, html, scrollSel) {
+  const old = box.querySelector(scrollSel);
+  const top = old ? old.scrollTop : 0;
+  box.innerHTML = html;
+  const body = box.querySelector(scrollSel);
+  if (body) body.scrollTop = top;
+}
+
 /* ──── 页面设置 ──── 顶部隐藏哪些标签,存在服务端各设备共用;仪表盘始终显示,修改不记审计 */
 const SETTINGS_ROUTE = '__SETTINGS_ROUTE__';
 let pageHiddenTabs = new Set('__HIDDEN_TABS__'.split(',').filter(Boolean));

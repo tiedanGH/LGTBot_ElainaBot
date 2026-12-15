@@ -310,72 +310,6 @@ function titlesRenderPresetChips(kind) {
   document.getElementById('titles-' + kind + '-chips').innerHTML = chips.join('');
 }
 
-/* 行首拖动把手 */
-function titlesGrip() {
-  return '<span class="titles-drag" title="拖动排序"><svg class="ui-icon"><use href="#i-grip"/></svg></span>';
-}
-
-/* 拖动排序:按住行首把手上下拖,鼠标与触屏通用;只在所在的 .titles-sort-list 里移动,贴近滚动区边缘时自动滚动;松手后顺序变了才按新的行号顺序回调 */
-function titlesSortable(box, onDone) {
-  box.addEventListener('pointerdown', ev => {
-    const grip = ev.target.closest('.titles-drag');
-    if (!grip || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
-    const row = grip.closest('.titles-sort-row');
-    const list = row.parentElement;
-    const scroller = box.querySelector('.titles-modal-body');
-    const order = () => [...box.querySelectorAll('.titles-sort-row')].map(r => +r.dataset.row);
-    const before = order().join();
-    let y = ev.clientY;
-    ev.preventDefault();
-    grip.setPointerCapture(ev.pointerId);
-    row.classList.add('dragging');
-    const place = () => {
-      const next = [...list.children].find(r => r !== row && y < r.getBoundingClientRect().top + r.offsetHeight / 2);
-      if (next) {
-        if (row.nextElementSibling !== next) list.insertBefore(row, next);
-      } else if (list.lastElementChild !== row) {
-        list.appendChild(row);
-      }
-    };
-    let raf = 0;
-    const tick = () => {
-      const b = scroller.getBoundingClientRect();
-      const d = y < b.top + 40 ? y - b.top - 40 : y > b.bottom - 40 ? y - b.bottom + 40 : 0;
-      if (d) {
-        scroller.scrollTop += Math.max(-16, Math.min(16, d / 2));
-        place();
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    const move = e => {
-      y = e.clientY;
-      place();
-    };
-    const end = () => {
-      cancelAnimationFrame(raf);
-      grip.removeEventListener('pointermove', move);
-      grip.removeEventListener('pointerup', end);
-      grip.removeEventListener('pointercancel', end);
-      row.classList.remove('dragging');
-      const after = order();
-      if (after.join() !== before) onDone(after);
-    };
-    grip.addEventListener('pointermove', move);
-    grip.addEventListener('pointerup', end);
-    grip.addEventListener('pointercancel', end);
-  });
-}
-
-/* 重绘弹窗内容时保住滚动位置,长列表里删一行不会跳回顶部 */
-function titlesRenderKeepScroll(box, html) {
-  const old = box.querySelector('.titles-modal-body');
-  const top = old ? old.scrollTop : 0;
-  box.innerHTML = html;
-  const body = box.querySelector('.titles-modal-body');
-  if (body) body.scrollTop = top;
-}
-
 /* ──── 颜色 / 分类编辑弹窗:拖动行首把手排序 ──── */
 
 function titlesOpenPresetEditor(kind) {
@@ -417,7 +351,7 @@ function titlesRenderPresetEditor() {
     const used = r.orig ? (usage[r.orig] || 0) : 0;
     const lock = used ? ' disabled title="被 ' + used + ' 个头衔使用，先给这些头衔换一个' + P.label + '"'
                       : e.rows.length <= 1 ? ' disabled title="至少保留一个' + P.label + '"' : ' title="删除"';
-    return '<div class="titles-sort-row titles-level-row" data-row="' + i + '">' + titlesGrip() +
+    return '<div class="sort-row titles-level-row" data-row="' + i + '">' + sortGrip() +
       (P.hex ? '<input type="color" class="titles-level-pick" value="' + (hex || '#808080').toLowerCase() + '" title="选择颜色">' : '') +
       '<input type="text" class="titles-level-name" maxlength="' + escapeHtml(titlesData.preset_name_max) + '" placeholder="' + P.label + '名称" autocomplete="off" spellcheck="false"' +
         ' value="' + escapeHtml(r.name) + '"' + (hex ? ' style="color:' + hex + '"' : '') + '>' +
@@ -427,12 +361,12 @@ function titlesRenderPresetEditor() {
     '</div>';
   }).join('');
   const msg = e.msg || ['', 'info'];
-  titlesRenderKeepScroll(box,
+  renderKeepScroll(box,
     '<div class="titles-modal-head titles-grant-head"><span class="titles-grant-heading">编辑' + P.label + '</span>' +
       '<button class="titles-modal-close" type="button" data-act="preset-cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button></div>' +
     '<div class="titles-modal-body">' +
       '<p class="titles-hint">拖动左侧把手排序；在用的' + P.label + '不能删除，改名同步到头衔与玩家</p>' +
-      '<div class="titles-sort-list">' + rows + '</div>' +
+      '<div class="sort-list">' + rows + '</div>' +
       '<div><button class="dash-btn dash-btn-small" type="button" data-act="preset-add"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增' + P.label + '</span></button></div>' +
     '</div>' +
     '<div class="titles-modal-foot titles-edit-actions">' +
@@ -440,7 +374,7 @@ function titlesRenderPresetEditor() {
       '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + statusHtml(msg[0], msg[1]) + '</span>' +
       '<button class="dash-btn dash-btn-small" type="button" data-act="preset-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
       '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="preset-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
-    '</div>');
+    '</div>', '.titles-modal-body');
   titlesUpdatePresetStat();
 }
 
@@ -500,7 +434,7 @@ async function titlesOnPresetClick(ev) {
       titlesAddPresetRow();
       break;
     case 'preset-del':
-      e.rows.splice(+btn.closest('.titles-sort-row').dataset.row, 1);
+      e.rows.splice(+btn.closest('.sort-row').dataset.row, 1);
       e.dirty = true;
       titlesRenderPresetEditor();
       break;
@@ -517,7 +451,7 @@ async function titlesOnPresetClick(ev) {
 function titlesOnPresetInput(ev) {
   const e = titlesPresetEdit;
   const t = ev.target;
-  const row = t.closest('.titles-sort-row');
+  const row = t.closest('.sort-row');
   if (!e || !row) return;
   const r = e.rows[+row.dataset.row];
   if (t.classList.contains('titles-level-name')) {
@@ -571,7 +505,7 @@ function titlesLibEditRow(r, i, held, limited) {
   const label = g ? TITLES_SET_KINDS[g.kind] : '';
   const lock = g ? ' disabled title="' + label + '「' + escapeHtml(g.name) + '」的成员，颜色和分类须与其他成员一致"' : '';
   const sel = (kind, cls, v) => titlesSelect(kind, cls, v).replace('<select', '<select' + lock);
-  return '<div class="titles-sort-row titles-libedit-row" data-row="' + i + '">' + titlesGrip() +
+  return '<div class="sort-row titles-libedit-row" data-row="' + i + '">' + sortGrip() +
     '<input type="text" class="titles-libedit-name' + (limited ? ' custom' : '') + '" maxlength="' + escapeHtml(titlesData.name_max) + '" placeholder="头衔名" autocomplete="off" spellcheck="false"' +
       ' value="' + escapeHtml(r.name) + '" style="color:' + escapeHtml(titlesColor(r.color).hex) + '">' +
     sel('color', 'titles-libedit-color', r.color) + sel('category', 'titles-libedit-category', r.category) +
@@ -603,13 +537,13 @@ function titlesRenderLibEdit() {
       cur = g;
       const c = titlesColor(r.color);
       parts.push('<div class="titles-libedit-group"><div class="titles-libedit-head"><span class="titles-libedit-dot" style="--c:' + escapeHtml(c.hex) + '"></span>' +
-        escapeHtml(titlesCategory(r.category)) + ' · ' + escapeHtml(c.name) + '<span class="titles-libedit-n">' + size[g] + '</span></div><div class="titles-sort-list">');
+        escapeHtml(titlesCategory(r.category)) + ' · ' + escapeHtml(c.name) + '<span class="titles-libedit-n">' + size[g] + '</span></div><div class="sort-list">');
     }
     parts.push(titlesLibEditRow(r, i, holders[r.orig] || 0, e.limited));
   }
   if (cur !== null) parts.push('</div></div>');
   const msg = e.msg || ['', 'info'];
-  titlesRenderKeepScroll(box,
+  renderKeepScroll(box,
     '<div class="titles-modal-head titles-grant-head"><span class="titles-grant-heading">批量编辑' + (e.limited ? '限定库' : '头衔库') + '<span class="title-count">' + e.rows.length + '</span></span>' +
       '<button class="titles-modal-close" type="button" data-act="lib-cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button></div>' +
     '<div class="titles-modal-body">' +
@@ -621,7 +555,7 @@ function titlesRenderLibEdit() {
       '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + statusHtml(msg[0], msg[1]) + '</span>' +
       '<button class="dash-btn dash-btn-small" type="button" data-act="lib-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
       '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="lib-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
-    '</div>');
+    '</div>', '.titles-modal-body');
   titlesUpdateLibEditStat();
 }
 
@@ -689,7 +623,7 @@ async function titlesOnLibEditClick(ev) {
   if (!btn || btn.disabled || !e) return;
   switch (btn.dataset.act) {
     case 'lib-del':
-      e.rows.splice(+btn.closest('.titles-sort-row').dataset.row, 1);
+      e.rows.splice(+btn.closest('.sort-row').dataset.row, 1);
       e.dirty = true;
       titlesRenderLibEdit();
       break;
@@ -705,7 +639,7 @@ async function titlesOnLibEditClick(ev) {
 /* 改名只更新草稿与编辑状态,不重绘 */
 function titlesOnLibEditInput(ev) {
   const e = titlesLibEdit;
-  const row = ev.target.closest('.titles-sort-row');
+  const row = ev.target.closest('.sort-row');
   if (!e || !row || !ev.target.classList.contains('titles-libedit-name')) return;
   e.rows[+row.dataset.row].name = ev.target.value;
   e.dirty = true;
@@ -716,7 +650,7 @@ function titlesOnLibEditInput(ev) {
 function titlesOnLibEditChange(ev) {
   const e = titlesLibEdit;
   const t = ev.target;
-  const row = t.closest('.titles-sort-row');
+  const row = t.closest('.sort-row');
   if (!e || !row) return;
   const i = +row.dataset.row;
   const r = e.rows[i];
@@ -2236,7 +2170,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const preset = document.getElementById('titles-preset');
   preset.addEventListener('click', titlesOnPresetClick);
   preset.addEventListener('input', titlesOnPresetInput);
-  titlesSortable(preset, order => {
+  sortableRows(preset, '.titles-modal-body', order => {
     titlesPresetEdit.rows = order.map(i => titlesPresetEdit.rows[i]);
     titlesPresetEdit.dirty = true;
     titlesRenderPresetEditor();
@@ -2249,7 +2183,7 @@ window.addEventListener('DOMContentLoaded', () => {
   libEdit.addEventListener('click', titlesOnLibEditClick);
   libEdit.addEventListener('input', titlesOnLibEditInput);
   libEdit.addEventListener('change', titlesOnLibEditChange);
-  titlesSortable(libEdit, order => {
+  sortableRows(libEdit, '.titles-modal-body', order => {
     titlesLibEdit.rows = order.map(i => titlesLibEdit.rows[i]);
     titlesLibEdit.dirty = true;
     titlesRenderLibEdit();

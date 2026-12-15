@@ -25,7 +25,7 @@ from core.message.event import (
 
 from . import state, helpers, boot, game_switch
 from .messaging import quota, buttons, uploader
-from .users import userinfo, nickname_review, titles, titles_image
+from .users import userinfo, nickname_review, points, shop, shop_image, titles, titles_image
 from .ops import audit, scheduler
 from .stats import metrics, stats_image, group_report
 from .announce import urgent, notice
@@ -110,6 +110,8 @@ _P_MATCHLIST = r'^/?赛事列表$'
 _P_ADMIN_INTERRUPT = r'^%中断(?:\s+\S+)?$'
 _P_SPONSOR  = r'^/?赞助支持$'
 _P_TITLE    = r'^/?(?:头衔\s*(\S[^\n]*?)?|(我的)头衔)\s*$'
+_P_SHOP     = r'^/?商店\s*(\S[^\n]*?)?\s*$'
+_P_BACKPACK = r'^/?背包\s*(\S[^\n]*?)?\s*$'
 _P_SUBSCRIBE   = r'^/?订阅统计\s*(\S[^\n]*?)?\s*$'
 _P_UNSUBSCRIBE = r'^/?取消订阅(?:统计)?$'
 _P_ADMIN_INTERRUPT_AT = r'^(?:@.+?\s*)?%中断(?:\s+\S+)?$'
@@ -119,7 +121,7 @@ _ADMIN_INTERRUPT_RE = re.compile(_P_ADMIN_INTERRUPT)
 _EXCLUSIVE_RES = tuple(re.compile(p, re.DOTALL) for p in (
     _P_QUERY_ID, _P_MENU, _P_MORE, _P_NOTICE, _P_TROUBLE, _P_ABOUT,
     _P_RESTART, _P_PLANNED, _P_STATS, _P_MATCHLIST, _P_ADMIN_INTERRUPT,
-    _P_SPONSOR, _P_TITLE, _P_SUBSCRIBE, _P_UNSUBSCRIBE,
+    _P_SPONSOR, _P_TITLE, _P_SHOP, _P_BACKPACK, _P_SUBSCRIBE, _P_UNSUBSCRIBE,
 ))
 
 
@@ -745,9 +747,10 @@ async def lgtbot_more_features(event, match):
         '\n'
         '---\n'
         '\n'
-        f'{buttons.cmd_input("/排行大图 本群", "🏆 本群排行")} | {buttons.cmd_input("/战绩", "📊 我的战绩")}\n'
+        f'{buttons.cmd_input("/排行大图 本群", "🏆 本群排行")} | {buttons.cmd_input("/游戏信息", "🏠 本群房间")}\n'
         f'{buttons.cmd_input("/随机游戏", "🎲 随机游戏")} | {buttons.cmd_input("/规则", "📖 查询规则")}\n'
-        f'{buttons.cmd_input("/头衔", "🏅 头衔系统")} | {buttons.cmd_input("/游戏信息", "🏠 本群房间")}\n'
+        f'{buttons.cmd_input("/战绩", "📊 我的战绩")} | {buttons.cmd_input("/头衔", "🏅 头衔系统")}\n'
+        f'{buttons.cmd_input("/商店", "🛒 胜点商店")} | {buttons.cmd_input("/背包", "🎒 我的背包")}\n'
     )
     await event.reply(md, buttons=buttons.build_more_features_buttons())
 
@@ -1627,14 +1630,20 @@ async def _reply_titles_image(event, title: str, sub: str, sections: list, foote
     if not img:
         await event.reply(_with_at(_at(event), '❌ 头衔图片生成失败，请稍后再试'))
         return
+    await _send_png(event, title, img, 'lgtbot_titles.png')
+
+
+async def _send_png(event, title: str, img: bytes, filename: str, rows: list | None = None) -> None:
+    """配了图床走 markdown 内嵌并带 @ 与按钮 ``rows``,否则直接回复图片(媒体消息不解析 @、挂不了按钮)。"""
     uid = event.user_id or ''
     gid = event.group_id or event.channel_id or ''
     is_group = bool(event.is_group and gid)
     if uploader.SELECTED_BACKEND:
-        url = await uploader.upload_image(img, 'lgtbot_titles.png', target_id=(gid if is_group else uid), target_is_uid=not is_group)
+        url = await uploader.upload_image(img, filename, target_id=(gid if is_group else uid), target_is_uid=not is_group)
         if url:
             w, h = uploader.get_image_size(img)
-            await event.reply(_with_at(_at(event), f'![{title} #{w}px #{h}px]({url})'))
+            md = _with_at(_at(event), f'![{title} #{w}px #{h}px]({url})')
+            await (event.reply(md, buttons=rows) if rows else event.reply(md))
             return
     await event.reply_image(img)
 
@@ -1651,7 +1660,7 @@ def _whose(uid: str) -> str:
          block=True,
          event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
 async def lgtbot_title(event, match):
-    """「头衔」主指令:后面接什么都在这里处理,「我的」「列表」「获取」「装备 …」「卸下 …」以外一律回头衔帮助,不转给引擎;「我的头衔」同「头衔 我的」;全量群里没叫机器人时只认这五个子指令,其余当闲聊不回。"""
+    """「头衔」主指令:后面接什么都在这里处理,「我的」「列表」「获取」「装备 …」「卸下 …」以外一律回头衔帮助(挂「我的背包」「查看商店」),不转给引擎;「我的头衔」同「头衔 我的」;全量群里没叫机器人时只认这五个子指令,其余当闲聊不回。"""
     if helpers.is_foreign_event(event):
         return
     if event.is_interaction and not _answer_button(event):
@@ -1670,7 +1679,7 @@ async def lgtbot_title(event, match):
     elif cmd == '获取' and not arg:
         await event.reply(_TITLE_DRAW_HEAD + titles.draw_rules(event.group_id if event.is_group else '', event.user_id or ''))
     elif not _is_chatter(event):
-        await event.reply(_TITLE_HELP_MD)
+        await event.reply(_TITLE_HELP_MD, buttons=[[buttons.BTN_BACKPACK, buttons.BTN_SHOP]])
 
 
 def _equipped_badge(b: dict) -> str:
@@ -1756,6 +1765,147 @@ async def _title_unequip(event, ref: str) -> None:
         else:
             text = ('✅ 已卸下全部头衔' if every else f'✅ 已卸下头衔：{_rendered(res["removed"])}') + _random_tail(len(res['after']))
     await event.reply(_with_at(_at(event), text), buttons=buttons.build_title_equip_buttons(None if ref else buttons.BTN_TITLE_UNEQUIP))
+
+
+# ──────── 胜点商店与背包(所有人可用) ───────────────────────────────────────
+# 商品由面板「胜点商店」上架;买到的先放进背包,在背包里使用。购买与使用记审计(来源为指令)。
+
+_SHOP_RE = re.compile(_P_SHOP)
+_BACKPACK_RE = re.compile(_P_BACKPACK)
+_SHOP_SUB_RE = re.compile(r'^购买\s*(.*)$')
+_BACKPACK_SUB_RE = re.compile(r'^使用\s*(.*)$')
+_SHOP_HELP_MD = (
+    '## 🛒 商店与背包\n'
+    '\n'
+    '---\n'
+    '\n'
+    f'{buttons.cmd_input("/商店", "胜点商店")}：查看商品与价格\n'
+    f'{buttons.cmd_input("/商店 购买 ", "购买物品")}：发送「商店 购买 序号/名称」用胜点购买，购买后进入背包\n'
+    f'{buttons.cmd_input("/背包", "我的背包")}：查看背包物品与个人胜点\n'
+    f'{buttons.cmd_input("/背包 使用 ", "使用物品")}：发送「背包 使用 序号/名称」使用物品\n'
+)
+_shop_dep_warned = False
+
+
+def _colors() -> dict:
+    return {c['name']: c['hex'] for c in titles.colors()}
+
+
+async def _reply_shop_image(event, label: str, title: str, render, *args, rows: list | None = None) -> None:
+    """商店 / 背包图片回执,``label`` 是缺依赖或渲染失败时提示里的名字,``rows`` 是图下的按钮(走图床时才挂得上);其余同头衔图片。"""
+    global _shop_dep_warned
+    missing = titles_image.missing_dependency()
+    if missing:
+        if not _shop_dep_warned:
+            _shop_dep_warned = True
+            log.warning(f'商店图片渲染{missing},「商店」「背包」不可用')
+        await event.reply(_with_at(_at(event), f'❌ {label}图片渲染{missing}，请联系管理员安装'))
+        return
+    img = await asyncio.get_running_loop().run_in_executor(None, render, *args)
+    if not img:
+        await event.reply(_with_at(_at(event), f'❌ {label}图片生成失败，请稍后再试'))
+        return
+    await _send_png(event, title, img, 'lgtbot_shop.png', rows)
+
+
+@handler(_P_SHOP,
+         name='商店',
+         desc='查看胜点商店、用胜点购买商品',
+         priority=50,
+         block=True,
+         event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
+async def lgtbot_shop(event, match):
+    """「商店」看商品图,买得起任一商品时图下挂「购买物品」;「商店 购买 序号/名称」购买;其余回商店帮助,全量群里没叫机器人时当闲聊不回。"""
+    if helpers.is_foreign_event(event):
+        return
+    if event.is_interaction and not _answer_button(event):
+        return
+    m = match or _SHOP_RE.match((event.content or '').strip())
+    arg = (m.group(1) or '').strip() if m else ''
+    sub = _SHOP_SUB_RE.match(arg)
+    if not arg:
+        uid = event.user_id or ''
+        pts, items = points.balance(uid), [shop.describe(p) for p in shop.products()]
+        rows = [[buttons.BTN_SHOP_BUY]] if any(p['price'] <= pts for p in items) else None
+        await _reply_shop_image(event, '商店', '商店', shop_image.render_shop, _whose(uid), pts, items, _colors(), rows=rows)
+    elif sub:
+        await _shop_buy(event, sub.group(1).strip())
+    elif not _is_chatter(event):
+        await event.reply(_SHOP_HELP_MD)
+
+
+async def _shop_buy(event, ref: str) -> None:
+    """「商店 购买 序号/名称」:买到的放进背包,回复挂「立即使用」与「我的背包」;用法与出错的提示都不复述输入。"""
+    uid = event.user_id or ''
+    if not ref:
+        await event.reply(_with_at(_at(event), '💡 用法：商店 购买 序号/名称，可发送「商店」查看商品序号与名称'), buttons=[[buttons.BTN_SHOP]])
+        return
+    res, err = shop.buy(uid, ref)
+    if not err:
+        p = res['product']
+        audit.record('points', '购买商品', f'{titles.player_label(uid)}：「{p["name"]}」，胜点 -{p["price"]}，剩余 {res["points"]}', src=audit.SRC_CMD)
+        await event.reply(_with_at(_at(event), f'✅ 购买成功：「{p["name"]}」已放进背包，剩余胜点 {res["points"]}'), buttons=buttons.build_bought_buttons(p['name']))
+        return
+    if err == 'poor':
+        p = res['product']
+        text = f'❌ 胜点不足：「{p["name"]}」需要 {p["price"]} 胜点，您当前有 {res["points"]} 胜点'
+    elif err == 'full':
+        text = '❌ 背包放不下了，先使用一些物品再购买'
+    else:
+        text = '❌ 没有这个商品，发送「商店」查看商品序号与名称'
+    await event.reply(_with_at(_at(event), text), buttons=[[buttons.BTN_SHOP]])
+
+
+@handler(_P_BACKPACK,
+         name='背包',
+         desc='查看背包物品与胜点、使用物品',
+         priority=50,
+         block=True,
+         event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
+async def lgtbot_backpack(event, match):
+    """「背包」看物品图,图下挂「查看商店」,有能使用的物品时左边再挂「使用物品」;「背包 使用 序号/名称」使用物品;其余回商店帮助,全量群里没叫机器人时当闲聊不回。"""
+    if helpers.is_foreign_event(event):
+        return
+    if event.is_interaction and not _answer_button(event):
+        return
+    m = match or _BACKPACK_RE.match((event.content or '').strip())
+    arg = (m.group(1) or '').strip() if m else ''
+    sub = _BACKPACK_SUB_RE.match(arg)
+    if not arg:
+        uid = event.user_id or ''
+        items = [shop.describe(it) for it in shop.backpack(uid)]
+        rows = [[buttons.BTN_BAG_USE, buttons.BTN_SHOP] if any(it['usable'] for it in items) else [buttons.BTN_SHOP]]
+        await _reply_shop_image(event, '背包', '背包', shop_image.render_backpack, _whose(uid), points.balance(uid), points.today_counts().get(uid, 0), items, _colors(), rows=rows)
+    elif sub:
+        await _backpack_use(event, sub.group(1).strip())
+    elif not _is_chatter(event):
+        await event.reply(_SHOP_HELP_MD)
+
+
+async def _backpack_use(event, ref: str) -> None:
+    """「背包 使用 序号/名称」:头衔包打开后获得一个头衔,提示同胜利获取,还有剩下的再写剩余数量;没有可获得的头衔或已集齐时不消耗物品。回复挂「我的头衔」与「我的背包」,用法提示与找不到物品只挂「我的背包」;不复述输入。"""
+    uid = event.user_id or ''
+    rows = [[buttons.BTN_MY_TITLES, buttons.BTN_BACKPACK]]
+    if not ref:
+        text = '💡 用法：背包 使用 序号/名称，可发送「背包」查看物品序号与名称'
+        rows = [[buttons.BTN_BACKPACK]]
+    else:
+        res, err = shop.use(uid, ref)
+        name = f'「{res["item"]["name"]}」' if res else ''
+        if err == 'missing':
+            text = '❌ 背包里没有这个物品，发送「背包」查看物品序号与名称'
+            rows = [[buttons.BTN_BACKPACK]]
+        elif err == 'unusable':
+            text = f'❌ {name}不能使用'
+        elif err == 'empty':
+            text = f'❌ {name}无法使用：没有可获得的头衔，物品保留在背包中'
+        elif err == 'complete':
+            text = f'您已集齐{name}能开出的全部头衔，物品没有消耗'
+        else:
+            got = '、'.join(f'「{t["name"]}」' for t in res['result']['titles'])
+            audit.record('points', '使用物品', f'{titles.player_label(uid)}：打开{name}，获得 {got}', src=audit.SRC_CMD)
+            text = f'🎁 打开{name}\n{titles.draw_notice(res["result"])}' + (f'\n剩余 {res["left"]} 个' if res['left'] else '')
+    await event.reply(_with_at(_at(event), text), buttons=rows)
 
 
 # ──────── /关于 抢占(优于系统插件的同名指令) ───────────────────────────────

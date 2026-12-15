@@ -227,6 +227,7 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
 .crash,
 .metrics,
 .titles,
+.points,
 .prebuilt { display: flex; flex-direction: column; gap: 14px; padding-top: 4px; }
 
 .dash-section {
@@ -392,6 +393,17 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
   border-radius: 0 0 7px 7px;
 }
 
+/* ───── 拖动排序:行首把手,鼠标与触屏都按住拖(main.js 的 sortableRows) ───── */
+.sort-grip {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 26px;
+  color: var(--text-faint); cursor: grab; touch-action: none; user-select: none;
+}
+.sort-grip:hover { color: var(--text-muted); }
+.sort-grip .ui-icon { width: 16px; height: 16px; }
+.sort-list { display: flex; flex-direction: column; gap: 4px; }
+.sort-row.dragging { position: relative; z-index: 1; border-color: var(--accent); box-shadow: 0 4px 14px rgba(0, 0, 0, .18); }
+.sort-row.dragging .sort-grip { cursor: grabbing; color: var(--accent); }
+
 /* ───── 页面设置弹窗(右上角齿轮):层级低于公共确认框 ───── */
 .settings-backdrop {
   position: fixed; inset: 0; z-index: 9000;
@@ -483,5 +495,6 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
   .review,
   .crash,
   .metrics,
+  .points,
   .prebuilt { gap: 10px; }
 }

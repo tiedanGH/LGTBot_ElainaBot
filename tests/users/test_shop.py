@@ -1,0 +1,289 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""胜点商店与背包测试 —— users.shop 的商品与背包读写校验、购买与使用,titles.open_pack 的开包范围,points 的扣点与退回,以及「商店」「背包」两条指令。
+
+被测行为:
+  · 商品:分类下要有头衔、颜色要在头衔库里有头衔(只有限定头衔不算)才能上架,名称留空用默认名且不能重名,价格为正整数,行序即序号
+  · 购买:按序号或名称买,胜点不够不扣、不放;买到的放进背包,同一种叠加数量
+  · 使用:头衔包按范围开出头衔并扣掉一个;不能使用、没有可获得的头衔、不重复模式下已集齐都不扣;分类包只开该分类,颜色包只开该颜色,都开不出限定头衔
+  · 限定包:只有限定头衔的分类是限定包,只开这个分类的限定头衔;分类里加了库内头衔立刻变成活动包;类型与能否使用都实时判断
+  · 指令:按钮一律回填;购买成功挂「立即使用」与「我的背包」并记审计;找不到不复述输入;使用的提示同胜利获取,不能使用的带 ❌,找不到物品只挂「我的背包」;「商店」「背包」把胜点与带类型的物品交给图片渲染,走图床时买得起才挂「购买物品」,背包图始终挂「查看商店」、有能使用的物品时左边再挂「使用物品」
+"""
+
+from __future__ import annotations
+
+import random
+import re
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from plugins.LGTBot_ElainaBot.mod import dispatcher
+from plugins.LGTBot_ElainaBot.mod.users import points, shop, titles
+
+U1 = '0123456789ABCDEF0123456789ABCDEF'
+U2 = 'FEDCBA9876543210FEDCBA9876543210'
+
+
+@pytest.fixture(autouse=True)
+def _files(tmp_path, monkeypatch):
+    """头衔、胜点、商店各用一份临时数据。"""
+    for attr, name, kind in (('_players', 'titles.json', dict), ('_colors', 'colors.json', list), ('_categories', 'categories.json', list),
+                             ('_library', 'library.json', list), ('_limited', 'limited.json', list), ('_sets', 'sets.json', list), ('_draw', 'draw.json', dict),
+                             ('_draw_counts', 'draw_counts.json', dict)):
+        monkeypatch.setattr(titles, attr, titles._JsonFile(str(tmp_path / name), kind))
+    for attr, name, kind in (('_points', 'points.json', dict), ('_config', 'points_config.json', dict), ('_daily', 'points_daily.json', dict)):
+        monkeypatch.setattr(points, attr, titles._JsonFile(str(tmp_path / name), kind))
+    for attr, name, kind in (('_products', 'products.json', list), ('_backpacks', 'backpacks.json', dict)):
+        monkeypatch.setattr(shop, attr, titles._JsonFile(str(tmp_path / name), kind))
+    assert titles.set_categories([{'name': '长期'}, {'name': '活动'}]) is None
+    assert titles.set_library([_t('A', '蓝'), _t('B', '红'), _t('E', '蓝', '活动')]) is None
+    assert titles.save_title({'orig': '', 'limited': True, 'name': 'L', 'color': '紫', 'category': '长期'})[1] is None
+
+
+def _t(name, color='蓝', category='长期'):
+    return {'name': name, 'color': color, 'category': category}
+
+
+def _p(kind='category', value='长期', price=10, name=''):
+    return {'kind': kind, 'value': value, 'name': name, 'price': price}
+
+
+def _give(uid, n):
+    assert points.apply_changes([{'openid': uid, 'op': 'set', 'value': n}])[1] is None
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 数据层
+# ─────────────────────────────────────────────────────────────────────────
+
+
+def test_products_need_obtainable_titles_unique_names_and_positive_prices():
+    for rows, err in (([_p('x')], '第 1 个商品格式错误'), ([_p('color', '紫')], '第 1 个商品：这个颜色只有限定头衔或还没有头衔'),     # 紫色只有限定头衔
+                      ([_p('category', '赛季')], '第 1 个商品：这个分类下还没有头衔'), ([_p(price=0)], '第 1 个商品的价格应为 1–1000000 的整数'),
+                      ([_p(), _p(name='长期头衔包')], '商品「长期头衔包」重复'), ([_p(name='名' * 13)], '第 1 个商品：商品名称最多 12 个字'), ('x', '商品格式错误')):
+        assert shop.set_products(rows) == err
+    assert shop.products() == []
+    assert shop.set_products([_p('color', '蓝', 80), _p(price=30, name=' 新手礼包 '), _p('category', '活动', 50)]) is None
+    assert shop.products() == [{'kind': 'color', 'value': '蓝', 'name': '蓝色头衔包', 'price': 80}, {'kind': 'category', 'value': '长期', 'name': '新手礼包', 'price': 30},
+                               {'kind': 'category', 'value': '活动', 'name': '活动头衔包', 'price': 50}]
+
+
+def test_spend_only_when_enough_and_refund_gives_back():
+    _give(U1, 30)
+    assert points.spend(U1, 50) is None and points.balance(U1) == 30
+    assert points.spend(U1, 30) == 0 and points.balance(U1) == 0 and U1 not in points.all_points()
+    points.refund(U1, 30)
+    assert points.balance(U1) == 30
+
+
+def test_buy_by_index_or_name_stacks_and_never_charges_on_failure():
+    assert shop.set_products([_p(price=30), _p('color', '蓝', 80)]) is None
+    _give(U1, 100)
+    assert shop.buy(U1, '3') == (None, 'missing') and shop.buy(U1, '不存在') == (None, 'missing')
+    res, err = shop.buy(U1, '2')
+    assert err == '' and res['points'] == 20 and res['count'] == 1 and res['product']['name'] == '蓝色头衔包'
+    res, err = shop.buy(U1, '蓝色头衔包')
+    assert err == 'poor' and res['points'] == 20 and points.balance(U1) == 20      # 不够:不扣
+    _give(U1, 60)
+    shop.buy(U1, '1')
+    assert shop.buy(U1, '长期头衔包')[0]['count'] == 2
+    assert shop.backpack(U1) == [{'kind': 'color', 'value': '蓝', 'name': '蓝色头衔包', 'count': 1}, {'kind': 'category', 'value': '长期', 'name': '长期头衔包', 'count': 2}]
+    assert points.balance(U1) == 0 and shop.backpack(U2) == []
+
+
+def test_use_opens_packs_within_their_scope_and_never_gives_limited_titles(monkeypatch):
+    monkeypatch.setattr(titles, '_rng', random.Random(7))
+    assert shop.set_backpack(U1, [{'kind': 'category', 'value': '活动', 'name': '活动头衔包', 'count': 5},
+                                  {'kind': 'color', 'value': '红', 'name': '红色头衔包', 'count': 1}]) is None
+    res, err = shop.use(U1, '活动头衔包')
+    assert err == '' and [t['name'] for t in res['result']['titles']] == ['E'] and res['left'] == 4      # 分类包只开该分类
+    res, err = shop.use(U1, '2')
+    assert err == '' and [t['name'] for t in res['result']['titles']] == ['B'] and res['left'] == 0      # 颜色包只开该颜色,用完从背包里拿掉
+    assert shop.backpack(U1) == [{'kind': 'category', 'value': '活动', 'name': '活动头衔包', 'count': 4}]
+    assert {t['name'] for t in titles.get(U1)['titles']} == {'E', 'B'}
+    for _ in range(20):
+        r = titles.open_pack(U1, 'category', '长期')
+        assert all(t['name'] != 'L' for t in r['titles'])               # 长期里的限定头衔开不出来
+
+
+def test_use_keeps_the_item_when_it_cannot_give_anything():
+    assert titles.set_draw_config(dict(titles.draw_config(), repeat=False)) is None
+    assert shop.set_backpack(U1, [{'kind': 'category', 'value': '活动', 'name': '活动头衔包', 'count': 2}, {'kind': 'custom', 'value': '', 'name': '纪念徽章', 'count': 1},
+                                  {'kind': 'color', 'value': '紫', 'name': '紫色头衔包', 'count': 1}]) is None
+    assert shop.use(U1, '活动头衔包')[1] == ''
+    assert shop.use(U1, '活动头衔包') == ({'item': {'kind': 'category', 'value': '活动', 'name': '活动头衔包', 'count': 1}}, 'complete')     # 不重复模式下已集齐
+    assert shop.use(U1, '纪念徽章')[1] == 'unusable'
+    assert shop.use(U1, '紫色头衔包')[1] == 'empty'                         # 紫色只有限定头衔
+    assert shop.use(U1, '9') == (None, 'missing')
+    assert [it['count'] for it in shop.backpack(U1)] == [1, 1, 1]
+    assert [(d['flavor'], d['usable']) for d in map(shop.describe, shop.backpack(U1))] == [('event', True), ('', False), ('color', False)]
+
+
+def test_limited_only_category_is_a_limited_pack_until_it_gets_library_titles(monkeypatch):
+    """★ 分类里只有限定头衔时是限定包,能上架,只开这个分类的限定头衔;分类里加了库内头衔立刻变成活动包,只开库内头衔;没有头衔的分类无法使用。"""
+    monkeypatch.setattr(titles, '_rng', random.Random(3))
+    assert titles.set_categories([{'name': '长期'}, {'name': '活动'}, {'name': '圣诞节'}, {'name': '赛季'}]) is None
+    for name, color in (('M', '紫'), ('N', '红')):
+        assert titles.save_title({'orig': '', 'limited': True, 'name': name, 'color': color, 'category': '圣诞节'})[1] is None
+    assert [titles.pack_state('category', c) for c in ('长期', '活动', '圣诞节', '赛季')] == [('long', True), ('event', True), ('limited', True), ('event', False)]
+    assert shop.set_products([_p('category', '圣诞节', 20)]) is None
+    item = shop.products()[0]
+    assert item['name'] == '圣诞节头衔包' and shop.describe(item) == dict(item, flavor='limited', usable=True)
+    opened = [titles.open_pack(U1, 'category', '圣诞节') for _ in range(30)]
+    assert {r['titles'][0]['name'] for r in opened} == {'M', 'N'} and {r['flavor'] for r in opened} == {'limited'}     # 长期里的限定头衔 L 开不出
+    assert titles.set_library(titles.library() + [_t('X', '蓝', '圣诞节')]) is None
+    assert shop.describe(item) == dict(item, flavor='event', usable=True)
+    assert {titles.open_pack(U1, 'category', '圣诞节')['titles'][0]['name'] for _ in range(10)} == {'X'}
+
+
+def test_set_backpack_validates_and_keeps_unknown_items_unusable():
+    for items, err in (('x', '背包格式错误'), ([{'kind': 'category', 'value': '', 'name': 'X', 'count': 1}], '第 1 个物品格式错误'),
+                       ([{'kind': 'custom', 'name': '', 'count': 1}], '第 1 个物品：物品名称不能为空'), ([{'kind': 'custom', 'name': 'X', 'count': 0}], '第 1 个物品的数量应为 1–999 的整数'),
+                       ([{'kind': 'custom', 'name': 'X', 'count': 1}, {'kind': 'custom', 'name': 'X', 'count': 2}], '物品「X」重复')):
+        assert shop.set_backpack(U1, items) == err
+    assert shop.set_backpack('bad', []) == 'OpenID 应为 32 位字母或数字'
+    assert shop.set_backpack(U1, [{'kind': 'mystery', 'value': 'v', 'name': '神秘物品', 'count': 2}, {'kind': 'custom', 'value': 'ignored', 'name': '徽章', 'count': 1}]) is None
+    bag = shop.backpack(U1)
+    assert bag == [{'kind': 'mystery', 'value': 'v', 'name': '神秘物品', 'count': 2}, {'kind': 'custom', 'value': '', 'name': '徽章', 'count': 1}]
+    assert [shop.describe(it) for it in bag] == [dict(it, flavor='', usable=False) for it in bag] and shop.all_backpacks() == {U1: bag}
+    assert shop.set_backpack(U1, []) is None and shop.all_backpacks() == {}
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 指令
+# ─────────────────────────────────────────────────────────────────────────
+
+
+def _ev(content, *, uid=U1, interaction=False):
+    ev = MagicMock()
+    ev.event_type = dispatcher.GROUP_AT_MESSAGE_CREATE
+    ev.is_at_self, ev.message_id = True, 'M1'
+    ev.is_group, ev.is_direct = True, False
+    ev.group_id, ev.channel_id, ev.appid = 'G1', '', ''
+    ev.user_id, ev.content, ev.is_interaction = uid, content, interaction
+    ev.reply, ev.reply_image = AsyncMock(), AsyncMock()
+    return ev
+
+
+@pytest.fixture
+def audits(monkeypatch):
+    out = []
+    monkeypatch.setattr(dispatcher.audit, 'record', lambda *a, **k: out.append((a, k.get('src'))))
+    monkeypatch.setattr(titles.userinfo, 'get_name', lambda uid: {U1: '铁蛋'}.get(uid, ''))
+    return out
+
+
+async def _shop(content, **kw):
+    ev = _ev(content, **kw)
+    await dispatcher.lgtbot_shop(ev, re.search(dispatcher._P_SHOP, content))
+    return ev
+
+
+async def _bag(content, **kw):
+    ev = _ev(content, **kw)
+    await dispatcher.lgtbot_backpack(ev, re.search(dispatcher._P_BACKPACK, content))
+    return ev
+
+
+async def test_buy_command_offers_quick_use_and_never_echoes_the_input(audits):
+    assert shop.set_products([_p(price=30)]) is None
+    _give(U1, 50)
+    ev = await _shop('商店 购买 长期头衔包')
+    assert ev.reply.await_args.args[0] == f'<@{U1}>\n✅ 购买成功：「长期头衔包」已放进背包，剩余胜点 20'
+    rows = ev.reply.await_args.kwargs['buttons']
+    assert (rows[0][0]['data'], rows[0][0]['type'], rows[0][0]['style']) == ('/背包 使用 长期头衔包', 2, 4) and rows[0][1] == dispatcher.buttons.BTN_BACKPACK     # 回填:回调会用掉点击者的物品
+    assert audits == [(('points', '购买商品', f'铁蛋 ({U1})：「长期头衔包」，胜点 -30，剩余 20'), '指令')]
+    ev = await _shop('商店 购买 1')
+    assert ev.reply.await_args.args[0].endswith('❌ 胜点不足：「长期头衔包」需要 30 胜点，您当前有 20 胜点')
+    ev = await _shop('商店 购买 神秘大礼包')
+    assert '神秘大礼包' not in ev.reply.await_args.args[0] and '没有这个商品' in ev.reply.await_args.args[0]
+    assert len(audits) == 1
+
+
+async def test_use_command_tells_what_was_obtained_and_audits(audits, monkeypatch):
+    monkeypatch.setattr(titles, '_rng', random.Random(1))
+    assert shop.set_backpack(U1, [{'kind': 'color', 'value': '红', 'name': '红色头衔包', 'count': 2}, {'kind': 'custom', 'value': '', 'name': '徽章', 'count': 1}]) is None
+    ev = await _bag('背包 使用 1')
+    text = ev.reply.await_args.args[0]
+    assert text.startswith(f'<@{U1}>\n🎁 打开「红色头衔包」\n🎉 恭喜您获得头衔：') and '{B}' in text and text.endswith('\n剩余 1 个')
+    assert ev.reply.await_args.kwargs['buttons'] == [[dispatcher.buttons.BTN_MY_TITLES, dispatcher.buttons.BTN_BACKPACK]]
+    assert audits == [(('points', '使用物品', f'铁蛋 ({U1})：打开「红色头衔包」，获得 「B」'), '指令')]
+    assert (await _bag('背包 使用 徽章')).reply.await_args.args[0].endswith('❌ 「徽章」不能使用')
+    assert shop.set_backpack(U1, shop.backpack(U1) + [{'kind': 'color', 'value': '紫', 'name': '紫色头衔包', 'count': 1}]) is None
+    assert (await _bag('背包 使用 紫色头衔包')).reply.await_args.args[0].endswith('❌ 「紫色头衔包」无法使用：没有可获得的头衔，物品保留在背包中')
+    assert shop.backpack(U1)[-1]['count'] == 1
+    ev = await _bag('背包 使用 不存在的东西')
+    assert '不存在的东西' not in ev.reply.await_args.args[0] and len(audits) == 1
+    assert ev.reply.await_args.kwargs['buttons'] == [[dispatcher.buttons.BTN_BACKPACK]]
+    text = (await _bag('背包 使用 红色头衔包')).reply.await_args.args[0]
+    assert text.startswith(f'<@{U1}>\n🎁 打开「红色头衔包」\n🎉') and '剩余' not in text           # 用掉最后一个不写剩余
+
+
+async def test_shop_and_backpack_views_hand_points_and_items_to_the_renderers(monkeypatch):
+    from plugins.LGTBot_ElainaBot.mod.messaging import uploader
+    calls = []
+    monkeypatch.setattr(dispatcher.shop_image, 'render_shop', lambda *a: calls.append(('shop', a)) or b'SHOP')
+    monkeypatch.setattr(dispatcher.shop_image, 'render_backpack', lambda *a: calls.append(('bag', a)) or b'BAG')
+    monkeypatch.setattr(dispatcher.titles_image, 'missing_dependency', lambda: '')
+    monkeypatch.setattr(uploader, 'SELECTED_BACKEND', '')
+    monkeypatch.setattr(dispatcher.userinfo, 'display_name', lambda uid: '铁蛋')
+    assert shop.set_products([_p(price=30)]) is None
+    assert shop.set_backpack(U1, [{'kind': 'custom', 'value': '', 'name': '徽章', 'count': 1}]) is None
+    _give(U1, 7)
+    (await _shop('商店')).reply_image.assert_awaited_once_with(b'SHOP')
+    (await _bag('背包')).reply_image.assert_awaited_once_with(b'BAG')
+    colors = {c['name']: c['hex'] for c in titles.colors()}
+    assert calls[0][1] == ('铁蛋　', 7, [dict(shop.products()[0], flavor='long', usable=True)], colors)
+    assert calls[1][1] == ('铁蛋　', 7, 0, [dict(shop.backpack(U1)[0], flavor='', usable=False)], colors)
+    assert '商店 购买' in (await _shop('商店 帮助')).reply.await_args.args[0]          # 认不出的子指令回帮助
+
+
+async def test_image_buttons_guide_buying_and_using_only_when_they_apply(monkeypatch):
+    """★ 走图床时图下挂按钮:买得起任一商品才挂「购买物品」;背包图始终挂「查看商店」,有能使用的物品时左边再挂「使用物品」,没有可获得头衔的头衔包与自定义物品都不算能使用。"""
+    from plugins.LGTBot_ElainaBot.mod.messaging import uploader
+    monkeypatch.setattr(dispatcher.shop_image, 'render_shop', lambda *a: b'SHOP')
+    monkeypatch.setattr(dispatcher.shop_image, 'render_backpack', lambda *a: b'BAG')
+    monkeypatch.setattr(dispatcher.titles_image, 'missing_dependency', lambda: '')
+    monkeypatch.setattr(uploader, 'SELECTED_BACKEND', 'cos')
+    monkeypatch.setattr(uploader, 'upload_image', AsyncMock(return_value='https://img.example/x.png'))
+    monkeypatch.setattr(uploader, 'get_image_size', lambda img: (10, 20))
+    monkeypatch.setattr(dispatcher.userinfo, 'display_name', lambda uid: '')
+    assert shop.set_products([_p(price=30), _p('color', '蓝', 80)]) is None
+    _give(U1, 29)
+    ev = await _shop('商店')
+    assert ev.reply.await_args.args[0] == f'<@{U1}>\n![商店 #10px #20px](https://img.example/x.png)' and 'buttons' not in ev.reply.await_args.kwargs
+    _give(U1, 30)
+    rows = (await _shop('商店')).reply.await_args.kwargs['buttons']
+    assert rows == [[dispatcher.buttons.BTN_SHOP_BUY]] and rows[0][0]['data'] == '/商店 购买 '
+    assert shop.set_backpack(U1, [{'kind': 'custom', 'value': '', 'name': '徽章', 'count': 1}, {'kind': 'color', 'value': '紫', 'name': '紫色头衔包', 'count': 1}]) is None
+    assert (await _bag('背包')).reply.await_args.kwargs['buttons'] == [[dispatcher.buttons.BTN_SHOP]]
+    assert shop.set_backpack(U1, shop.backpack(U1) + [{'kind': 'color', 'value': '蓝', 'name': '蓝色头衔包', 'count': 1}]) is None
+    rows = (await _bag('背包')).reply.await_args.kwargs['buttons']
+    assert rows == [[dispatcher.buttons.BTN_BAG_USE, dispatcher.buttons.BTN_SHOP]] and rows[0][0]['data'] == '/背包 使用 '
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 图片
+# ─────────────────────────────────────────────────────────────────────────
+
+
+def test_shop_and_backpack_images_grow_by_rows_of_four():
+    """★ 商品与物品四个一行,多一行图片就加高一格,背包格子没有标价那一行、矮一截;一个都没有时画提示框;各类头衔包与认不出的物品(问号方块)都能画;不能使用的物品顶部标小胶囊。"""
+    pytest.importorskip('PIL')
+    from io import BytesIO
+    from PIL import Image
+    from plugins.LGTBot_ElainaBot.mod.stats import stats_image
+    from plugins.LGTBot_ElainaBot.mod.users import shop_image
+    if not stats_image._find_font():
+        pytest.skip('没有中文字体')
+    colors = {c['name']: c['hex'] for c in titles.colors()}
+    size = lambda png: Image.open(BytesIO(png)).size
+    prods = [dict(_p(price=10, name=f'商品{i}'), flavor=f, usable=True) for i, f in enumerate(('long', 'event', 'limited', 'color', 'long'))]
+    w4, h4 = size(shop_image.render_shop('铁蛋　', 7, prods[:4], colors))
+    w5, h5 = size(shop_image.render_shop('铁蛋　', 7, prods, colors))
+    assert w4 == w5 == shop_image.width() and h5 - h4 == shop_image.CELL_H + shop_image.GAP
+    assert size(shop_image.render_shop('', 0, [], colors))[1] < h4
+    items = [{'kind': 'mystery', 'value': '', 'name': '神秘物品', 'count': 3}, {'kind': 'color', 'value': '紫', 'name': '紫色头衔包', 'count': 1}]
+    assert size(shop_image.render_backpack('', 0, 0, [shop.describe(it) for it in items], colors)) == (w4, h4 - shop_image.CELL_H + shop_image.BAG_CELL_H)
+    assert [shop_image._tag(shop.describe(it)) for it in items + [{'kind': 'color', 'value': '蓝', 'name': '蓝色头衔包', 'count': 1}]] == ['不可使用', '无法使用', '']
