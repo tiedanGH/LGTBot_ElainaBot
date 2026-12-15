@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""「头衔系统」标签 —— 颜色、分类的新增 / 编辑 / 排序,头衔库与限定库的头衔新增 / 编辑 / 删除,套装与系列,头衔获取配置,全部玩家持有的头衔与当前装备的查看、编辑、装备与删除,头衔批量授予。
+"""「头衔系统」标签 —— 颜色、分类的新增 / 编辑 / 排序,头衔库与限定库的头衔新增 / 编辑 / 删除与批量编辑,套装与系列,头衔获取配置,全部玩家持有的头衔与当前装备的查看、编辑、装备与删除,头衔批量授予。
 
 Python 侧职责:
   · ``TAB_HTML`` / ``TAB_CSS`` / ``TAB_JS`` 从 ``templates/titles/`` 加载
@@ -100,6 +100,25 @@ def _presets_diff(before: list, after: list, origs: list) -> str:
 
 def _title_label(t: dict) -> str:
     return f'「{t["name"]} · {t["color"]} · {t["category"]}」'
+
+
+def _library_diff(before: list, rows: list, gone_note) -> str:
+    """头衔库 / 限定库批量编辑的审计详情:新增 / 修改 / 删除(``gone_note(名字)`` 给删掉的补一句去向)与同分类同颜色内的先后变化;``rows`` 是已通过校验的请求行。"""
+    b = {t['name']: t for t in before}
+    pairs = [(r.get('orig') or '', {'name': r['name'].strip(), 'color': r['color'], 'category': r['category']}) for r in rows]
+    origs = {o for o, _ in pairs}
+    parts = [_join('新增', [_title_label(t) for o, t in pairs if o not in b]),
+             _join('修改', [f'{_title_label(b[o])} → {_title_label(t)}' for o, t in pairs if o in b and b[o] != t]),
+             _join('删除', [_title_label(t) + gone_note(n) for n, t in b.items() if n not in origs])]
+    # 样式没变的头衔在各自分组里的原先后,不再递增就是调过排序
+    pos = {n: i for i, n in enumerate(b)}
+    groups: dict = {}
+    for o, t in pairs:
+        if o in b and (b[o]['color'], b[o]['category']) == (t['color'], t['category']):
+            groups.setdefault((t['category'], t['color']), []).append(pos[o])
+    if any(seq != sorted(seq) for seq in groups.values()):
+        parts.append('调整排序')
+    return '；'.join(p for p in parts if p)
 
 
 def _set_label(s: dict) -> str:
@@ -233,6 +252,34 @@ async def categories_handler(request) -> 'web.Response':
 
 def _where(t: dict) -> str:
     return '限定库' if t['limited'] else '头衔库'
+
+
+async def library_handler(request) -> 'web.Response':
+    """``POST /api/ext/lgtbot/titles/library`` body ``{limited, titles: [{orig?, name, color, category}]}`` —— 批量编辑头衔库(``limited`` 为假)或限定库:按行序整份覆盖,同分类同颜色的先后即排序;改名与改样式同步给持有者;头衔库删掉的有人持有时移进限定库,限定库删掉的连同持有者手里的一起删掉;内容没变不记审计。"""
+    body = await _json_body(request)
+    if body is None:
+        return _fail('请求体不是 JSON 对象')
+    limited, rows = body.get('limited'), body.get('titles')
+    if not isinstance(limited, bool):
+        return _fail('头衔库格式错误')
+    where = '限定库' if limited else '头衔库'
+    held: dict = {}
+    for rec in titles.all_records().values():
+        for t in rec['titles']:
+            held[t['name']] = held.get(t['name'], 0) + 1
+    before = titles.limited() if limited else titles.library()
+    err = (titles.set_limited if limited else titles.set_library)(rows)
+    if err:
+        return _fail(err)
+    if limited:
+        note = lambda n: f'（已从 {held[n]} 位玩家那里移除）' if held.get(n) else ''
+    else:
+        moved = {t['name'] for t in titles.limited()}
+        note = lambda n: '（有人持有，已移到限定库）' if n in moved else ''
+    detail = _library_diff(before, rows, note)
+    if detail:
+        audit.record('title', f'编辑{where}', detail)
+    return web.json_response({'success': True, 'message': f'{where}已保存', **_payload()})
 
 
 async def title_handler(request) -> 'web.Response':

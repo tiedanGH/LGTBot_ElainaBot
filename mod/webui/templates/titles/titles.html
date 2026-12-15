@@ -1,6 +1,6 @@
 <div class="titles">
 
-  <!-- ──── 颜色 / 分类:胶囊可同时按两者筛选下方头衔库、限定库与玩家,按钮新增 / 编辑;头衔库默认折叠,套装 / 系列在里面合成一个胶囊 ──── -->
+  <!-- ──── 颜色 / 分类:胶囊可同时按两者筛选下方头衔库、限定库与玩家,编辑按钮打开弹窗;头衔库默认折叠,套装 / 系列在里面合成一个胶囊 ──── -->
   <section class="dash-section">
     <div class="dash-section-header">
       <div class="titles-head-left">
@@ -18,32 +18,30 @@
       <span class="titles-bar-label">颜色</span>
       <div id="titles-color-chips" class="titles-level-chips"></div>
       <div class="titles-level-actions">
-        <button id="titles-color-add" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增颜色</span></button>
         <button id="titles-color-edit" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-edit"/></svg><span class="btn-label">编辑颜色</span></button>
       </div>
     </div>
-    <div id="titles-color-editor" class="titles-level-editor" hidden></div>
 
     <div id="titles-category-bar" class="titles-level-bar">
       <span class="titles-bar-label">分类</span>
       <div id="titles-category-chips" class="titles-level-chips"></div>
       <div class="titles-level-actions">
-        <button id="titles-category-add" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增分类</span></button>
         <button id="titles-category-edit" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-edit"/></svg><span class="btn-label">编辑分类</span></button>
       </div>
     </div>
-    <div id="titles-category-editor" class="titles-level-editor" hidden></div>
 
     <div class="titles-lib">
       <div class="titles-lib-head">
         <button id="titles-lib-toggle" class="titles-lib-toggle" type="button" aria-expanded="false">
           <svg class="ui-icon titles-lib-caret"><use href="#i-arrow-down"/></svg><span class="btn-label">头衔库</span><span id="titles-lib-count" class="title-count" title="头衔库数量">0</span><span id="titles-limited-count" class="title-count titles-limited-count" title="限定库数量">0</span>
         </button>
+        <button id="titles-lib-batch" class="dash-btn dash-btn-small titles-lib-batch" type="button" title="批量编辑头衔库"><svg class="ui-icon btn-icon"><use href="#i-edit"/></svg><span class="btn-label">批量编辑</span></button>
+        <button id="titles-limited-batch" class="dash-btn dash-btn-small titles-limited-batch" type="button" title="批量编辑限定库"><svg class="ui-icon btn-icon"><use href="#i-edit"/></svg><span class="btn-label">批量编辑限定</span></button>
         <div id="titles-lib-actions" class="titles-level-actions">
           <button id="titles-lib-add" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增头衔</span></button>
-          <button id="titles-limited-add" class="dash-btn dash-btn-small titles-limited-add"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增限定头衔</span></button>
-          <button id="titles-set-add" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-plus-square"/></svg><span class="btn-label">新建套装</span></button>
-          <button id="titles-series-add" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-plus-square"/></svg><span class="btn-label">新建系列</span></button>
+          <button id="titles-limited-add" class="dash-btn dash-btn-small titles-limited-add"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增限定</span></button>
+          <button id="titles-set-add" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-plus-square"/></svg><span class="btn-label">创建套装</span></button>
+          <button id="titles-series-add" class="dash-btn dash-btn-small"><svg class="ui-icon btn-icon"><use href="#i-plus-square"/></svg><span class="btn-label">创建系列</span></button>
         </div>
       </div>
       <!-- 头衔库在上,限定库接在下面,同一个开关展开 -->
@@ -102,6 +100,16 @@
   <!-- 头衔弹窗(新增 / 编辑头衔库与限定库的头衔):内容由 titles.js 渲染 -->
   <div id="titles-title-backdrop" class="titles-modal-backdrop" hidden>
     <div id="titles-title" class="titles-modal titles-title" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- 颜色 / 分类编辑弹窗:内容由 titles.js 渲染 -->
+  <div id="titles-preset-backdrop" class="titles-modal-backdrop" hidden>
+    <div id="titles-preset" class="titles-modal titles-preset" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- 头衔库批量编辑弹窗:内容由 titles.js 渲染 -->
+  <div id="titles-libedit-backdrop" class="titles-modal-backdrop" hidden>
+    <div id="titles-libedit" class="titles-modal titles-libedit" role="dialog" aria-modal="true"></div>
   </div>
 
   <!-- 套装 / 系列编辑弹窗:内容由 titles.js 渲染 -->

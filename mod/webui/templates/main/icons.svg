@@ -208,6 +208,9 @@
   <symbol id="i-zap" viewBox="0 0 24 24">
     <path d="M13.4 2.4 4.6 13.6h6.4l-.8 8 8.8-11.2h-6.4z"/>
   </symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24">
+    <circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>
+  </symbol>
   <symbol id="i-list" viewBox="0 0 24 24">
     <path d="M8.6 6.4h11.8M8.6 12h11.8M8.6 17.6h11.8"/>
     <path d="M4.2 6.4h.01M4.2 12h.01M4.2 17.6h.01"/>

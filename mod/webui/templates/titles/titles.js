@@ -1,6 +1,6 @@
 /* ──── 头衔系统 tab ────
  * 读写都走真路由:保存 / 删除 / 刷新都回完整 payload,整块重绘。
- * 颜色、分类在顶部编辑框里改;头衔库与限定库的头衔、玩家、批量授予、套装与系列、获取配置各有弹窗,草稿在 titlesPresetEdit / titlesTitleEdit / titlesEditing / titlesGrant / titlesSetEdit / titlesDrawEdit 里,重绘不丢。
+ * 颜色与分类、头衔库与限定库的头衔及批量编辑、玩家、批量授予、套装与系列、获取配置各有弹窗,草稿在 titlesPresetEdit / titlesLibEdit / titlesTitleEdit / titlesEditing / titlesGrant / titlesSetEdit / titlesDrawEdit 里,重绘不丢。
  * 筛选同操作审计:titlesFilter.color / .category 各是一个 Set<名字>,空集 = 不限;两者同时生效,作用于头衔库、限定库与玩家(拥有任一符合的头衔)。
  * 与头衔库同名的玩家头衔是库内头衔,与限定库同名的是限定头衔(虚线框,只在持有者的头衔列表里出现);限定头衔要先在限定库里新建才能发给玩家。排序一律先分类再颜色。
  * 套装 / 系列在头衔库与玩家卡片里各合成一个胶囊,悬停浮出成员;套装整套增删,系列成员各自持有。重复的头衔写数量。点头衔胶囊打开头衔弹窗,点套装 / 系列胶囊打开套装弹窗。
@@ -18,6 +18,7 @@ const TITLES_TITLE_DELETE_ROUTE = '__TITLES_TITLE_DELETE_ROUTE__';
 const TITLES_GRANT_ROUTE = '__TITLES_GRANT_ROUTE__';
 const TITLES_SETS_ROUTE = '__TITLES_SETS_ROUTE__';
 const TITLES_DRAW_ROUTE = '__TITLES_DRAW_ROUTE__';
+const TITLES_LIBRARY_ROUTE = '__TITLES_LIBRARY_ROUTE__';
 const TITLES_SET_KINDS = {set: '套装', series: '系列'};
 const TITLES_HEX_RE = /^#?([0-9A-Fa-f]{6})$/;
 /* 颜色 / 分类已不存在的头衔照常保留,灰色、「未分类」兜底(同后端) */
@@ -36,8 +37,10 @@ let titlesSearchResults = [];
 /* 弹窗里编辑中的玩家:{openid, name, avatar, isNew, rows, eq: 装备着的头衔名 Set(套装行记成员名,按装备先后), sel: 选中的那一行, q: 添加头衔的搜索词, dirty, msg};null = 弹窗关闭。
  * rows 里头衔行是 {name, color, category, lib, count},整套持有的套装是一行 {set, members: [{name, color, category}], counts: {成员: 数量}, count, count0};数量存输入框原文 */
 let titlesEditing = null;
-/* 编辑中的颜色 / 分类表:{rows: [{orig, name, hex?}], dirty, msg};orig 是原来的名称,为空的行是新增;行序即排序 */
-const titlesPresetEdit = {color: null, category: null};
+/* 颜色 / 分类编辑弹窗:{kind, rows: [{orig, name, hex?}], dirty, msg};orig 是原来的名称,为空的行是新增;行序即排序;null = 弹窗关闭 */
+let titlesPresetEdit = null;
+/* 头衔库 / 限定库批量编辑弹窗:{limited, rows: [{orig, name, color, category, set}], dirty, msg};set 是所在的套装 / 系列;按分类、颜色分组展示,组内按行序;null = 弹窗关闭 */
+let titlesLibEdit = null;
 /* 头衔弹窗:{orig, origLimited, rows: [{name, color, category}], limited, dirty, msg};orig 为空是新增(可以多行),编辑时只有一行;null = 弹窗关闭 */
 let titlesTitleEdit = null;
 /* 批量授予弹窗:{pick: 下拉的值(头衔库 / 限定库的头衔或套装), q: 搜索框, results: 搜索结果, players: 已选玩家, msg};null = 弹窗关闭 */
@@ -307,49 +310,143 @@ function titlesRenderPresetChips(kind) {
   document.getElementById('titles-' + kind + '-chips').innerHTML = chips.join('');
 }
 
-function titlesRenderPresetEditor(kind) {
+/* 行首拖动把手 */
+function titlesGrip() {
+  return '<span class="titles-drag" title="拖动排序"><svg class="ui-icon"><use href="#i-grip"/></svg></span>';
+}
+
+/* 拖动排序:按住行首把手上下拖,鼠标与触屏通用;只在所在的 .titles-sort-list 里移动,贴近滚动区边缘时自动滚动;松手后顺序变了才按新的行号顺序回调 */
+function titlesSortable(box, onDone) {
+  box.addEventListener('pointerdown', ev => {
+    const grip = ev.target.closest('.titles-drag');
+    if (!grip || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
+    const row = grip.closest('.titles-sort-row');
+    const list = row.parentElement;
+    const scroller = box.querySelector('.titles-modal-body');
+    const order = () => [...box.querySelectorAll('.titles-sort-row')].map(r => +r.dataset.row);
+    const before = order().join();
+    let y = ev.clientY;
+    ev.preventDefault();
+    grip.setPointerCapture(ev.pointerId);
+    row.classList.add('dragging');
+    const place = () => {
+      const next = [...list.children].find(r => r !== row && y < r.getBoundingClientRect().top + r.offsetHeight / 2);
+      if (next) {
+        if (row.nextElementSibling !== next) list.insertBefore(row, next);
+      } else if (list.lastElementChild !== row) {
+        list.appendChild(row);
+      }
+    };
+    let raf = 0;
+    const tick = () => {
+      const b = scroller.getBoundingClientRect();
+      const d = y < b.top + 40 ? y - b.top - 40 : y > b.bottom - 40 ? y - b.bottom + 40 : 0;
+      if (d) {
+        scroller.scrollTop += Math.max(-16, Math.min(16, d / 2));
+        place();
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    const move = e => {
+      y = e.clientY;
+      place();
+    };
+    const end = () => {
+      cancelAnimationFrame(raf);
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', end);
+      grip.removeEventListener('pointercancel', end);
+      row.classList.remove('dragging');
+      const after = order();
+      if (after.join() !== before) onDone(after);
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+  });
+}
+
+/* 重绘弹窗内容时保住滚动位置,长列表里删一行不会跳回顶部 */
+function titlesRenderKeepScroll(box, html) {
+  const old = box.querySelector('.titles-modal-body');
+  const top = old ? old.scrollTop : 0;
+  box.innerHTML = html;
+  const body = box.querySelector('.titles-modal-body');
+  if (body) body.scrollTop = top;
+}
+
+/* ──── 颜色 / 分类编辑弹窗:拖动行首把手排序 ──── */
+
+function titlesOpenPresetEditor(kind) {
   const P = TITLES_PRESETS[kind];
-  const box = document.getElementById('titles-' + kind + '-editor');
-  const e = titlesPresetEdit[kind];
-  box.hidden = !e;
-  document.getElementById('titles-' + kind + '-bar').hidden = !!e;
+  titlesPresetEdit = {kind, rows: titlesData[P.key].map(p => P.hex ? {orig: p.name, name: p.name, hex: p.hex} : {orig: p.name, name: p.name}), dirty: false, msg: null};
+  titlesRenderPresetEditor();
+}
+
+/* 末尾加一行并聚焦名称 */
+function titlesAddPresetRow() {
+  const e = titlesPresetEdit;
+  e.rows.push(TITLES_PRESETS[e.kind].hex ? {orig: '', name: '', hex: ''} : {orig: '', name: ''});
+  e.dirty = true;
+  titlesRenderPresetEditor();
+  const names = document.querySelectorAll('#titles-preset .titles-level-name');
+  if (names.length) names[names.length - 1].focus();
+}
+
+async function titlesClosePresetEditor() {
+  const e = titlesPresetEdit;
+  if (e && e.dirty && !await dashConfirm('正在编辑的' + TITLES_PRESETS[e.kind].label + '还没有保存，确定放弃修改？', {level: 'warn', okText: '放弃修改'})) return;
+  titlesPresetEdit = null;
+  titlesRenderPresetEditor();
+}
+
+function titlesRenderPresetEditor() {
+  const backdrop = document.getElementById('titles-preset-backdrop');
+  const box = document.getElementById('titles-preset');
+  const e = titlesPresetEdit;
+  backdrop.hidden = !e;
   if (!e) {
     box.innerHTML = '';
     return;
   }
+  const P = TITLES_PRESETS[e.kind];
   const usage = titlesUsage(P.field);
-  const last = e.rows.length - 1;
   const rows = e.rows.map((r, i) => {
     const hex = P.hex ? titlesNormHex(r.hex) : '';
     const used = r.orig ? (usage[r.orig] || 0) : 0;
     const lock = used ? ' disabled title="被 ' + used + ' 个头衔使用，先给这些头衔换一个' + P.label + '"'
-                      : (e.rows.length <= 1 ? ' disabled title="至少保留一个' + P.label + '"' : '');
-    return '<div class="titles-level-row" data-row="' + i + '">' +
+                      : e.rows.length <= 1 ? ' disabled title="至少保留一个' + P.label + '"' : ' title="删除"';
+    return '<div class="titles-sort-row titles-level-row" data-row="' + i + '">' + titlesGrip() +
       (P.hex ? '<input type="color" class="titles-level-pick" value="' + (hex || '#808080').toLowerCase() + '" title="选择颜色">' : '') +
       '<input type="text" class="titles-level-name" maxlength="' + escapeHtml(titlesData.preset_name_max) + '" placeholder="' + P.label + '名称" autocomplete="off" spellcheck="false"' +
         ' value="' + escapeHtml(r.name) + '"' + (hex ? ' style="color:' + hex + '"' : '') + '>' +
       (P.hex ? '<input type="text" class="titles-level-hexinput" maxlength="7" placeholder="#RRGGBB" autocomplete="off" spellcheck="false" value="' + escapeHtml(r.hex) + '">' : '') +
       '<span class="titles-level-usage">' + (r.orig ? (used ? used + ' 个头衔' : '未使用') : '新增') + '</span>' +
-      '<button class="dash-btn dash-btn-small titles-level-move" type="button" data-act="preset-up" title="上移"' + (i ? '' : ' disabled') + '><svg class="ui-icon btn-icon"><use href="#i-arrow-up"/></svg></button>' +
-      '<button class="dash-btn dash-btn-small titles-level-move" type="button" data-act="preset-down" title="下移"' + (i < last ? '' : ' disabled') + '><svg class="ui-icon btn-icon"><use href="#i-arrow-down"/></svg></button>' +
-      '<button class="dash-btn dash-btn-small" type="button" data-act="preset-del"' + lock + '><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">删除</span></button>' +
+      '<button class="dash-btn dash-btn-small titles-row-del" type="button" data-act="preset-del"' + lock + '><svg class="ui-icon btn-icon"><use href="#i-x"/></svg></button>' +
     '</div>';
   }).join('');
   const msg = e.msg || ['', 'info'];
-  box.innerHTML = '<div class="titles-level-rows">' + rows + '</div>' +
-    '<div class="titles-edit-actions">' +
-      '<button class="dash-btn dash-btn-small" type="button" data-act="preset-add"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增' + P.label + '</span></button>' +
+  titlesRenderKeepScroll(box,
+    '<div class="titles-modal-head titles-grant-head"><span class="titles-grant-heading">编辑' + P.label + '</span>' +
+      '<button class="titles-modal-close" type="button" data-act="preset-cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button></div>' +
+    '<div class="titles-modal-body">' +
+      '<p class="titles-hint">拖动左侧把手排序；在用的' + P.label + '不能删除，改名同步到头衔与玩家</p>' +
+      '<div class="titles-sort-list">' + rows + '</div>' +
+      '<div><button class="dash-btn dash-btn-small" type="button" data-act="preset-add"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增' + P.label + '</span></button></div>' +
+    '</div>' +
+    '<div class="titles-modal-foot titles-edit-actions">' +
       '<span class="titles-edit-stat"></span>' +
       '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + statusHtml(msg[0], msg[1]) + '</span>' +
       '<button class="dash-btn dash-btn-small" type="button" data-act="preset-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
       '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="preset-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
-    '</div>';
-  titlesUpdatePresetStat(kind);
+    '</div>');
+  titlesUpdatePresetStat();
 }
 
 /* 草稿对比已保存的颜色 / 分类:没有原名的是新增,名字或 HEX 变了的是修改,原名不在草稿里的是删除;留下的几项先后变了是调整排序 */
-function titlesPresetChanges(kind, e) {
-  const P = TITLES_PRESETS[kind];
+function titlesPresetChanges(e) {
+  const P = TITLES_PRESETS[e.kind];
   const saved = titlesData[P.key] || [];
   const byName = new Map(saved.map(p => [p.name, p]));
   const kept = e.rows.filter(r => byName.has(r.orig));
@@ -359,95 +456,68 @@ function titlesPresetChanges(kind, e) {
   return {added: e.rows.filter(r => !r.orig).length, modified: kept.filter(changed).length, deleted: saved.length - keptNames.size, reordered: kept.some((r, i) => r.orig !== order[i].name)};
 }
 
-function titlesUpdatePresetStat(kind) {
-  const e = titlesPresetEdit[kind];
-  if (e) titlesShowStat(document.querySelector('#titles-' + kind + '-editor .titles-edit-stat'), titlesPresetChanges(kind, e));
+function titlesUpdatePresetStat() {
+  const e = titlesPresetEdit;
+  if (e) titlesShowStat(document.querySelector('#titles-preset .titles-edit-stat'), titlesPresetChanges(e));
 }
 
-function titlesOpenPresetEditor(kind, addRow) {
-  const P = TITLES_PRESETS[kind];
-  if (!titlesPresetEdit[kind]) {
-    titlesPresetEdit[kind] = {rows: titlesData[P.key].map(p => P.hex ? {orig: p.name, name: p.name, hex: p.hex} : {orig: p.name, name: p.name}), dirty: false, msg: null};
-  }
-  if (addRow) {
-    titlesPresetEdit[kind].rows.push(P.hex ? {orig: '', name: '', hex: ''} : {orig: '', name: ''});
-    titlesPresetEdit[kind].dirty = true;
-  }
-  titlesRenderPresetEditor(kind);
-  if (addRow) {
-    const names = document.querySelectorAll('#titles-' + kind + '-editor .titles-level-name');
-    if (names.length) names[names.length - 1].focus();
-  }
-}
-
-async function titlesSavePreset(kind, btn) {
-  const P = TITLES_PRESETS[kind];
-  const sel = '#titles-' + kind + '-editor';
-  const e = titlesPresetEdit[kind];
+async function titlesSavePreset(btn) {
+  const e = titlesPresetEdit;
+  const P = TITLES_PRESETS[e.kind];
   const rows = e.rows.map(r => P.hex ? {orig: r.orig, name: r.name.trim(), hex: titlesNormHex(r.hex)} : {orig: r.orig, name: r.name.trim()});
   if (rows.some(r => !r.name)) {
-    titlesEditMsg(sel, e, '还有' + P.label + '缺少名称', 'err');
+    titlesEditMsg('#titles-preset', e, '还有' + P.label + '缺少名称', 'err');
     return;
   }
   if (P.hex && rows.some(r => !r.hex)) {
-    titlesEditMsg(sel, e, '颜色需为 #RRGGBB 格式的 HEX', 'err');
+    titlesEditMsg('#titles-preset', e, '颜色需为 #RRGGBB 格式的 HEX', 'err');
     return;
   }
-  if (!await titlesConfirmChanges(P.label, titlesPresetChanges(kind, e))) return;
+  if (!await titlesConfirmChanges(P.label, titlesPresetChanges(e))) return;
   setBtnBusy(btn, '保存中……');
   try {
     const data = await titlesPost(P.route, {[P.key]: rows});
     if (data.success) {
-      titlesPresetEdit[kind] = null;
+      titlesPresetEdit = null;
       titlesApplyData(data);
       titlesShowMsg(data.message, 'ok');
     } else {
-      titlesEditMsg(sel, e, data.message || '保存失败', 'err');
+      titlesEditMsg('#titles-preset', e, data.message || '保存失败', 'err');
     }
   } catch (err) {
-    titlesEditMsg(sel, e, '请求失败：' + err.message, 'err');
+    titlesEditMsg('#titles-preset', e, '请求失败：' + err.message, 'err');
   } finally {
     clearBtnBusy(btn);
   }
 }
 
-async function titlesOnPresetClick(kind, ev) {
+async function titlesOnPresetClick(ev) {
   const btn = ev.target.closest('[data-act]');
-  const e = titlesPresetEdit[kind];
+  const e = titlesPresetEdit;
   if (!btn || btn.disabled || !e) return;
   switch (btn.dataset.act) {
     case 'preset-add':
-      titlesOpenPresetEditor(kind, true);
+      titlesAddPresetRow();
       break;
     case 'preset-del':
-      e.rows.splice(+btn.closest('.titles-level-row').dataset.row, 1);
+      e.rows.splice(+btn.closest('.titles-sort-row').dataset.row, 1);
       e.dirty = true;
-      titlesRenderPresetEditor(kind);
+      titlesRenderPresetEditor();
       break;
-    case 'preset-up':
-    case 'preset-down': {
-      const i = +btn.closest('.titles-level-row').dataset.row;
-      const j = btn.dataset.act === 'preset-up' ? i - 1 : i + 1;
-      [e.rows[i], e.rows[j]] = [e.rows[j], e.rows[i]];
-      e.dirty = true;
-      titlesRenderPresetEditor(kind);
-      break;
-    }
     case 'preset-cancel':
-      titlesPresetEdit[kind] = null;
-      titlesRenderPresetEditor(kind);
+      await titlesClosePresetEditor();
       break;
     case 'preset-save':
-      await titlesSavePreset(kind, btn);
+      await titlesSavePreset(btn);
       break;
   }
 }
 
 /* 名称 / HEX / 取色器三处输入互相同步,不重绘 */
-function titlesOnPresetInput(kind, ev) {
-  const e = titlesPresetEdit[kind];
+function titlesOnPresetInput(ev) {
+  const e = titlesPresetEdit;
   const t = ev.target;
-  const row = t.closest('.titles-level-row');
+  const row = t.closest('.titles-sort-row');
   if (!e || !row) return;
   const r = e.rows[+row.dataset.row];
   if (t.classList.contains('titles-level-name')) {
@@ -465,7 +535,198 @@ function titlesOnPresetInput(kind, ev) {
     return;
   }
   e.dirty = true;
-  titlesUpdatePresetStat(kind);
+  titlesUpdatePresetStat();
+}
+
+/* ──── 头衔库 / 限定库批量编辑:按分类、颜色分组,组内拖动排序;套装 / 系列成员的颜色分类随套装,也不能删 ──── */
+
+function titlesLibGroup(r) {
+  return r.category + '\n' + r.color;
+}
+
+/* 展示顺序:按分类、颜色分组(同后端),组内按行序;返回行号 */
+function titlesLibEditOrder(e) {
+  const key = titlesSortKey();
+  return e.rows.map((r, i) => [key(r), i]).sort((a, b) => a[0][0] - b[0][0] || a[0][1] - b[0][1] || a[1] - b[1]).map(x => x[1]);
+}
+
+function titlesLibEditSaved(e) {
+  return (e.limited ? titlesData.limited : titlesData.library) || [];
+}
+
+function titlesOpenLibEdit(limited) {
+  const groupOf = titlesGroupOf();
+  titlesLibEdit = {limited, rows: titlesLibEditSaved({limited}).map(t => ({orig: t.name, name: t.name, color: t.color, category: t.category, set: groupOf[t.name] || null})), dirty: false, msg: null};
+  titlesRenderLibEdit();
+}
+
+async function titlesCloseLibEdit() {
+  if (titlesLibEdit && titlesLibEdit.dirty && !await dashConfirm('批量编辑还没有保存，确定放弃修改？', {level: 'warn', okText: '放弃修改'})) return;
+  titlesLibEdit = null;
+  titlesRenderLibEdit();
+}
+
+function titlesLibEditRow(r, i, held, limited) {
+  const g = r.set;
+  const label = g ? TITLES_SET_KINDS[g.kind] : '';
+  const lock = g ? ' disabled title="' + label + '「' + escapeHtml(g.name) + '」的成员，颜色和分类须与其他成员一致"' : '';
+  const sel = (kind, cls, v) => titlesSelect(kind, cls, v).replace('<select', '<select' + lock);
+  return '<div class="titles-sort-row titles-libedit-row" data-row="' + i + '">' + titlesGrip() +
+    '<input type="text" class="titles-libedit-name' + (limited ? ' custom' : '') + '" maxlength="' + escapeHtml(titlesData.name_max) + '" placeholder="头衔名" autocomplete="off" spellcheck="false"' +
+      ' value="' + escapeHtml(r.name) + '" style="color:' + escapeHtml(titlesColor(r.color).hex) + '">' +
+    sel('color', 'titles-libedit-color', r.color) + sel('category', 'titles-libedit-category', r.category) +
+    '<span class="titles-libedit-meta">' + (g ? '<span class="titles-libedit-set" title="' + label + '">' + escapeHtml(g.name) + '</span>' : '') + (held ? '<span>' + held + ' 人</span>' : '') + '</span>' +
+    '<button class="dash-btn dash-btn-small titles-row-del" type="button" data-act="lib-del"' +
+      (g ? ' disabled title="先把它移出' + label + '再删除"' : ' title="' + (!held ? '删除' : held + ' 位玩家持有，' + (limited ? '删除后从他们的头衔里移除' : '删除后移到限定库')) + '"') + '><svg class="ui-icon btn-icon"><use href="#i-x"/></svg></button>' +
+  '</div>';
+}
+
+function titlesRenderLibEdit() {
+  const backdrop = document.getElementById('titles-libedit-backdrop');
+  const box = document.getElementById('titles-libedit');
+  const e = titlesLibEdit;
+  backdrop.hidden = !e;
+  if (!e) {
+    box.innerHTML = '';
+    return;
+  }
+  const holders = titlesHolders();
+  const size = {};
+  for (const r of e.rows) size[titlesLibGroup(r)] = (size[titlesLibGroup(r)] || 0) + 1;
+  const parts = [];
+  let cur = null;
+  for (const i of titlesLibEditOrder(e)) {
+    const r = e.rows[i];
+    const g = titlesLibGroup(r);
+    if (g !== cur) {
+      if (cur !== null) parts.push('</div></div>');
+      cur = g;
+      const c = titlesColor(r.color);
+      parts.push('<div class="titles-libedit-group"><div class="titles-libedit-head"><span class="titles-libedit-dot" style="--c:' + escapeHtml(c.hex) + '"></span>' +
+        escapeHtml(titlesCategory(r.category)) + ' · ' + escapeHtml(c.name) + '<span class="titles-libedit-n">' + size[g] + '</span></div><div class="titles-sort-list">');
+    }
+    parts.push(titlesLibEditRow(r, i, holders[r.orig] || 0, e.limited));
+  }
+  if (cur !== null) parts.push('</div></div>');
+  const msg = e.msg || ['', 'info'];
+  titlesRenderKeepScroll(box,
+    '<div class="titles-modal-head titles-grant-head"><span class="titles-grant-heading">批量编辑' + (e.limited ? '限定库' : '头衔库') + '<span class="title-count">' + e.rows.length + '</span></span>' +
+      '<button class="titles-modal-close" type="button" data-act="lib-cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button></div>' +
+    '<div class="titles-modal-body">' +
+      '<p class="titles-hint">按分类、颜色分组，拖动左侧把手在组内排序；改颜色或分类后移到对应分组末尾</p>' +
+      (parts.length ? parts.join('') : '<div class="titles-hint">' + (e.limited ? '限定库' : '头衔库') + '是空的</div>') +
+    '</div>' +
+    '<div class="titles-modal-foot titles-edit-actions">' +
+      '<span class="titles-edit-stat"></span>' +
+      '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + statusHtml(msg[0], msg[1]) + '</span>' +
+      '<button class="dash-btn dash-btn-small" type="button" data-act="lib-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
+      '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="lib-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
+    '</div>');
+  titlesUpdateLibEditStat();
+}
+
+/* 草稿对比已保存的头衔库 / 限定库:名字或颜色分类变了的是修改,不在草稿里的是删除;样式没变的头衔在各自分组里的原先后不再递增是调整排序(同后端审计) */
+function titlesLibEditChanges(e) {
+  const saved = titlesLibEditSaved(e);
+  const byName = new Map(saved.map(t => [t.name, t]));
+  const pos = new Map(saved.map((t, i) => [t.name, i]));
+  const same = r => byName.get(r.orig).color === r.color && byName.get(r.orig).category === r.category;
+  const kept = e.rows.filter(r => byName.has(r.orig));
+  const seqs = {};
+  for (const i of titlesLibEditOrder(e)) {
+    const r = e.rows[i];
+    if (byName.has(r.orig) && same(r)) (seqs[titlesLibGroup(r)] = seqs[titlesLibGroup(r)] || []).push(pos.get(r.orig));
+  }
+  return {
+    added: 0, modified: kept.filter(r => r.name.trim() !== r.orig || !same(r)).length, deleted: saved.length - kept.length,
+    reordered: Object.values(seqs).some(s => s.some((v, k) => k && v < s[k - 1])),
+  };
+}
+
+function titlesUpdateLibEditStat() {
+  const e = titlesLibEdit;
+  if (e) titlesShowStat(document.querySelector('#titles-libedit .titles-edit-stat'), titlesLibEditChanges(e));
+}
+
+async function titlesSaveLibEdit(btn) {
+  const e = titlesLibEdit;
+  const rows = titlesLibEditOrder(e).map(i => e.rows[i]).map(r => ({orig: r.orig, name: r.name.trim(), color: r.color, category: r.category}));
+  if (rows.some(r => !r.name)) {
+    titlesEditMsg('#titles-libedit', e, '还有头衔缺少名称', 'err');
+    return;
+  }
+  const seen = new Set();
+  const dup = rows.find(r => seen.has(r.name) || !seen.add(r.name));
+  if (dup) {
+    titlesEditMsg('#titles-libedit', e, '头衔「' + dup.name + '」重复', 'err');
+    return;
+  }
+  const holders = titlesHolders();
+  const kept = new Set(rows.map(r => r.orig));
+  const held = titlesLibEditSaved(e).filter(t => !kept.has(t.name) && holders[t.name]).length;
+  const note = !held ? '' : '\n\n其中 ' + held + ' 个有玩家持有，' + (e.limited ? '删除后会从他们的头衔里移除（装备的会卸下）。' : '删除后移到限定库，持有者照常保留。');
+  if (!await titlesConfirmChanges(e.limited ? '限定库' : '头衔库', titlesLibEditChanges(e), note, !held ? 'info' : e.limited ? 'danger' : 'warn')) return;
+  setBtnBusy(btn, '保存中……');
+  try {
+    const data = await titlesPost(TITLES_LIBRARY_ROUTE, {limited: e.limited, titles: rows});
+    if (data.success) {
+      titlesLibEdit = null;
+      titlesApplyData(data);
+      titlesShowMsg(data.message, 'ok');
+    } else {
+      titlesEditMsg('#titles-libedit', e, data.message || '保存失败', 'err');
+    }
+  } catch (err) {
+    titlesEditMsg('#titles-libedit', e, '请求失败：' + err.message, 'err');
+  } finally {
+    clearBtnBusy(btn);
+  }
+}
+
+async function titlesOnLibEditClick(ev) {
+  const btn = ev.target.closest('[data-act]');
+  const e = titlesLibEdit;
+  if (!btn || btn.disabled || !e) return;
+  switch (btn.dataset.act) {
+    case 'lib-del':
+      e.rows.splice(+btn.closest('.titles-sort-row').dataset.row, 1);
+      e.dirty = true;
+      titlesRenderLibEdit();
+      break;
+    case 'lib-cancel':
+      await titlesCloseLibEdit();
+      break;
+    case 'lib-save':
+      await titlesSaveLibEdit(btn);
+      break;
+  }
+}
+
+/* 改名只更新草稿与编辑状态,不重绘 */
+function titlesOnLibEditInput(ev) {
+  const e = titlesLibEdit;
+  const row = ev.target.closest('.titles-sort-row');
+  if (!e || !row || !ev.target.classList.contains('titles-libedit-name')) return;
+  e.rows[+row.dataset.row].name = ev.target.value;
+  e.dirty = true;
+  titlesUpdateLibEditStat();
+}
+
+/* 换了颜色或分类就挪到新分组末尾 */
+function titlesOnLibEditChange(ev) {
+  const e = titlesLibEdit;
+  const t = ev.target;
+  const row = t.closest('.titles-sort-row');
+  if (!e || !row) return;
+  const i = +row.dataset.row;
+  const r = e.rows[i];
+  if (t.classList.contains('titles-libedit-color')) r.color = t.value;
+  else if (t.classList.contains('titles-libedit-category')) r.category = t.value;
+  else return;
+  e.rows.splice(i, 1);
+  e.rows.push(r);
+  e.dirty = true;
+  titlesRenderLibEdit();
 }
 
 function titlesOnChipClick(kind, ev) {
@@ -789,11 +1050,10 @@ function titlesApplyData(d) {
   document.getElementById('titles-path').textContent = d.path || '—';
   document.getElementById('titles-count').textContent = (d.players || []).length;
   document.getElementById('titles-name-max').textContent = d.name_max;
-  for (const kind of Object.keys(TITLES_PRESETS)) {
-    titlesRenderPresetChips(kind);
-    titlesRenderPresetEditor(kind);
-  }
+  for (const kind of Object.keys(TITLES_PRESETS)) titlesRenderPresetChips(kind);
+  titlesRenderPresetEditor();
   titlesRenderLibrary();
+  titlesRenderLibEdit();
   titlesRenderDrawSummary();
   titlesRender();
   titlesRenderModal();
@@ -1595,7 +1855,7 @@ function titlesRenderSet() {
   const kind = (k, text) => '<label class="titles-eq"><input type="radio" name="titles-set-kind" value="' + k + '"' + (e.kind === k ? ' checked' : '') + '><span>' + text + '</span></label>';
   const msg = e.msg || ['', 'info'];
   box.innerHTML =
-    '<div class="titles-modal-head titles-grant-head"><span class="titles-grant-heading">' + (e.orig ? '编辑' : '新建') + label + '</span>' +
+    '<div class="titles-modal-head titles-grant-head"><span class="titles-grant-heading">' + (e.orig ? '编辑' : '创建') + label + '</span>' +
       '<button class="titles-modal-close" type="button" data-act="set-cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button></div>' +
     '<div class="titles-modal-body">' +
       '<div class="titles-grant-row">' +
@@ -1788,9 +2048,8 @@ function titlesRenderDraw() {
         field('头衔获取概率', '每次获取得到头衔的概率；设为 0 关闭获取', num('chance', 0.1, 100, '%')) +
         field('活动头衔概率', '获得头衔时从非长期分类中选取的概率，限定头衔不参与', num('event_chance', 1, 100, '%')) +
         field('颜色概率', '获得头衔时按颜色决定稀有度；不重复模式全部都已获得的颜色概率按比例分给其他颜色。合计须为 100%',
-          '<div class="titles-draw-colors">' + rows + '</div>' +
-          '<div class="titles-draw-colors-foot"><button class="dash-btn dash-btn-small" type="button" data-act="draw-color-add"' + (free ? '' : ' disabled title="颜色都已列出"') + '><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增颜色</span></button>' +
-          '<span class="titles-draw-total"></span></div>', {wide: true}) +
+          '<div class="titles-draw-colors">' + rows + '</div>', {wide: true, head: '<span class="titles-draw-total"></span>' +
+            '<button class="dash-btn dash-btn-small titles-draw-color-add" type="button" data-act="draw-color-add"' + (free ? '' : ' disabled title="颜色都已列出"') + '><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增颜色</span></button>'}) +
         field('开放群聊', '每行一个群 OpenID，行尾可用「空格 + #」添加注释。这些群里计分对局的第一名概率获得头衔（包括并列）；留空则所有群都不开放',
           '<textarea class="pcfg-input titles-draw-groups" rows="4" spellcheck="false" placeholder="每行一个群 OpenID">' + escapeHtml(e.groups) + '</textarea>',
           {wide: true, head: '<span class="pcfg-count titles-draw-groups-count"></span>'}) +
@@ -1962,9 +2221,11 @@ window.addEventListener('DOMContentLoaded', () => {
     document.getElementById('titles-pop').hidden = true;
     document.getElementById('titles-set-pop').hidden = true;
     if (!document.getElementById('titles-add-results').hidden) titlesHideResults();
-    if (!titlesEditing && !titlesGrant && !titlesSetEdit && !titlesDrawEdit && !titlesTitleEdit) return;
+    if (!titlesEditing && !titlesGrant && !titlesSetEdit && !titlesDrawEdit && !titlesTitleEdit && !titlesPresetEdit && !titlesLibEdit) return;
     if (!document.getElementById('dash-modal-backdrop').classList.contains('hidden')) return;
     if (titlesEditing && titlesEditing.searching) titlesHideAddResults();
+    else if (titlesPresetEdit) titlesClosePresetEditor();
+    else if (titlesLibEdit) titlesCloseLibEdit();
     else if (titlesDrawEdit) titlesCloseDraw();
     else if (titlesTitleEdit) titlesCloseTitle();
     else if (titlesSetEdit) titlesCloseSet();
@@ -1972,13 +2233,36 @@ window.addEventListener('DOMContentLoaded', () => {
     else if (titlesGrant) titlesCloseGrant();
     else titlesCloseEditor();
   }, true);
+  const preset = document.getElementById('titles-preset');
+  preset.addEventListener('click', titlesOnPresetClick);
+  preset.addEventListener('input', titlesOnPresetInput);
+  titlesSortable(preset, order => {
+    titlesPresetEdit.rows = order.map(i => titlesPresetEdit.rows[i]);
+    titlesPresetEdit.dirty = true;
+    titlesRenderPresetEditor();
+  });
+  const presetBackdrop = document.getElementById('titles-preset-backdrop');
+  presetBackdrop.addEventListener('mousedown', ev => {
+    if (ev.target === presetBackdrop) titlesClosePresetEditor();
+  });
+  const libEdit = document.getElementById('titles-libedit');
+  libEdit.addEventListener('click', titlesOnLibEditClick);
+  libEdit.addEventListener('input', titlesOnLibEditInput);
+  libEdit.addEventListener('change', titlesOnLibEditChange);
+  titlesSortable(libEdit, order => {
+    titlesLibEdit.rows = order.map(i => titlesLibEdit.rows[i]);
+    titlesLibEdit.dirty = true;
+    titlesRenderLibEdit();
+  });
+  const libEditBackdrop = document.getElementById('titles-libedit-backdrop');
+  libEditBackdrop.addEventListener('mousedown', ev => {
+    if (ev.target === libEditBackdrop) titlesCloseLibEdit();
+  });
+  document.getElementById('titles-lib-batch').addEventListener('click', () => titlesOpenLibEdit(false));
+  document.getElementById('titles-limited-batch').addEventListener('click', () => titlesOpenLibEdit(true));
   for (const kind of Object.keys(TITLES_PRESETS)) {
-    const box = document.getElementById('titles-' + kind + '-editor');
-    box.addEventListener('click', ev => titlesOnPresetClick(kind, ev));
-    box.addEventListener('input', ev => titlesOnPresetInput(kind, ev));
     document.getElementById('titles-' + kind + '-chips').addEventListener('click', ev => titlesOnChipClick(kind, ev));
-    document.getElementById('titles-' + kind + '-add').addEventListener('click', () => titlesOpenPresetEditor(kind, true));
-    document.getElementById('titles-' + kind + '-edit').addEventListener('click', () => titlesOpenPresetEditor(kind, false));
+    document.getElementById('titles-' + kind + '-edit').addEventListener('click', () => titlesOpenPresetEditor(kind));
   }
   document.getElementById('titles-lib-toggle').addEventListener('click', () => {
     titlesLibOpen = !titlesLibOpen;

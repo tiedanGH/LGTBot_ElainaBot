@@ -357,7 +357,7 @@ function pointsRenderBatch() {
       '</div>' +
       '<span class="points-fill">统一操作' + pointsOpsSelect(pointsFill.op, 'data-fill="op"') +
         '<input class="pcfg-input points-value" type="number" min="0" step="1" data-fill="value" value="' + escapeHtml(pointsFill.value) + '">' +
-        '<button class="dash-btn dash-btn-small" type="button" data-act="batch-fill"><span class="btn-label">应用到全部</span></button></span>' +
+        '<button class="dash-btn dash-btn-small" type="button" data-act="batch-fill"><span class="btn-label">应用全部</span></button></span>' +
       '</div>' +
       rows +
     '</div>' +

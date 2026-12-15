@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""「头衔系统」面板接口测试 —— 玩家头衔保存 / 删除、按 OpenID 查昵称、按昵称找玩家、刷新、颜色 / 分类 / 头衔库 / 套装与系列 / 抽取配置保存、批量授予十一条路由与审计。
+"""「头衔系统」面板接口测试 —— 玩家头衔保存 / 删除、按 OpenID 查昵称、按昵称找玩家、刷新、颜色 / 分类 / 头衔库 / 套装与系列 / 抽取配置保存、头衔库与限定库批量编辑、批量授予十二条路由与审计。
 
 aiohttp 是 webui 的顶层 import,dev 机可能没装 → importorskip 守卫(同 test_webui_pages)。
 """
@@ -219,6 +219,42 @@ async def test_grant_handler_audits_who_got_it_and_reports_skips(pt, audits):
     body = _body(await pt.grant_handler(_Req({'openids': [U1, U2], 'titles': [{'name': '日'}, {'name': 'A'}]})))
     assert body['success'] and body['granted'] == 2 and [t['name'] for t in body['players'][1]['titles']] == ['A', '日']
     assert audits[-1] == ('title', '批量授予头衔', f'「日 · 蓝 · 长期」、「A · 红 · 长期」（限定），共 2 人：铁蛋 ({U1})、{U2}')
+
+
+async def test_library_handler_batch_edits_reorders_and_audits(pt, audits):
+    """★ 批量编辑头衔库:改名同步给持有者,删掉有人持有的移进限定库,同分类同颜色内调过先后记「调整排序」;格式不对或重名整份拒绝不写盘,没变化不记审计。"""
+    assert titles.set_library([_t('A'), _t('B'), _t('C'), _t('D', '粉'), _t('E')]) is None
+    assert titles.set_record(U1, [_t('A'), _t('E')], ['E']) is None
+    before = titles.library()
+    assert [t['name'] for t in before] == ['D', 'A', 'B', 'C', 'E']          # 先分类再颜色,同组按录入顺序
+    for bad in (ValueError('x'), {'titles': []}, {'limited': False, 'titles': 'x'}, {'limited': False, 'titles': [dict(_t('A'), orig='A'), dict(_t('A'), orig='B')]}):
+        resp = await pt.library_handler(_Req(bad))
+        assert resp.status == 400 and _body(resp)['success'] is False
+    assert titles.library() == before and audits == []
+    rows = [dict(_t('A2'), orig='A'), dict(_t('C'), orig='C'), dict(_t('B'), orig='B'), dict(_t('D', '紫'), orig='D')]
+    body = _body(await pt.library_handler(_Req({'limited': False, 'titles': rows})))
+    assert body['success'] and body['message'] == '头衔库已保存'
+    assert [t['name'] for t in body['library']] == ['D', 'A2', 'C', 'B'] and [t['name'] for t in body['limited']] == ['E']
+    assert {t['name'] for t in titles.get(U1)['titles']} == {'A2', 'E'} and titles.get(U1)['equipped'] == ['E']
+    assert audits == [('title', '编辑头衔库', '修改 「A · 蓝 · 长期」 → 「A2 · 蓝 · 长期」、「D · 粉 · 长期」 → 「D · 紫 · 长期」；删除 「E · 蓝 · 长期」（有人持有，已移到限定库）；调整排序')]
+    audits.clear()
+    assert _body(await pt.library_handler(_Req({'limited': False, 'titles': _rows(titles.library())})))['success'] and audits == []
+
+
+async def test_library_handler_batch_edits_the_limited_library(pt, audits):
+    """★ 批量编辑限定库:改名同步给持有者,删掉的连同持有者手里的一起删掉(装备的卸下、头衔清空的记录删除),不能和头衔库重名;审计写明从几位玩家那里移除。"""
+    assert titles.set_library([_t('L')]) is None
+    for name, color in (('X', '粉'), ('Y', '粉'), ('Z', '蓝')):
+        assert titles.save_title({'orig': '', 'limited': True, 'name': name, 'color': color, 'category': '长期'})[1] is None
+    assert titles.set_record(U1, [_t('X', '粉'), _t('Y', '粉')], ['X']) is None
+    assert titles.set_record(U2, [_t('X', '粉')], ['X']) is None
+    resp = await pt.library_handler(_Req({'limited': True, 'titles': [dict(_t('L'), orig='')]}))
+    assert resp.status == 400 and _body(resp)['message'] == '头衔「L」已在头衔库里' and audits == []
+    rows = [dict(_t('Y2', '粉'), orig='Y'), dict(_t('Z'), orig='Z')]
+    body = _body(await pt.library_handler(_Req({'limited': True, 'titles': rows})))
+    assert body['success'] and body['message'] == '限定库已保存' and [t['name'] for t in body['limited']] == ['Y2', 'Z']
+    assert titles.get(U1) == {'titles': [_t('Y2', '粉')], 'equipped': []} and titles.get(U2) is None
+    assert audits == [('title', '编辑限定库', '修改 「Y · 粉 · 长期」 → 「Y2 · 粉 · 长期」；删除 「X · 粉 · 长期」（已从 2 位玩家那里移除）')]
 
 
 async def test_sets_handler_saves_and_audits(pt, audits):

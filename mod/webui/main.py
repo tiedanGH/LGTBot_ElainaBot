@@ -200,6 +200,7 @@ _TITLES_TITLE_DELETE_ROUTE = '/api/ext/lgtbot/titles/title_delete'
 _TITLES_GRANT_ROUTE      = '/api/ext/lgtbot/titles/grant'
 _TITLES_SETS_ROUTE       = '/api/ext/lgtbot/titles/sets'
 _TITLES_DRAW_ROUTE       = '/api/ext/lgtbot/titles/draw'
+_TITLES_LIBRARY_ROUTE    = '/api/ext/lgtbot/titles/library'
 # 定时任务:列表刷新(GET)+ 系统任务设置 / 立即执行 / 订阅改时间与退订 / 取消 @全体预约(POST JSON)
 _SCHEDULE_LIST_ROUTE   = '/api/ext/lgtbot/schedule/list'
 _SCHEDULE_SYSTEM_ROUTE = '/api/ext/lgtbot/schedule/system'
@@ -430,7 +431,8 @@ def _render_html() -> str:
                      .replace('__TITLES_TITLE_DELETE_ROUTE__', _TITLES_TITLE_DELETE_ROUTE)
                      .replace('__TITLES_GRANT_ROUTE__', _TITLES_GRANT_ROUTE)
                      .replace('__TITLES_SETS_ROUTE__', _TITLES_SETS_ROUTE)
-                     .replace('__TITLES_DRAW_ROUTE__', _TITLES_DRAW_ROUTE))
+                     .replace('__TITLES_DRAW_ROUTE__', _TITLES_DRAW_ROUTE)
+                     .replace('__TITLES_LIBRARY_ROUTE__', _TITLES_LIBRARY_ROUTE))
             .replace('__POINTS_JS__', page_points.TAB_JS
                      .replace('__POINTS_LIST_ROUTE__', _POINTS_LIST_ROUTE)
                      .replace('__POINTS_SEARCH_ROUTE__', _POINTS_SEARCH_ROUTE)
@@ -718,6 +720,7 @@ def register():
     web_pages.register_route('POST', _TITLES_GRANT_ROUTE, page_titles.grant_handler, auth=True)
     web_pages.register_route('POST', _TITLES_SETS_ROUTE, page_titles.sets_handler, auth=True)
     web_pages.register_route('POST', _TITLES_DRAW_ROUTE, page_titles.draw_handler, auth=True)
+    web_pages.register_route('POST', _TITLES_LIBRARY_ROUTE, page_titles.library_handler, auth=True)
     for method, route, fn in _SCHEDULE_ROUTES + _POINTS_ROUTES:
         web_pages.register_route(method, route, fn, auth=True)
     web_pages.register_route('POST', _SETTINGS_ROUTE, settings_handler, auth=True)
@@ -774,6 +777,7 @@ def unregister():
     web_pages.unregister_route('POST', _TITLES_GRANT_ROUTE)
     web_pages.unregister_route('POST', _TITLES_SETS_ROUTE)
     web_pages.unregister_route('POST', _TITLES_DRAW_ROUTE)
+    web_pages.unregister_route('POST', _TITLES_LIBRARY_ROUTE)
     for method, route, _fn in _SCHEDULE_ROUTES + _POINTS_ROUTES:
         web_pages.unregister_route(method, route)
     web_pages.unregister_route('POST', _SETTINGS_ROUTE)

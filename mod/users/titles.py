@@ -572,18 +572,69 @@ def delete_title(name) -> tuple[dict | None, str | None]:
         if name not in lim:
             return None, '头衔已被删除，请刷新后再操作'
         if held:
-            data = {}
-            for uid, raw in _players.load().items():
-                rec = _clean_record(raw)
-                if rec and any(t['name'] == name for t in rec['titles']):
-                    ts = [t for t in rec['titles'] if t['name'] != name]
-                    if not ts:
-                        continue                    # 头衔清空等于删除记录
-                    raw = {'titles': ts, 'equipped': [n for n in rec['equipped'] if n != name]}
-                data[uid] = raw
-            _players.save(data)
+            _drop_from_players_unlocked({name})
         _limited.save([t for n, t in lim.items() if n != name])
     return {'title': dict(lim[name], limited=True), 'held': held, 'moved': False}, None
+
+
+def _drop_from_players_unlocked(names: set) -> None:
+    """把这些头衔从玩家手里移除,装备着的卸下;头衔清空的玩家记录一并删除。"""
+    data, changed = {}, False
+    for uid, raw in _players.load().items():
+        rec = _clean_record(raw)
+        if rec and any(t['name'] in names for t in rec['titles']):
+            changed = True
+            ts = [t for t in rec['titles'] if t['name'] not in names]
+            if not ts:
+                continue                    # 头衔清空等于删除记录
+            raw = {'titles': ts, 'equipped': [n for n in rec['equipped'] if n not in names]}
+        data[uid] = raw
+    if changed:
+        _players.save(data)
+
+
+def set_limited(rows) -> str | None:
+    """面板批量编辑:整份覆盖限定库,不合法时返回原因(不写盘)。
+
+    行带 ``orig``(原名)是编辑,不带是新增;不能和头衔库或套装 / 系列重名。改名、改颜色分类同步给持有者,删掉的连同持有者手里的一起删掉,装备着的卸下。
+    """
+    if not isinstance(rows, list):
+        return '限定库格式错误'
+    with _lock:
+        lib = {t['name']: t for t in _library_unlocked()}
+        lim_old = {t['name']: t for t in _limited_unlocked(set(lib))}
+        sets_ = {s['name']: s for s in _sets_unlocked(lib)}
+        color_names = {c['name'] for c in _presets_unlocked('color')}
+        category_names = {c['name'] for c in _presets_unlocked('category')}
+        out, renames = {}, {}
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get('orig') or '', str):
+                return '头衔格式错误'
+            err = validate_name(row.get('name'))
+            if err:
+                return err
+            name = row['name'].strip()
+            err = _check_style(row, name, color_names, category_names)
+            if err:
+                return err
+            if name in out:
+                return f'头衔「{name}」重复'
+            if name in lib:
+                return f'头衔「{name}」已在头衔库里'
+            if name in sets_:
+                return f'头衔「{name}」和{SET_KINDS[sets_[name]["kind"]]}重名'
+            orig = row.get('orig') or ''
+            if orig and (orig not in lim_old or orig in renames):
+                return f'头衔「{name}」已被删除或重复，请刷新后再编辑'
+            if orig:
+                renames[orig] = name
+            out[name] = {'name': name, 'color': row['color'], 'category': row['category']}
+        gone = {n for n in lim_old if n not in renames}
+        if gone:
+            _drop_from_players_unlocked(gone)
+        _sync_players_unlocked({o: n for o, n in renames.items() if o != n}, {**lib, **out})
+        _limited.save(list(out.values()))
+    return None
 
 
 # ──────── 套装与系列 ──────────────────────────────────────────────────────
