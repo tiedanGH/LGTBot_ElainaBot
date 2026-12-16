@@ -47,11 +47,23 @@ function pointsLabel(p) {
   return (p.name || '昵称未知') + '（' + p.openid + '）';
 }
 
-function pointsWho(p) {
+/* pop 为真时只写昵称,点昵称浮出 OpenID(玩家卡片);否则 OpenID 写在昵称下方 */
+function pointsWho(p, pop) {
   return '<div class="points-who">' +
     (p.avatar ? '<img class="points-avatar" src="' + escapeHtml(p.avatar) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<div class="points-avatar"></div>') +
-    '<div class="points-who-text"><span class="points-name' + (p.name ? '' : ' unknown') + '">' + escapeHtml(p.name || '昵称未知') + '</span>' +
-    '<span class="points-openid" title="' + escapeHtml(p.openid) + '">' + escapeHtml(p.openid) + '</span></div></div>';
+    '<div class="points-who-text"><span class="points-name' + (p.name ? '' : ' unknown') + (pop ? ' points-name-pop" title="点击查看 OpenID' : '') + '">' + escapeHtml(p.name || '昵称未知') + '</span>' +
+    (pop ? '' : '<span class="points-openid" title="' + escapeHtml(p.openid) + '">' + escapeHtml(p.openid) + '</span>') + '</div></div>';
+}
+
+/* OpenID 气泡贴着点击位置浮在上方,不锁整页 */
+function pointsPopOpenid(ev, openid) {
+  const el = document.getElementById('points-pop');
+  el.textContent = openid || '';
+  el.hidden = false;
+  const left = Math.min(Math.max(8, ev.clientX - el.offsetWidth / 2), window.innerWidth - el.offsetWidth - 8);
+  const above = ev.clientY - el.offsetHeight - 10;
+  el.style.left = left + 'px';
+  el.style.top = (above >= 8 ? above : ev.clientY + 16) + 'px';
 }
 
 function pointsModalHead(title, closeAct) {
@@ -116,15 +128,15 @@ function pointsRenderSummary() {
 
 // ──── 玩家胜点 ────
 
-/* 上面一行勾选、玩家、胜点与编辑,背包里有物品时下面一行行排物品;不能使用的物品虚线框 */
+/* 上面一行勾选、昵称、胜点与编辑,背包里有物品时下面一行行排物品;不能使用的物品虚线框 */
 function pointsPlayerCard(p) {
   const id = escapeHtml(p.openid);
   const checked = pointsChecked.has(p.openid);
   const stat = '<div class="points-stat"><div><span class="points-stat-label">胜点</span><span class="points-val">' + escapeHtml(String(p.points)) + '</span></div>' +
     '<div class="points-today">今日第一 ' + escapeHtml(String(p.today || 0)) + ' 次</div></div>';
   const items = p.items || [];
-  return '<div class="points-card' + (checked ? ' checked' : '') + '"><div class="points-card-head">' +
-    '<input class="points-card-check" type="checkbox" data-act="check" data-id="' + id + '"' + (checked ? ' checked' : '') + '>' + pointsWho(p) + stat +
+  return '<div class="points-card' + (checked ? ' checked' : '') + '" data-openid="' + id + '"><div class="points-card-head">' +
+    '<input class="points-card-check" type="checkbox" data-act="check" data-id="' + id + '"' + (checked ? ' checked' : '') + '>' + pointsWho(p, true) + stat +
     '<button class="dash-btn dash-btn-small" type="button" data-act="bag-edit" data-id="' + id + '"><svg class="ui-icon btn-icon"><use href="#i-edit"/></svg><span class="btn-label">编辑</span></button></div>' +
     (items.length ? '<div class="bag-chips">' + items.map(bagChip).join('') + '</div>' : '') + '</div>';
 }
@@ -901,6 +913,11 @@ function bagOnEditInput(ev) {
 // ──── 玩家列表的事件 ────
 
 async function pointsOnListClick(ev) {
+  const who = ev.target.closest('.points-name-pop');
+  if (who) {
+    pointsPopOpenid(ev, who.closest('.points-card').dataset.openid);
+    return;
+  }
   const el = ev.target.closest('[data-act]');
   if (!el || el.disabled) return;
   const act = el.dataset.act;
@@ -938,6 +955,12 @@ document.addEventListener('DOMContentLoaded', () => {
     return;
   }
   document.getElementById('points-bag-section').addEventListener('click', pointsOnListClick);
+  /* 捕获阶段注册,别处 stopPropagation 也挡不住收起;点昵称或气泡本身不收,方便选中复制 */
+  const pop = document.getElementById('points-pop');
+  document.addEventListener('click', ev => {
+    if (!ev.target.closest('.points-name-pop, #points-pop')) pop.hidden = true;
+  }, true);
+  window.addEventListener('scroll', () => { pop.hidden = true; }, true);
   document.getElementById('points-filter').addEventListener('input', pointsRenderPlayers);
   document.getElementById('shop-edit-open').addEventListener('click', shopOpenEdit);
   const shopBox = document.getElementById('shop-edit');
@@ -985,6 +1008,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   /* Esc 先收起候选,再关弹窗;公共确认框开着时归它处理。捕获阶段注册:main.js 的冒泡监听会先把确认框关掉,晚了就判断不出来 */
   document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') pop.hidden = true;
     if (ev.key !== 'Escape' || (!pointsConfigEdit && !pointsBatchOpen && !shopEdit && !bagEdit)) return;
     if (!document.getElementById('dash-modal-backdrop').classList.contains('hidden')) return;
     const results = document.getElementById('points-add-results');

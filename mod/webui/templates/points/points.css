@@ -47,8 +47,8 @@
   color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
 }
 
-/* 玩家卡片:列宽至少 360px 且不小于三分之一行宽,按宽度排 1-3 列 */
-.points-grid { display: grid; gap: 10px; align-items: start; grid-template-columns: repeat(auto-fill, minmax(max(360px, calc(100% / 3 - 10px)), 1fr)); }
+/* 玩家卡片:列宽至少 360px,一排最多 4 张 */
+.points-grid { display: grid; gap: 10px; align-items: start; grid-template-columns: repeat(auto-fill, minmax(max(360px, calc(100% / 4 - 10px)), 1fr)); }
 /* 卡片上面一行勾选、玩家、胜点与编辑,下面一行行排背包物品 */
 .points-card {
   display: flex; flex-direction: column; gap: 8px; min-width: 0;
@@ -58,7 +58,6 @@
 .points-card.checked { border-color: var(--accent); }
 .points-card-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .points-card .points-who { flex: 1 1 0; }
-.points-card .points-openid { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .points-card-head > .dash-btn { flex: 0 0 auto; white-space: nowrap; }
 .bag-chips { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 23px; }
 .bag-chip {
@@ -92,6 +91,17 @@
 .points-who-text { display: flex; flex-direction: column; min-width: 0; }
 .points-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .points-name.unknown { color: var(--text-faint); font-weight: 400; }
+.points-name-pop { cursor: pointer; }
+.points-name-pop:hover { color: var(--accent); }
+/* 点昵称浮出的 OpenID 气泡:整串一行,点一下全选 */
+.points-pop {
+  position: fixed; z-index: 1200; max-width: calc(100vw - 24px);
+  padding: 7px 11px; border-radius: 6px;
+  background: var(--panel); border: 1px solid var(--border-2);
+  box-shadow: var(--shadow);
+  font-family: 'Consolas', 'Menlo', monospace; font-size: 12px; line-height: 1.5;
+  color: var(--text); white-space: nowrap; user-select: all;
+}
 .points-openid { font-family: 'Consolas', 'Menlo', monospace; font-size: 11px; color: var(--text-faint); word-break: break-all; }
 
 /* 行内编辑与批量行 */
