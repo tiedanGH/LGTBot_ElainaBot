@@ -1885,7 +1885,7 @@ async def lgtbot_backpack(event, match):
 
 
 async def _backpack_use(event, ref: str) -> None:
-    """「背包 使用 序号/名称」:头衔包打开后获得一个头衔,提示同胜利获取,还有剩下的再写剩余数量;没有可获得的头衔时不消耗物品,不重复模式下已集齐也照样开出(重复)头衔。回复挂「我的头衔」与「我的背包」,用法提示与找不到物品只挂「我的背包」;不复述输入。"""
+    """「背包 使用 序号/名称」:头衔包打开后获得一个头衔,提示同胜利获取,还有剩下的再写剩余数量;没有可获得的头衔时不消耗物品,不重复模式下已集齐也照样开出(重复)头衔。回复挂「我的头衔」与「我的背包」,打开后还有剩下的改挂「继续使用」与「我的头衔」,用法提示与找不到物品只挂「我的背包」;不复述输入。"""
     uid = event.user_id or ''
     rows = [[buttons.BTN_MY_TITLES, buttons.BTN_BACKPACK]]
     if not ref:
@@ -1905,6 +1905,8 @@ async def _backpack_use(event, ref: str) -> None:
             got = '、'.join(f'「{t["name"]}」' for t in res['result']['titles'])
             audit.record('points', '使用物品', f'{titles.player_label(uid)}：打开{name}，获得 {got}', src=audit.SRC_CMD)
             text = f'🎁 打开{name}\n{titles.draw_notice(res["result"])}' + (f'\n剩余 {res["left"]} 个' if res['left'] else '')
+            if res['left']:
+                rows = buttons.build_use_again_buttons(res['item']['name'])
     await event.reply(_with_at(_at(event), text), buttons=rows)
 
 

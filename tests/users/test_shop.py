@@ -8,7 +8,7 @@
   · 使用:头衔包按范围开出头衔并扣掉一个,不重复模式下已集齐也照样开出重复的;不能使用、没有可获得的头衔都不扣;分类包只开该分类,颜色包只开该颜色,都开不出限定头衔
   · 上限:商店最多 100 件商品;背包最多 100 种物品,每种最多 99 个,买不下时不扣胜点;读到超过 99 个的按 99 算
   · 限定包:只有限定头衔的分类是限定包,只开这个分类的限定头衔;分类里加了库内头衔立刻变成活动包;类型与能否使用都实时判断
-  · 指令:按钮一律回填;购买成功挂「立即使用」与「我的背包」并记审计;找不到不复述输入;使用的提示同胜利获取,不能使用的带 ❌,找不到物品只挂「我的背包」;「商店」「背包」把胜点与带类型的物品交给图片渲染,走图床时买得起才挂「购买物品」,背包图始终挂「查看商店」、有能使用的物品时左边再挂「使用物品」
+  · 指令:按钮一律回填;购买成功挂「立即使用」与「我的背包」并记审计;找不到不复述输入;使用的提示同胜利获取,还有剩下的挂「继续使用」与「我的头衔」,不能使用的带 ❌,找不到物品只挂「我的背包」;「商店」「背包」把胜点与带类型的物品交给图片渲染,走图床时买得起才挂「购买物品」,背包图始终挂「查看商店」、有能使用的物品时左边再挂「使用物品」
 """
 
 from __future__ import annotations
@@ -226,7 +226,8 @@ async def test_use_command_tells_what_was_obtained_and_audits(audits, monkeypatc
     ev = await _bag('背包 使用 1')
     text = ev.reply.await_args.args[0]
     assert text.startswith(f'<@{U1}>\n🎁 打开「红色头衔包」\n🎉 恭喜您获得头衔：') and '{B}' in text and text.endswith('\n剩余 1 个')
-    assert ev.reply.await_args.kwargs['buttons'] == [[dispatcher.buttons.BTN_MY_TITLES, dispatcher.buttons.BTN_BACKPACK]]
+    rows = ev.reply.await_args.kwargs['buttons']                           # 还有剩下的:继续使用(回填)与我的头衔
+    assert (rows[0][0]['data'], rows[0][0]['type'], rows[0][0]['style']) == ('/背包 使用 红色头衔包', 2, 4) and rows[0][1] == dispatcher.buttons.BTN_MY_TITLES
     assert audits == [(('points', '使用物品', f'铁蛋 ({U1})：打开「红色头衔包」，获得 「B」'), '指令')]
     assert (await _bag('背包 使用 徽章')).reply.await_args.args[0].endswith('❌ 「徽章」不能使用')
     assert shop.set_backpack(U1, shop.backpack(U1) + [{'kind': 'color', 'value': '紫', 'name': '紫色头衔包', 'count': 1}]) is None
@@ -235,8 +236,10 @@ async def test_use_command_tells_what_was_obtained_and_audits(audits, monkeypatc
     ev = await _bag('背包 使用 不存在的东西')
     assert '不存在的东西' not in ev.reply.await_args.args[0] and len(audits) == 1
     assert ev.reply.await_args.kwargs['buttons'] == [[dispatcher.buttons.BTN_BACKPACK]]
-    text = (await _bag('背包 使用 红色头衔包')).reply.await_args.args[0]
+    ev = await _bag('背包 使用 红色头衔包')
+    text = ev.reply.await_args.args[0]
     assert text.startswith(f'<@{U1}>\n🎁 打开「红色头衔包」\n🎉') and '剩余' not in text           # 用掉最后一个不写剩余
+    assert ev.reply.await_args.kwargs['buttons'] == [[dispatcher.buttons.BTN_MY_TITLES, dispatcher.buttons.BTN_BACKPACK]]
 
 
 async def test_shop_and_backpack_views_hand_points_and_items_to_the_renderers(monkeypatch):

@@ -335,6 +335,11 @@ def build_bought_buttons(name: str) -> list[list[dict]]:
     return [[btn('🎁 立即使用', f'/背包 使用 {name}', style=4), BTN_BACKPACK]]
 
 
+def build_use_again_buttons(name: str) -> list[list[dict]]:
+    """「背包 使用」打开后还有剩下的:「继续使用」回填再开一个,旁边挂「我的头衔」。"""
+    return [[btn('🎁 继续使用', f'/背包 使用 {name}', style=4), BTN_MY_TITLES]]
+
+
 def build_title_equip_buttons(fill: dict | None = None) -> list[list[dict]]:
     """「头衔 装备」「头衔 卸下」回复底部:都挂「我的头衔」,用法提示前面再加回填这条指令的 ``fill``。"""
     return [[fill, BTN_MY_TITLES]] if fill else [[BTN_MY_TITLES]]

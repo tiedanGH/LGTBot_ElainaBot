@@ -25,7 +25,6 @@ CUSTOM = 'custom'
 NAME_MAX = 12
 PRICE_MAX = 1000000
 PRODUCTS_MAX = 100
-# 背包按物品种类计上限,每种物品另有数量上限
 ITEMS_MAX = 100
 COUNT_MAX = 99
 
