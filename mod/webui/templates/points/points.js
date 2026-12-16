@@ -116,7 +116,7 @@ function pointsRenderSummary() {
 
 // ──── 玩家胜点 ────
 
-/* 上面一行勾选、玩家、胜点与编辑,下面一行行排背包物品;不能使用的物品虚线框 */
+/* 上面一行勾选、玩家、胜点与编辑,背包里有物品时下面一行行排物品;不能使用的物品虚线框 */
 function pointsPlayerCard(p) {
   const id = escapeHtml(p.openid);
   const checked = pointsChecked.has(p.openid);
@@ -126,7 +126,7 @@ function pointsPlayerCard(p) {
   return '<div class="points-card' + (checked ? ' checked' : '') + '"><div class="points-card-head">' +
     '<input class="points-card-check" type="checkbox" data-act="check" data-id="' + id + '"' + (checked ? ' checked' : '') + '>' + pointsWho(p) + stat +
     '<button class="dash-btn dash-btn-small" type="button" data-act="bag-edit" data-id="' + id + '"><svg class="ui-icon btn-icon"><use href="#i-edit"/></svg><span class="btn-label">编辑</span></button></div>' +
-    '<div class="bag-chips">' + (items.length ? items.map(bagChip).join('') : '<span class="bag-empty">背包是空的</span>') + '</div></div>';
+    (items.length ? '<div class="bag-chips">' + items.map(bagChip).join('') + '</div>' : '') + '</div>';
 }
 
 function pointsShownPlayers() {
