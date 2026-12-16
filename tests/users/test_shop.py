@@ -5,7 +5,8 @@
 被测行为:
   · 商品:分类下要有头衔、颜色要在头衔库里有头衔(只有限定头衔不算)才能上架,名称留空用默认名且不能重名,价格为正整数,行序即序号
   · 购买:按序号或名称买,胜点不够不扣、不放;买到的放进背包,同一种叠加数量
-  · 使用:头衔包按范围开出头衔并扣掉一个;不能使用、没有可获得的头衔、不重复模式下已集齐都不扣;分类包只开该分类,颜色包只开该颜色,都开不出限定头衔
+  · 使用:头衔包按范围开出头衔并扣掉一个,不重复模式下已集齐也照样开出重复的;不能使用、没有可获得的头衔都不扣;分类包只开该分类,颜色包只开该颜色,都开不出限定头衔
+  · 上限:商店最多 100 件商品;背包最多 100 种物品,每种最多 99 个,买不下时不扣胜点;读到超过 99 个的按 99 算
   · 限定包:只有限定头衔的分类是限定包,只开这个分类的限定头衔;分类里加了库内头衔立刻变成活动包;类型与能否使用都实时判断
   · 指令:按钮一律回填;购买成功挂「立即使用」与「我的背包」并记审计;找不到不复述输入;使用的提示同胜利获取,不能使用的带 ❌,找不到物品只挂「我的背包」;「商店」「背包」把胜点与带类型的物品交给图片渲染,走图床时买得起才挂「购买物品」,背包图始终挂「查看商店」、有能使用的物品时左边再挂「使用物品」
 """
@@ -92,6 +93,19 @@ def test_buy_by_index_or_name_stacks_and_never_charges_on_failure():
     assert points.balance(U1) == 0 and shop.backpack(U2) == []
 
 
+def test_shop_holds_100_products_and_backpacks_100_kinds_of_99_each():
+    assert shop.set_products([_p(name=f'商品{i}') for i in range(101)]) == '商品最多 100 个'
+    assert shop.set_products([_p(name=f'商品{i}') for i in range(100)]) is None
+    assert shop.set_backpack(U1, [{'kind': 'custom', 'value': '', 'name': 'X', 'count': 100}]) == '第 1 个物品的数量应为 1–99 的整数'
+    _give(U1, 1000)
+    assert shop.set_backpack(U1, [{'kind': 'category', 'value': '长期', 'name': '商品0', 'count': 99}]) is None
+    assert shop.buy(U1, '商品0') == ({'product': shop.products()[0]}, 'stack') and points.balance(U1) == 1000      # 这种已有 99 个
+    assert shop.set_backpack(U1, [{'kind': 'custom', 'value': '', 'name': f'物品{i}', 'count': 1} for i in range(100)]) is None
+    assert shop.buy(U1, '商品1')[1] == 'full' and points.balance(U1) == 1000                                      # 已有 100 种
+    shop._backpacks.save({U1: [{'kind': 'custom', 'value': '', 'name': '旧物品', 'count': 500}]})
+    assert shop.backpack(U1) == [{'kind': 'custom', 'value': '', 'name': '旧物品', 'count': 99}]                     # 超过上限的按上限读
+
+
 def test_use_opens_packs_within_their_scope_and_never_gives_limited_titles(monkeypatch):
     monkeypatch.setattr(titles, '_rng', random.Random(7))
     assert shop.set_backpack(U1, [{'kind': 'category', 'value': '活动', 'name': '活动头衔包', 'count': 5},
@@ -107,17 +121,19 @@ def test_use_opens_packs_within_their_scope_and_never_gives_limited_titles(monke
         assert all(t['name'] != 'L' for t in r['titles'])               # 长期里的限定头衔开不出来
 
 
-def test_use_keeps_the_item_when_it_cannot_give_anything():
+def test_use_keeps_the_item_only_when_nothing_can_be_given():
     assert titles.set_draw_config(dict(titles.draw_config(), repeat=False)) is None
     assert shop.set_backpack(U1, [{'kind': 'category', 'value': '活动', 'name': '活动头衔包', 'count': 2}, {'kind': 'custom', 'value': '', 'name': '纪念徽章', 'count': 1},
                                   {'kind': 'color', 'value': '紫', 'name': '紫色头衔包', 'count': 1}]) is None
     assert shop.use(U1, '活动头衔包')[1] == ''
-    assert shop.use(U1, '活动头衔包') == ({'item': {'kind': 'category', 'value': '活动', 'name': '活动头衔包', 'count': 1}}, 'complete')     # 不重复模式下已集齐
+    res, err = shop.use(U1, '活动头衔包')                                    # 不重复模式下已集齐也照样开,发一个重复的
+    assert err == '' and res['result']['dup'] and [t['name'] for t in res['result']['titles']] == ['E'] and res['left'] == 0
+    assert {t['name']: t.get('count', 1) for t in titles.get(U1)['titles']} == {'E': 2}
     assert shop.use(U1, '纪念徽章')[1] == 'unusable'
     assert shop.use(U1, '紫色头衔包')[1] == 'empty'                         # 紫色只有限定头衔
     assert shop.use(U1, '9') == (None, 'missing')
-    assert [it['count'] for it in shop.backpack(U1)] == [1, 1, 1]
-    assert [(d['flavor'], d['usable']) for d in map(shop.describe, shop.backpack(U1))] == [('event', True), ('', False), ('color', False)]
+    assert [it['count'] for it in shop.backpack(U1)] == [1, 1]
+    assert [(d['flavor'], d['usable']) for d in map(shop.describe, shop.backpack(U1))] == [('', False), ('color', False)]
 
 
 def test_limited_only_category_is_a_limited_pack_until_it_gets_library_titles(monkeypatch):
@@ -139,7 +155,7 @@ def test_limited_only_category_is_a_limited_pack_until_it_gets_library_titles(mo
 
 def test_set_backpack_validates_and_keeps_unknown_items_unusable():
     for items, err in (('x', '背包格式错误'), ([{'kind': 'category', 'value': '', 'name': 'X', 'count': 1}], '第 1 个物品格式错误'),
-                       ([{'kind': 'custom', 'name': '', 'count': 1}], '第 1 个物品：物品名称不能为空'), ([{'kind': 'custom', 'name': 'X', 'count': 0}], '第 1 个物品的数量应为 1–999 的整数'),
+                       ([{'kind': 'custom', 'name': '', 'count': 1}], '第 1 个物品：物品名称不能为空'), ([{'kind': 'custom', 'name': 'X', 'count': 0}], '第 1 个物品的数量应为 1–99 的整数'),
                        ([{'kind': 'custom', 'name': 'X', 'count': 1}, {'kind': 'custom', 'name': 'X', 'count': 2}], '物品「X」重复')):
         assert shop.set_backpack(U1, items) == err
     assert shop.set_backpack('bad', []) == 'OpenID 应为 32 位字母或数字'
@@ -196,6 +212,9 @@ async def test_buy_command_offers_quick_use_and_never_echoes_the_input(audits):
     assert audits == [(('points', '购买商品', f'铁蛋 ({U1})：「长期头衔包」，胜点 -30，剩余 20'), '指令')]
     ev = await _shop('商店 购买 1')
     assert ev.reply.await_args.args[0].endswith('❌ 胜点不足：「长期头衔包」需要 30 胜点，您当前有 20 胜点')
+    assert shop.set_backpack(U1, [{'kind': 'category', 'value': '长期', 'name': '长期头衔包', 'count': 99}]) is None
+    _give(U1, 50)
+    assert (await _shop('商店 购买 1')).reply.await_args.args[0].endswith('❌ 「长期头衔包」最多放 99 个，请先使用一些再购买')
     ev = await _shop('商店 购买 神秘大礼包')
     assert '神秘大礼包' not in ev.reply.await_args.args[0] and '没有这个商品' in ev.reply.await_args.args[0]
     assert len(audits) == 1

@@ -1258,14 +1258,17 @@ def pack_state(kind: str, value: str) -> tuple[str, bool]:
 def open_pack(openid: str, kind: str, value: str, rng=None) -> dict | None:
     """打开头衔包发一个头衔,范围与类型见 ``_pack_unlocked``:只有限定包开得出限定头衔;可不可重复随获取配置。
 
-    返回同 ``draw_win`` 的一次结果(没有 ``remaining``,``hit`` 恒为真,另带 ``flavor``),不重复模式下范围内都已获得时 ``complete`` 为真、什么也不发;范围里没有可获得的头衔时返回 None。
+    返回同 ``draw_win`` 的一次结果(没有 ``remaining``,``hit`` 恒为真,另带 ``flavor``);不重复模式下范围内都已获得时照样开,按可重复发一个;范围里没有可获得的头衔时返回 None。
     """
     rng = rng or _rng
     with _lock:
         flavor, units, catalog, cfg = _pack_unlocked(kind, value)
         if not _pack_usable(units, cfg):
             return None
-        return dict(_grant_unlocked(openid, cfg, rng, units, catalog), flavor=flavor)
+        res = _grant_unlocked(openid, cfg, rng, units, catalog)
+        if res['complete']:
+            res = _grant_unlocked(openid, dict(cfg, repeat=True), rng, units, catalog)
+        return dict(res, flavor=flavor)
 
 
 def _grant_unlocked(openid: str, cfg: dict, rng, units: list | None = None, by_name: dict | None = None) -> dict:

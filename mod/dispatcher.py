@@ -1850,7 +1850,9 @@ async def _shop_buy(event, ref: str) -> None:
         p = res['product']
         text = f'❌ 胜点不足：「{p["name"]}」需要 {p["price"]} 胜点，您当前有 {res["points"]} 胜点'
     elif err == 'full':
-        text = '❌ 背包放不下了，先使用一些物品再购买'
+        text = f'❌ 背包最多放 {shop.ITEMS_MAX} 种物品，请先使用一些物品再购买'
+    elif err == 'stack':
+        text = f'❌ 「{res["product"]["name"]}」最多放 {shop.COUNT_MAX} 个，请先使用一些再购买'
     else:
         text = '❌ 没有这个商品，发送「商店」查看商品序号与名称'
     await event.reply(_with_at(_at(event), text), buttons=[[buttons.BTN_SHOP]])
@@ -1883,7 +1885,7 @@ async def lgtbot_backpack(event, match):
 
 
 async def _backpack_use(event, ref: str) -> None:
-    """「背包 使用 序号/名称」:头衔包打开后获得一个头衔,提示同胜利获取,还有剩下的再写剩余数量;没有可获得的头衔或已集齐时不消耗物品。回复挂「我的头衔」与「我的背包」,用法提示与找不到物品只挂「我的背包」;不复述输入。"""
+    """「背包 使用 序号/名称」:头衔包打开后获得一个头衔,提示同胜利获取,还有剩下的再写剩余数量;没有可获得的头衔时不消耗物品,不重复模式下已集齐也照样开出(重复)头衔。回复挂「我的头衔」与「我的背包」,用法提示与找不到物品只挂「我的背包」;不复述输入。"""
     uid = event.user_id or ''
     rows = [[buttons.BTN_MY_TITLES, buttons.BTN_BACKPACK]]
     if not ref:
@@ -1899,8 +1901,6 @@ async def _backpack_use(event, ref: str) -> None:
             text = f'❌ {name}不能使用'
         elif err == 'empty':
             text = f'❌ {name}无法使用：没有可获得的头衔，物品保留在背包中'
-        elif err == 'complete':
-            text = f'您已集齐{name}能开出的全部头衔，物品没有消耗'
         else:
             got = '、'.join(f'「{t["name"]}」' for t in res['result']['titles'])
             audit.record('points', '使用物品', f'{titles.player_label(uid)}：打开{name}，获得 {got}', src=audit.SRC_CMD)

@@ -24,9 +24,10 @@ PACK_KINDS = {'category': '分类头衔包', 'color': '颜色头衔包'}
 CUSTOM = 'custom'
 NAME_MAX = 12
 PRICE_MAX = 1000000
-PRODUCTS_MAX = 50
+PRODUCTS_MAX = 100
+# 背包按物品种类计上限,每种物品另有数量上限
 ITEMS_MAX = 100
-COUNT_MAX = 999
+COUNT_MAX = 99
 
 _DIR = os.path.join(boot.DATA_DIR, 'shop')
 _products = _JsonFile(os.path.join(_DIR, 'products.json'), list)
@@ -123,12 +124,13 @@ def set_products(rows) -> str | None:
 # ──────── 背包 ────────────────────────────────────────────────────────────
 
 def _clean_items(raw) -> list[dict]:
-    """背包物品规整:名称合法、数量 1–999;同一种物品只留第一个;认不出的 kind 原样留着(显示为不能使用)。"""
+    """背包物品规整:名称合法、数量至少 1,超过上限的按上限算;同一种物品只留第一个;认不出的 kind 原样留着(显示为不能使用)。"""
     out = []
     for it in raw if isinstance(raw, list) else []:
+        count = it.get('count', 1) if isinstance(it, dict) else None
         if (isinstance(it, dict) and isinstance(it.get('kind'), str) and not titles._check_text(it.get('name'), '名称', NAME_MAX)
-                and _int(it.get('count', 1), 1, COUNT_MAX) is not None):
-            item = {'kind': it['kind'], 'value': it['value'] if isinstance(it.get('value'), str) else '', 'name': it['name'].strip(), 'count': it.get('count', 1)}
+                and isinstance(count, int) and not isinstance(count, bool) and count >= 1):
+            item = {'kind': it['kind'], 'value': it['value'] if isinstance(it.get('value'), str) else '', 'name': it['name'].strip(), 'count': min(count, COUNT_MAX)}
             if not any(_same(x, item) for x in out):
                 out.append(item)
     return out
@@ -193,7 +195,7 @@ def set_backpack(openid, items) -> str | None:
 def buy(openid: str, ref: str) -> tuple[dict | None, str]:
     """「商店 购买 序号/名称」:扣胜点、把商品放进背包,返回 ``({product, points, count}, '')``,``points`` 是剩下的胜点,``count`` 是背包里这种物品的数量。
 
-    找不到商品 ``'missing'``;胜点不够 ``'poor'``(结果带 ``product`` 与当前 ``points``);背包放不下 ``'full'``。后两种不扣胜点。
+    找不到商品 ``'missing'``;胜点不够 ``'poor'``(结果带 ``product`` 与当前 ``points``);背包已放满 ``ITEMS_MAX`` 种物品 ``'full'``;这种物品已到 ``COUNT_MAX`` 个 ``'stack'``。后三种结果带 ``product``,都不扣胜点。
     """
     with _lock:
         p = _find(_products_unlocked(), ref)
@@ -202,8 +204,10 @@ def buy(openid: str, ref: str) -> tuple[dict | None, str]:
         bag = _bag_unlocked(openid)
         item = {'kind': p['kind'], 'value': p['value'], 'name': p['name'], 'count': 1}
         same = next((x for x in bag if _same(x, item)), None)
-        if (same is None and len(bag) >= ITEMS_MAX) or (same is not None and same['count'] >= COUNT_MAX):
+        if same is None and len(bag) >= ITEMS_MAX:
             return {'product': p}, 'full'
+        if same is not None and same['count'] >= COUNT_MAX:
+            return {'product': p}, 'stack'
         left = points.spend(openid, p['price'])
         if left is None:
             return {'product': p, 'points': points.balance(openid)}, 'poor'
@@ -222,7 +226,7 @@ def buy(openid: str, ref: str) -> tuple[dict | None, str]:
 def use(openid: str, ref: str, rng=None) -> tuple[dict | None, str]:
     """「背包 使用 序号/名称」:打开头衔包发一个头衔并扣掉一个,返回 ``({item, result, left}, '')``,``result`` 同 ``titles.open_pack``,``left`` 是剩下几个。
 
-    找不到 ``'missing'``;自定义与认不出的物品 ``'unusable'``;头衔包此刻没有可获得的头衔 ``'empty'``;不重复模式下都已获得 ``'complete'``。这几种不扣物品,除 ``'missing'`` 外结果带 ``item``。
+    找不到 ``'missing'``;自定义与认不出的物品 ``'unusable'``;头衔包此刻没有可获得的头衔 ``'empty'``。这几种不扣物品,除 ``'missing'`` 外结果带 ``item``。
     """
     with _lock:
         bag = _bag_unlocked(openid)
@@ -234,8 +238,6 @@ def use(openid: str, ref: str, rng=None) -> tuple[dict | None, str]:
         res = titles.open_pack(openid, it['kind'], it['value'], rng)
         if res is None:
             return {'item': it}, 'empty'
-        if res['complete']:
-            return {'item': it}, 'complete'
         it['count'] -= 1
         left = it['count']
         _save_bag_unlocked(openid, [x for x in bag if x['count']])

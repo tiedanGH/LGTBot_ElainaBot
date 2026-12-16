@@ -624,7 +624,7 @@ function shopRenderEdit() {
     '<button class="dash-btn dash-btn-small shop-row-del" type="button" data-act="shop-del" title="下架"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg></button></div>').join('');
   const opts = pointsData.pack_options || {};
   const canAdd = (opts.category || []).length || (opts.color || []).length;
-  const full = e.rows.length >= (max.products || 50);
+  const full = e.rows.length >= (max.products || 100);
   const msg = e.msg || ['', 'info'];
   renderKeepScroll(box, pointsModalHead('编辑商品', 'shop-cancel') +
     '<div class="points-modal-body">' +
@@ -808,7 +808,16 @@ function bagAdd() {
     if (!p) return;
     item = {kind: p.kind, value: p.value, name: p.name, flavor: p.flavor, usable: p.usable};
   }
+  const max = pointsData.shop_max || {};
   const same = e.items.find(it => it.kind === item.kind && it.value === item.value && it.name === item.name);
+  if (!same && e.items.length >= (max.items || 100)) {
+    bagEditMsg('背包最多放 ' + (max.items || 100) + ' 种物品', 'err');
+    return;
+  }
+  if ((same ? Number(same.count) || 0 : 0) + Number(n) > (max.count || 99)) {
+    bagEditMsg('每种物品最多 ' + (max.count || 99) + ' 个', 'err');
+    return;
+  }
   if (same) same.count = String((Number(same.count) || 0) + Number(n));
   else e.items.push(Object.assign(item, {count: n}));
   e.custom = '';
@@ -824,8 +833,8 @@ async function bagSaveEdit(btn) {
   }
   const items = [];
   for (const [i, it] of e.items.entries()) {
-    if (!/^\d+$/.test(it.count.trim()) || Number(it.count) < 1) {
-      bagEditMsg('第 ' + (i + 1) + ' 个物品的数量应为正整数', 'err');
+    if (!/^\d+$/.test(it.count.trim()) || Number(it.count) < 1 || Number(it.count) > ((pointsData.shop_max || {}).count || 99)) {
+      bagEditMsg('第 ' + (i + 1) + ' 个物品的数量应为 1–' + ((pointsData.shop_max || {}).count || 99) + ' 的整数', 'err');
       return;
     }
     if (!it.name.trim()) {
