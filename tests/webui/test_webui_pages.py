@@ -47,12 +47,13 @@ def test_audit_payload_mirrors_module_state(tmp_path, monkeypatch):
     """payload 的计数 / 条目 / 类别都取自 audit 模块单一真相源。"""
     page_audit, _m, _l = _pages()
     monkeypatch.setattr(audit, 'AUDIT_DIR', str(tmp_path))
-    monkeypatch.setattr(audit, 'AUDIT_PATH', str(tmp_path / 'audit.json'))
+    monkeypatch.setattr(audit, 'AUDIT_PATH', str(tmp_path / 'audit.db'))
     audit.record('build', '增量编译', '目标 X', src=audit.SRC_API)
     audit.record('restart', '重启 LGTBot', '', ok=False, src=audit.SRC_CMD)
 
     p = page_audit._payload()
-    assert p['count'] == 2
+    assert p['count'] == 2 and p['total'] == 2 and p['page'] == 1 and p['page_size'] == audit.PAGE_SIZE
+    assert p['sources'] == list(audit.SOURCES) and p['actors'] == []
     assert p['retention_days'] == audit.RETENTION_DAYS
     assert p['size_bytes'] > 0 and p['oldest_ts'] is not None
     # 新 → 旧
@@ -69,7 +70,7 @@ def test_audit_payload_settles_a_finished_build_first(tmp_path, monkeypatch):
     page_audit, _m, _l = _pages()
     from plugins.LGTBot_ElainaBot.mod.webui.pages import build as page_build
     monkeypatch.setattr(audit, 'AUDIT_DIR', str(tmp_path))
-    monkeypatch.setattr(audit, 'AUDIT_PATH', str(tmp_path / 'audit.json'))
+    monkeypatch.setattr(audit, 'AUDIT_PATH', str(tmp_path / 'audit.db'))
     rid = audit.record('build', '完整编译', '已启动 (PID 7)', pending=True)
     monkeypatch.setattr(page_build, 'get_build_state',
                         lambda: audit.finish(rid, True, '编译成功 (PID 7)'))
@@ -77,20 +78,35 @@ def test_audit_payload_settles_a_finished_build_first(tmp_path, monkeypatch):
     assert 'pending' not in e and e['detail'] == '编译成功 (PID 7)'
 
 
-def test_audit_render_list_is_success_fragment(tmp_path, monkeypatch):
+class _Query:
+    def __init__(self, **query):
+        self.query = query
+
+
+async def test_audit_list_handler_filters_and_pages(tmp_path, monkeypatch):
+    """★ 查询接口:各维度逗号分隔多选,换页取对应的一页,页码超过末页取末页,页码不是正整数回 400;空库也是合法 payload。"""
     page_audit, _m, _l = _pages()
     monkeypatch.setattr(audit, 'AUDIT_DIR', str(tmp_path))
-    monkeypatch.setattr(audit, 'AUDIT_PATH', str(tmp_path / 'audit.json'))
-    body = _fragment_payload(page_audit.render_list())
-    assert body['success'] is True
-    assert body['entries'] == [] and body['count'] == 0     # 空态也要是合法 payload
+    monkeypatch.setattr(audit, 'AUDIT_PATH', str(tmp_path / 'audit.db'))
+    monkeypatch.setattr(audit, 'PAGE_SIZE', 2)
+    body = json.loads((await page_audit.list_handler(_Query())).text)
+    assert body['success'] is True and body['entries'] == [] and body['total'] == 0 and body['page'] == 1
+    clock = iter(range(1765000000, 1765000100))
+    monkeypatch.setattr(audit.time, 'time', lambda: float(next(clock)))
+    for i in range(5):
+        audit.record('build' if i % 2 else 'backup', f'a{i}', ok=bool(i % 3), src=audit.SRC_API if i < 2 else audit.SRC_AUTO)
+    body = json.loads((await page_audit.list_handler(_Query(page='2'))).text)
+    assert [e['action'] for e in body['entries']] == ['a2', 'a1'] and body['total'] == 5 and body['count'] == 5
+    body = json.loads((await page_audit.list_handler(_Query(cat='build,backup', src='API', result='ok,err', page='9'))).text)
+    assert [e['action'] for e in body['entries']] == ['a1', 'a0'] and body['total'] == 2 and body['page'] == 1
+    assert (await page_audit.list_handler(_Query(page='abc'))).status == 400
 
 
 def test_audit_get_data_escapes_script_close(tmp_path, monkeypatch):
     """审计 detail 是人工输入(如计划重启原因),可能含 </script>。"""
     page_audit, _m, _l = _pages()
     monkeypatch.setattr(audit, 'AUDIT_DIR', str(tmp_path))
-    monkeypatch.setattr(audit, 'AUDIT_PATH', str(tmp_path / 'audit.json'))
+    monkeypatch.setattr(audit, 'AUDIT_PATH', str(tmp_path / 'audit.db'))
     audit.record('config', '保存配置', '维护 </script><script>alert(1)</script>')
     data = page_audit.get_data()
     assert '</script>' not in data

@@ -24,11 +24,16 @@
   font-size: 11px; color: var(--text-faint);
 }
 
-/* ── 类别筛选操作条 ── */
+/* ── 筛选操作条:第一排结果与来源两组,第二排分类,各带小标签 ── */
 .audit-actions-bar {
   margin-top: 14px;
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 8px 20px; flex-wrap: wrap;
 }
+.audit-actions-bar-2 { margin-top: 8px; }
+/* 标签固定在左边,按钮放不下时在标签右侧折行 */
+.audit-filter-group { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.audit-filter-group > .audit-filter-chips { min-width: 0; }
+.audit-filter-label { flex: 0 0 auto; font-size: 12px; font-weight: 500; color: var(--text-muted); white-space: nowrap; }
 /* 刷新按钮在「审计记录」标题右侧 */
 .audit-list-actions { gap: 10px; flex-wrap: wrap; }
 .audit-action-msg {
@@ -78,6 +83,14 @@ html[data-theme="dark"] [data-cat="message"] { --cat: #f283a8; }
   display: inline-flex; align-items: center; gap: 5px;
   transition: background .15s, color .15s, border-color .15s;
 }
+/* 结果与来源 chip 的颜色 */
+.audit-chip[data-src="指令"] { --cat: var(--img); --cat-solid: var(--img); }
+.audit-chip[data-src="API"] { --cat: var(--accent); --cat-solid: var(--accent); }
+.audit-chip[data-src="自动"] { --cat: var(--in); --cat-solid: var(--in); }
+.audit-chip[data-result="ok"] { --cat: var(--in); --cat-solid: var(--in); }
+.audit-chip[data-result="err"] { --cat: #dc3545; --cat-solid: #dc3545; }
+.audit-chip[data-result="partial"] { --cat: var(--img); --cat-solid: var(--img); }
+.audit-chip[data-result="warn"] { --cat: var(--caution); --cat-solid: var(--caution); }
 .audit-chip .ui-icon, .audit-cat .ui-icon { width: 14px; height: 14px; }
 .audit-chip:hover { border-color: var(--cat); }
 .audit-chip.active {
@@ -154,6 +167,13 @@ html[data-theme="dark"] [data-cat="message"] { --cat: #f283a8; }
   color: var(--accent);
   font-weight: 600;
 }
+
+/* 子账号来源的徽标后面写账号名 */
+.audit-actor { margin-left: 6px; font-size: 12px; color: var(--text-muted); }
+
+/* ── 分页:表格下方居中 ── */
+.audit-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 10px; }
+.audit-pager-info { font-size: 12px; color: var(--text-muted); }
 
 .audit-empty td {
   text-align: center; padding: 32px 16px;

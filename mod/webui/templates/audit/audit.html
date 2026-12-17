@@ -5,7 +5,7 @@
     <div class="dash-section-header">
       <h2 class="dash-section-title"><svg class="ui-icon title-icon"><use href="#i-audit"/></svg><span>操作审计</span></h2>
       <div class="dash-section-meta">
-        <span class="dash-meta-label">存储文件</span>
+        <span class="dash-meta-label">存储位置</span>
         <span id="audit-path" class="dash-meta-value dash-mono">—</span>
       </div>
     </div>
@@ -22,14 +22,18 @@
         <div id="audit-oldest-sub" class="audit-status-sub">—</div>
       </div>
       <div class="audit-status-card">
-        <div class="audit-status-label">文件大小</div>
+        <div class="audit-status-label">占用空间</div>
         <div id="audit-size" class="audit-status-value">—</div>
         <div class="audit-status-sub">本地持久化保存</div>
       </div>
     </div>
 
     <div class="audit-actions-bar">
-      <div id="audit-filter-chips" class="audit-filter-chips"></div>
+      <div class="audit-filter-group"><span class="audit-filter-label">结果</span><div id="audit-result-chips" class="audit-filter-chips"></div></div>
+      <div class="audit-filter-group"><span class="audit-filter-label">来源</span><div id="audit-src-chips" class="audit-filter-chips"></div></div>
+    </div>
+    <div class="audit-actions-bar audit-actions-bar-2">
+      <div class="audit-filter-group"><span class="audit-filter-label">分类</span><div id="audit-filter-chips" class="audit-filter-chips"></div></div>
     </div>
   </section>
 
@@ -59,8 +63,9 @@
         </tbody>
       </table>
     </div>
+    <div id="audit-pager" class="audit-pager" hidden></div>
     <p class="audit-note">
-      「来源」区分操作从 <b>面板</b>按钮、QQ <b>指令</b>、<b>自动</b>任务触发。
+      「来源」区分操作从 <b>面板</b>按钮、QQ <b>指令</b>、<b>自动</b>任务、<b>API</b> 触发。
       记录不限条数，超过保留期的会在下次记录时清理，审计流为只读视图。
     </p>
   </section>

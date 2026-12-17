@@ -94,8 +94,6 @@ _BUILD_API_TOKEN_KEY = '__lgtbot_build_api_token'
 # 数据备份标签的 action 端点(JS 侧 BACKUP_KEYS 与此一一对应)
 _BACKUP_CREATE_KEY  = '__lgtbot_backup_create'        # 已走 _BACKUP_CREATE_ROUTE
 _BACKUP_LIST_KEY    = '__lgtbot_backup_list'
-# 操作审计标签的唯一 action 端点(只读刷新)
-_AUDIT_LIST_KEY     = '__lgtbot_audit_list'
 _CRASH_LIST_KEY     = '__lgtbot_crash_list'       # 崩溃转储列表刷新(只读 fragment)
 # 昵称审核标签的无参 action(JS 侧 REVIEW_*_KEY 与此一一对应)
 _REVIEW_REFRESH_KEY    = '__lgtbot_review_refresh'
@@ -164,6 +162,8 @@ _CORE_DELETE_ROUTE    = '/api/ext/lgtbot/crash/core-delete'
 _USERS_PAGE_ROUTE     = '/api/ext/lgtbot/users/page'
 # 消息日志自动刷新只取日志缓冲,不重新生成整页
 _LOGS_DATA_ROUTE      = '/api/ext/lgtbot/logs/data'
+# 操作审计按类别 / 来源 / 结果筛选后分页查询(?cat=&src=&result=&actor=&page=;审计流不设清空 / 删除端点)
+_AUDIT_LIST_ROUTE     = '/api/ext/lgtbot/audit/list'
 # 昵称审核单条处置(要接 ?key= 与 ?op=,隐藏 action 的 provider 不接参数)
 _REVIEW_VERDICT_ROUTE = '/api/ext/lgtbot/review/verdict'
 _REVIEW_SETTINGS_ROUTE = '/api/ext/lgtbot/review/settings'
@@ -265,7 +265,6 @@ _HIDDEN_KEYS = frozenset({
     _BUILD_API_TOKEN_KEY,
     _BACKUP_CREATE_KEY,
     _BACKUP_LIST_KEY,
-    _AUDIT_LIST_KEY,
     _REVIEW_REFRESH_KEY,
     _REVIEW_TOGGLE_KEY,
     _REVIEW_SCAN_START_KEY,
@@ -412,7 +411,7 @@ def _render_html() -> str:
                      .replace('__MSGAPI_SIMULATE_ROUTE__', _MSG_API_SIMULATE_ROUTE))
             .replace('__USERS_JS__', page_users.TAB_JS)
             .replace('__BACKUP_JS__', page_backup.TAB_JS)
-            .replace('__AUDIT_JS__', page_audit.TAB_JS)
+            .replace('__AUDIT_JS__', page_audit.TAB_JS.replace('__AUDIT_LIST_ROUTE__', _AUDIT_LIST_ROUTE))
             .replace('__REVIEW_JS__', page_review.TAB_JS
                      .replace('__REVIEW_REFRESH_KEY__', _REVIEW_REFRESH_KEY)
                      .replace('__REVIEW_TOGGLE_KEY__', _REVIEW_TOGGLE_KEY)
@@ -655,9 +654,6 @@ def register():
     # · restore / delete / download:要从 ?name= 拿参数,走 web_pages.register_route 真路由
     _register_hidden_action(_BACKUP_LIST_KEY,   page_backup.render_list)
 
-    # 操作审计 action 端点(只读刷新;审计流不设清空 / 删除端点)
-    _register_hidden_action(_AUDIT_LIST_KEY, page_audit.render_list)
-
     # 昵称审核 action 端点(总开关 + 批量扫描控制;单条处置走下方带 ?key= 的真路由)
     _register_hidden_action(_REVIEW_REFRESH_KEY, page_review.render_refresh)
     _register_hidden_action(_REVIEW_TOGGLE_KEY, page_review.render_toggle)
@@ -692,6 +688,7 @@ def register():
     web_pages.register_route('GET', _CORE_DELETE_ROUTE, page_crash.core_delete_handler, auth=True)
     web_pages.register_route('GET', _USERS_PAGE_ROUTE, page_users.page_handler, auth=True)
     web_pages.register_route('GET', _LOGS_DATA_ROUTE, logs_data_handler, auth=True)
+    web_pages.register_route('GET', _AUDIT_LIST_ROUTE, page_audit.list_handler, auth=True)
     web_pages.register_route('GET', _REVIEW_VERDICT_ROUTE, page_review.verdict_handler, auth=True)
     web_pages.register_route('GET', _REVIEW_SETTINGS_ROUTE, page_review.settings_handler, auth=True)
     web_pages.register_route('POST', _CONFIG_SAVE_ROUTE, page_config.save_config_handler, auth=True)
@@ -753,6 +750,7 @@ def unregister():
     web_pages.unregister_route('GET', _CORE_DELETE_ROUTE)
     web_pages.unregister_route('GET', _USERS_PAGE_ROUTE)
     web_pages.unregister_route('GET', _LOGS_DATA_ROUTE)
+    web_pages.unregister_route('GET', _AUDIT_LIST_ROUTE)
     web_pages.unregister_route('GET', _REVIEW_VERDICT_ROUTE)
     web_pages.unregister_route('GET', _REVIEW_SETTINGS_ROUTE)
     web_pages.unregister_route('POST', _CONFIG_SAVE_ROUTE)

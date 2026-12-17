@@ -1475,7 +1475,7 @@ def test_engine_crash_restart_is_audited(tmp_path, monkeypatch):
     from plugins.LGTBot_ElainaBot.mod.ops import audit
 
     monkeypatch.setattr(audit, 'AUDIT_DIR', str(tmp_path))
-    monkeypatch.setattr(audit, 'AUDIT_PATH', str(tmp_path / 'audit.json'))
+    monkeypatch.setattr(audit, 'AUDIT_PATH', str(tmp_path / 'audit.db'))
     monkeypatch.setattr(callbacks, '_crash_handled', False)
     monkeypatch.setattr(state, 'event_loop', None)      # 走「无 loop → 直接 execv」分支
 

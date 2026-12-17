@@ -1,15 +1,19 @@
 /* ──── 操作审计 tab ────
- * 只读视图:唯一后端交互是「刷新」(隐藏 action __lgtbot_audit_list,
- * fragment 协议同 backup)。所有渲染字段一律 escapeHtml。
+ * 只读视图:唯一后端交互是按条件分页查询(AUDIT_LIST_ROUTE,刷新与翻页都走它)。所有渲染字段一律 escapeHtml。
  *
- * 类别筛选(多选切换):auditFilter 是 Set<cat>,空集 = 全部,选中多个 = 并集。
- * 纯客户端过滤(一个月的量级);状态不持久化,刷新页面回到全显。
+ * 筛选分两排、各维度多选:第一排结果与来源(含各个子账号),第二排分类;同一组内取并集,不同组之间取交集,空集 = 全部。
+ * 换筛选回到第一页;状态不持久化,刷新页面回到全显。
  */
 
-const AUDIT_LIST_KEY = '__lgtbot_audit_list';
+const AUDIT_LIST_ROUTE = '__AUDIT_LIST_ROUTE__';
 
-let auditData = null;              /* 最近一次 payload(entries/categories/状态) */
-const auditFilter = new Set();     /* 选中的 cat 短码集合;空 = 全部 */
+let auditData = null;              /* 最近一次 payload(当前页记录 / 总条数 / 状态 / 类别 / 来源) */
+let auditPage = 1;
+let auditSeq = 0;                  /* 只认最后一次查询:连点筛选时先发的请求可能后到 */
+/* 选中的筛选值;actor 是子账号名,与来源同在第二排 */
+const auditFilter = {cat: new Set(), src: new Set(), actor: new Set(), result: new Set()};
+/* 结果筛选的键、显示与图标,图标同表格里的结果列 */
+const AUDIT_RESULTS = [['ok', '成功', '#i-check-circle'], ['err', '失败', '#i-x-circle'], ['partial', '部分', '#i-circle-half'], ['warn', '警告', '#i-alert-circle'], ['pending', '等待', '#i-hourglass']];
 
 function auditFmtBytes(n) {
   if (n == null) return '—';
@@ -67,7 +71,7 @@ function auditSrcBadgeClass(src) {
 /* ──── 渲染:状态卡 ──── */
 function auditApplyStatus(data) {
   document.getElementById('audit-path').textContent = data.audit_path || '—';
-  const days = data.retention_days || 30;
+  const days = data.retention_days || 365;
   document.getElementById('audit-count').textContent = data.count || 0;
   document.getElementById('audit-count-sub').textContent = '保留最近 ' + days + ' 天';
   document.getElementById('audit-oldest').textContent =
@@ -77,32 +81,42 @@ function auditApplyStatus(data) {
   document.getElementById('audit-size').textContent = auditFmtBytes(data.size_bytes || 0);
 }
 
-/* ──── 渲染:类别筛选 chips ──── */
+/* ──── 渲染:筛选 chips ────
+ * 每枚 chip 带 data-dim(cat / src / actor / result)与 data-value;「全部」的 data-value 为空,清空它所在那一排。 */
+function auditChip(dim, value, inner, active) {
+  return '<button class="audit-chip' + (active ? ' active' : '') + '" type="button" data-dim="' + dim + '" data-value="' + escapeHtml(value) + '"' +
+         (dim === 'cat' ? ' data-cat="' + escapeHtml(value) + '"' : dim === 'result' ? ' data-result="' + escapeHtml(value) + '"' : ' data-src="' + escapeHtml(value) + '"') + '>' + inner + '</button>';
+}
+
 function auditRenderChips() {
-  const wrap = document.getElementById('audit-filter-chips');
   const cats = (auditData && auditData.categories) || {};
-  const chips = ['<button class="audit-chip' + (auditFilter.size === 0 ? ' active' : '') +
-                 '" data-cat="">全部</button>'];
-  for (const [cat, info] of Object.entries(cats)) {
-    const active = auditFilter.has(cat) ? ' active' : '';
-    chips.push('<button class="audit-chip' + active + '" data-cat="' + escapeHtml(cat) + '">' +
-               auditCatHtml(info, cat) + '</button>');
+  const f = auditFilter;
+  document.getElementById('audit-filter-chips').innerHTML = auditChip('cat', '', '全部', f.cat.size === 0) +
+    Object.entries(cats).map(([cat, info]) => auditChip('cat', cat, auditCatHtml(info, cat), f.cat.has(cat))).join('');
+  const srcs = (auditData && auditData.sources) || [];
+  const actors = (auditData && auditData.actors) || [];
+  document.getElementById('audit-src-chips').innerHTML = auditChip('src', '', '全部', f.src.size === 0 && f.actor.size === 0) +
+    srcs.map(s => auditChip('src', s, escapeHtml(s), f.src.has(s))).join('') +
+    actors.map(a => auditChip('actor', a, escapeHtml(a), f.actor.has(a))).join('');
+  document.getElementById('audit-result-chips').innerHTML = auditChip('result', '', '全部', f.result.size === 0) +
+    AUDIT_RESULTS.map(([k, label, icon]) => auditChip('result', k, '<svg class="ui-icon btn-icon"><use href="' + icon + '"/></svg><span class="btn-label">' + label + '</span>', f.result.has(k))).join('');
+}
+
+/* 点 chip:「全部」清空所在那一排,其余切换选中;换了筛选回到第一页重新查询 */
+function auditOnChipClick(ev) {
+  const chip = ev.target.closest('.audit-chip');
+  if (!chip) return;
+  const dim = chip.dataset.dim, value = chip.dataset.value;
+  if (!value) {
+    auditFilter[dim].clear();
+    if (dim === 'src') auditFilter.actor.clear();
+  } else if (auditFilter[dim].has(value)) {
+    auditFilter[dim].delete(value);
+  } else {
+    auditFilter[dim].add(value);
   }
-  wrap.innerHTML = chips.join('');
-  wrap.querySelectorAll('.audit-chip').forEach(chip => {
-    chip.addEventListener('click', () => {
-      const cat = chip.dataset.cat;
-      if (!cat) {
-        auditFilter.clear();                 /* 「全部」:清空选中集 → 全显 */
-      } else if (auditFilter.has(cat)) {
-        auditFilter.delete(cat);             /* 再点已选中的 chip:取消该类 */
-      } else {
-        auditFilter.add(cat);                /* 选中该类(可多选并集) */
-      }
-      auditRenderChips();
-      auditRenderTable();
-    });
-  });
+  auditRenderChips();
+  auditLoad(1);
 }
 
 /* 结果:等待 / 部分 / 警告 / 成功 / 失败,各配一个图标;部分与警告悬停写全称 */
@@ -115,16 +129,19 @@ function auditResultHtml(e) {
          '<svg class="ui-icon btn-icon"><use href="' + icon + '"/></svg>' + text + '</span>';
 }
 
+function auditFiltering() {
+  return Object.values(auditFilter).some(s => s.size > 0);
+}
+
 /* ──── 渲染:记录表 ──── */
 function auditRenderTable() {
   const tbody = document.getElementById('audit-table-body');
-  const all = (auditData && auditData.entries) || [];
-  const rows = auditFilter.size === 0 ? all : all.filter(e => auditFilter.has(e.cat));
+  const rows = (auditData && auditData.entries) || [];
 
   if (rows.length === 0) {
-    const text = all.length === 0
+    const text = !auditFiltering()
       ? '暂无审计记录 —— 面板或指令触发的状态变更操作会自动记录在这里'
-      : '所选类别下暂无记录（点「全部」恢复全部显示）';
+      : '所选条件下暂无记录（点各排的「全部」恢复全部显示）';
     tbody.innerHTML = '<tr class="audit-empty"><td colspan="6">' + escapeHtml(text) + '</td></tr>';
     return;
   }
@@ -140,22 +157,36 @@ function auditRenderTable() {
       <td class="audit-col-detail">${detail
         ? '<span class="audit-detail-text" title="' + escapeHtml(detail) + '">' + escapeHtml(detail) + '</span>'
         : '<span class="audit-detail-text">—</span>'}</td>
-      <td class="audit-col-src"><span class="${auditSrcBadgeClass(e.src)}">${escapeHtml(e.src || '—')}</span></td>
+      <td class="audit-col-src"><span class="${auditSrcBadgeClass(e.src)}">${escapeHtml(e.src || '—')}</span>${e.actor ? '<span class="audit-actor">' + escapeHtml(e.actor) + '</span>' : ''}</td>
       <td class="audit-col-result">${auditResultHtml(e)}</td>
     </tr>`;
   }).join('');
+}
 
-  /* 详情点击展开 / 收起(innerHTML 重写后重新绑) */
-  tbody.querySelectorAll('.audit-detail-text').forEach(el => {
-    el.addEventListener('click', () => el.classList.toggle('expanded'));
-  });
+/* ──── 渲染:分页 ──── */
+function auditRenderPager() {
+  const pager = document.getElementById('audit-pager');
+  const d = auditData || {};
+  const total = d.total || 0;
+  pager.hidden = total === 0;
+  if (!total) {
+    pager.innerHTML = '';
+    return;
+  }
+  const pages = Math.max(1, Math.ceil(total / (d.page_size || 50)));
+  const page = d.page || 1;
+  pager.innerHTML = '<button class="dash-btn dash-btn-small" type="button" data-page="' + (page - 1) + '"' + (page <= 1 ? ' disabled' : '') + '>上一页</button>' +
+    '<span class="audit-pager-info">第 ' + escapeHtml(String(page)) + ' / ' + escapeHtml(String(pages)) + ' 页 · 共 ' + escapeHtml(String(total)) + ' 条</span>' +
+    '<button class="dash-btn dash-btn-small" type="button" data-page="' + (page + 1) + '"' + (page >= pages ? ' disabled' : '') + '>下一页</button>';
 }
 
 function auditApplyData(data) {
   auditData = data;
+  auditPage = data.page || 1;
   auditApplyStatus(data);
   auditRenderChips();
   auditRenderTable();
+  auditRenderPager();
 }
 
 function auditLoadInline() {
@@ -166,18 +197,7 @@ function auditLoadInline() {
   }
 }
 
-/* 调隐藏 action 端点,解 <pre id="result"> 里的 JSON(同 backup) */
-async function auditCallAction(key) {
-  const r = await fetch(apiUrl(key), { cache: 'no-store' });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  const text = await r.text();
-  const doc = new DOMParser().parseFromString(text, 'text/html');
-  const el = doc.getElementById('result');
-  if (!el) throw new Error('响应不含 #result');
-  return JSON.parse(el.textContent);
-}
-
-/* 刷新失败的提示:文字前放失败图标;空文字即清空 */
+/* 查询失败的提示:文字前放失败图标;空文字即清空 */
 function auditShowMsg(text, kind) {
   const el = document.getElementById('audit-action-msg');
   if (!el) return;
@@ -185,27 +205,46 @@ function auditShowMsg(text, kind) {
   el.className = 'audit-action-msg dash-msg-' + (kind || 'info');
 }
 
-/* ──── 刷新 ──── */
-async function auditRefresh() {
+/* ──── 按当前筛选取第 page 页(刷新、换筛选、翻页共用) ──── */
+async function auditLoad(page) {
+  const seq = ++auditSeq;
   const btn = document.getElementById('audit-refresh-btn');
   if (btn) { btn.disabled = true; setBtnIcon(btn, '#i-hourglass', '...'); }
+  const qs = new URLSearchParams({page: String(page)});
+  for (const [dim, set] of Object.entries(auditFilter)) {
+    if (set.size) qs.set(dim, [...set].join(','));
+  }
   try {
-    const data = await auditCallAction(AUDIT_LIST_KEY);
+    const r = await fetch(AUDIT_LIST_ROUTE + TOKEN_QS + (TOKEN_QS ? '&' : '?') + qs.toString(), {cache: 'no-store'});
+    const data = await r.json();
+    if (seq !== auditSeq) return;
     if (data.success) {
       auditApplyData(data);
       auditShowMsg('');
     } else {
-      auditShowMsg('刷新失败', 'err');
+      auditShowMsg(data.message || '查询失败', 'err');
     }
   } catch (e) {
-    auditShowMsg(e.message, 'err');
+    auditShowMsg('请求失败：' + e.message, 'err');
   } finally {
     if (btn) { btn.disabled = false; setBtnIcon(btn, '#i-refresh', '刷新'); }
   }
 }
 
 window.addEventListener('DOMContentLoaded', () => {
+  if (!document.querySelector('.audit')) return;
   auditLoadInline();
-  const refreshBtn = document.getElementById('audit-refresh-btn');
-  if (refreshBtn) refreshBtn.addEventListener('click', auditRefresh);
+  document.getElementById('audit-refresh-btn').addEventListener('click', () => auditLoad(auditPage));
+  for (const id of ['audit-filter-chips', 'audit-src-chips', 'audit-result-chips']) {
+    document.getElementById(id).addEventListener('click', auditOnChipClick);
+  }
+  document.getElementById('audit-pager').addEventListener('click', ev => {
+    const btn = ev.target.closest('[data-page]');
+    if (btn && !btn.disabled) auditLoad(+btn.dataset.page);
+  });
+  /* 详情点击展开 / 收起 */
+  document.getElementById('audit-table-body').addEventListener('click', ev => {
+    const el = ev.target.closest('.audit-detail-text');
+    if (el) el.classList.toggle('expanded');
+  });
 });
