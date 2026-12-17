@@ -3,7 +3,7 @@
 """面板子账号 —— 账号、登录会话与管理日志,以及子账号入口 ``/api/ext/lgtbot/sub/*``。
 
 数据在 ``data/accounts/``:
-  · ``accounts.json`` 子账号 ``{账号: {pw, pages, restart, pw_change, created}}``,``pw`` 是加盐的 PBKDF2 摘要,``pw_change`` 能否自己改密码(没有这个键算能)
+  · ``accounts.json`` 子账号 ``{账号: {pw, pages, restart, pw_change, created, seen, seen_ip}}``,``pw`` 是加盐的 PBKDF2 摘要,``pw_change`` 能否自己改密码(没有这个键算能),``seen`` / ``seen_ip`` 上次在线(打开或刷新面板、登录)的时刻与 IP
   · ``sessions.json`` 登录会话 ``{令牌摘要: {name, created, expires, ip, tag}}``;只存令牌的 SHA-256,``tag`` 取自密码摘要,密码一改旧会话就失效
   · ``logs.db`` 管理日志(SQLite,保留一年):子账号自己的登录、退出、改密码记在它名下,主管理员的操作记在「主管理员」名下并写明对象
 
@@ -50,6 +50,8 @@ ACCOUNTS_MAX = 50
 IDLE_DAYS, MAX_DAYS = 7, 30
 # 续期最多每小时写一次盘
 _TOUCH_S = 3600
+# 上次在线:同一 IP 一分钟内重复打开面板不重写
+_SEEN_GAP_S = 60
 MAX_SESSIONS = 10
 RETENTION_DAYS = 365
 PAGE_SIZE = 50
@@ -57,7 +59,7 @@ PAGE_SIZE = 50
 FAIL_WINDOW, MAX_FAILS, BAN_S = 86400, 5, 43200
 PW_MIN, PW_MAX = 8, 64
 NAME_RE = re.compile(r'^[A-Za-z0-9_\-\u4e00-\u9fff]{2,16}$')
-KINDS = {'login': '登录', 'login_fail': '登录失败', 'logout': '退出登录', 'password': '修改密码',
+KINDS = {'login': '登录成功', 'login_fail': '登录失败', 'logout': '退出登录', 'password': '修改密码',
          'create': '创建账号', 'update': '修改权限', 'reset': '重置密码', 'delete': '删除账号'}
 _ITERATIONS = 200_000
 # 账号不存在时也算一遍摘要,响应时间不暴露账号是否存在
@@ -258,8 +260,21 @@ def _last_logins() -> dict:
     return {name: {'ts': ts, 'ip': ip} for name, ts, ip in rows}
 
 
+def mark_seen(name: str, ip: str = '') -> None:
+    """记下子账号上次在线的时刻与 IP:密码登录,或带着有效会话打开 / 刷新面板(自动登录);管理日志只记前者。"""
+    now = int(_now())
+    with _lock:
+        accs = _accounts.load()
+        a = accs.get(name)
+        if not a or (now - a.get('seen', 0) < _SEEN_GAP_S and a.get('seen_ip') == ip):
+            return
+        accs = copy.deepcopy(accs)
+        accs[name].update(seen=now, seen_ip=ip)
+        _accounts.save(accs)
+
+
 def list_accounts() -> list:
-    """全部子账号(按创建先后),带最近一次登录与在线会话数,不带密码摘要。"""
+    """全部子账号(按创建先后),带上次在线与在线会话数,不带密码摘要。"""
     now, last = _now(), _last_logins()
     with _lock:
         accs, sess = _accounts.load(), _sessions.load()
@@ -267,10 +282,11 @@ def list_accounts() -> list:
         for name, a in sorted(accs.items(), key=lambda kv: kv[1].get('created', 0)):
             tag = _tag(a.get('pw', ''))
             online = sum(1 for s in sess.values() if s.get('name') == name and s.get('expires', 0) > now and s.get('tag') == tag)
-            # 同名账号删掉重建后,旧账号的登录不算
-            seen = last.get(name) if last.get(name, {}).get('ts', 0) >= a.get('created', 0) else None
+            # 还没记过上次在线的账号取最近一次登录;同名账号删掉重建后,旧账号的登录不算
+            seen = {'ts': a['seen'], 'ip': a.get('seen_ip', '')} if a.get('seen') else (
+                last.get(name) if last.get(name, {}).get('ts', 0) >= a.get('created', 0) else None)
             out.append({'name': name, 'pages': list(a.get('pages', [])), 'restart': bool(a.get('restart')), 'pw_change': _pw_change(a),
-                        'created': a.get('created', 0), 'last_login': seen, 'online': online})
+                        'created': a.get('created', 0), 'last_seen': seen, 'online': online})
     return out
 
 
@@ -293,7 +309,7 @@ def create(name, pages=None, restart: bool = False, ip: str = '', pw_change: boo
         accs[name] = {'pw': pw, 'pages': pages, 'restart': bool(restart), 'pw_change': bool(pw_change), 'created': int(_now())}
         _accounts.save(accs)
     perm = _perm(pages, restart, pw_change)
-    _log(ADMIN, 'create', ip, f'权限：{_perm_text(perm)}', name, perm)
+    _log(ADMIN, 'create', ip, _perm_text(perm), name, perm)
     return password, ''
 
 
@@ -313,7 +329,7 @@ def update(name: str, pages, restart: bool, ip: str = '', pw_change: bool | None
             return ''
         a['pages'], a['restart'], a['pw_change'] = pages, bool(restart), pw_change
         _accounts.save(accs)
-    _log(ADMIN, 'update', ip, f'权限：{_perm_text(old)} → {_perm_text(new)}', name, new)
+    _log(ADMIN, 'update', ip, _perm_text(new), name, new)
     return ''
 
 
@@ -400,6 +416,7 @@ def login(name, password, ip: str) -> tuple[str, str]:
         sess[_key(token)] = {'name': name, 'created': int(now), 'expires': int(now) + IDLE_DAYS * 86400, 'ip': ip, 'tag': _tag(stored)}
         _sessions.save(sess)
     _log(name, 'login', ip)
+    mark_seen(name, ip)
     return token, ''
 
 
@@ -587,7 +604,10 @@ async def sub_handler(request) -> 'web.Response':
         acc = session(request.cookies.get(COOKIE, ''))
         # 链接指定的账号与当前登录的不同时给登录页,换号登录
         wanted = request.query.get('u', '')
-        return _html(_wiring['render'](acc) if acc and wanted in ('', acc['name']) else _wiring['login']())
+        if acc and wanted in ('', acc['name']):
+            await asyncio.to_thread(mark_seen, acc['name'], _ip(request))
+            return _html(_wiring['render'](acc))
+        return _html(_wiring['login']())
     if rest == 'login' and method == 'POST':
         return await _login(request)
     token = request.cookies.get(COOKIE, '')

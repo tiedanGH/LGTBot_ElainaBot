@@ -20,8 +20,8 @@ let settingsMe = null;        /* 子账号:账号信息回包 */
 let settingsEditing = null;   /* 正在编辑的子账号,'' 为新建 */
 let settingsCred = null;      /* 刚创建 / 重置的 {name, password, created},只显示这一次 */
 let settingsLogTimer = 0;
-let settingsLogSeq = 0;
-let settingsLogPage = 1;
+let settingsLogFeed = null;   /* 管理日志的分批加载 */
+let settingsMyFeed = null;    /* 子账号账号日志的分批加载 */
 
 function settingsTime(ts) {
   if (!ts) return '—';
@@ -131,14 +131,60 @@ function settingsChips(a, d) {
     (a.pw_change !== false ? '<span class="acc-chip"><svg class="ui-icon"><use href="#i-key"/></svg>修改密码</span>' : '');
 }
 
-/* 翻页条:一页放得下时不显示 */
-function settingsPager(d, act) {
-  const pages = Math.max(1, Math.ceil((d.total || 0) / (d.page_size || 50)));
-  if (pages <= 1) return '';
-  const btn = (to, label, off) => '<button type="button" class="dash-btn dash-btn-small" data-act="' + act + '" data-to="' + escapeHtml(String(to)) + '"' + (off ? ' disabled' : '') + '>' + label + '</button>';
-  return '<div class="mlog-pager">' + btn(d.page - 1, '上一页', d.page <= 1) +
-    '<span class="mlog-pager-info">第 ' + escapeHtml(String(d.page)) + ' / ' + escapeHtml(String(pages)) + ' 页 · 共 ' + escapeHtml(String(d.total)) + ' 条</span>' +
-    btn(d.page + 1, '下一页', d.page >= pages) + '</div>';
+/* 分批加载的日志列表:列表滚到底部附近时接着取下一批,按 seq 去重,接着取却没有新记录(超过末页)时到此为止。
+   fetchPage(page) 返回 {logs, total, page};load(false) 从第一批重来,apply(d) 直接用已经取到的第一批 */
+function settingsFeed(fetchPage, listId, moreId, emptyText) {
+  const f = {page: 0, total: 0, seqs: new Set(), loading: false, gen: 0};
+  const list = () => document.getElementById(listId);
+  f.status = () => {
+    const el = document.getElementById(moreId);
+    if (!el) return;
+    const n = f.seqs.size;
+    el.textContent = !f.total ? '' : n < f.total ? (f.loading ? '加载中……' : '已显示 ' + n + ' / ' + f.total + ' 条，继续下滑加载') : '已全部显示，共 ' + f.total + ' 条';
+  };
+  f.apply = (d, append) => {
+    const el = list();
+    if (!el) return;
+    if (!append) f.seqs = new Set();
+    const fresh = (d.logs || []).filter(e => !f.seqs.has(e.seq));
+    fresh.forEach(e => f.seqs.add(e.seq));
+    f.page = d.page || 1;
+    f.total = append && !fresh.length ? f.seqs.size : (d.total || 0);
+    if (append) el.insertAdjacentHTML('beforeend', fresh.map(settingsLogRow).join(''));
+    else {
+      el.innerHTML = fresh.length ? fresh.map(settingsLogRow).join('') : settingsEmpty(emptyText);
+      el.scrollTop = 0;
+    }
+    f.status();
+  };
+  f.load = async (append) => {
+    if (append && (f.loading || f.seqs.size >= f.total)) return null;
+    const gen = append ? f.gen : ++f.gen;
+    f.loading = true;
+    f.status();
+    let d;
+    try {
+      d = await fetchPage(append ? f.page + 1 : 1);
+    } catch (err) {
+      if (gen === f.gen) {
+        f.loading = false;
+        if (!append && list()) list().innerHTML = settingsEmpty(err.message, 'err');
+        f.status();
+      }
+      return null;
+    }
+    if (gen !== f.gen) return null;
+    f.loading = false;
+    f.apply(d, append);
+    f.more();
+    return d;
+  };
+  /* 列表还没填满或已滚到底部附近就接着取 */
+  f.more = () => {
+    const el = list();
+    if (el && !f.loading && f.seqs.size < f.total && el.scrollTop + el.clientHeight >= el.scrollHeight - 200) f.load(true);
+  };
+  return f;
 }
 
 /* ──── 打开 / 切页 ──── */
@@ -159,7 +205,10 @@ function settingsShow(page) {
   document.getElementById('settings-nav').innerHTML = SETTINGS_PAGES.map(([id, label, icon]) =>
     '<button type="button" class="settings-nav-item' + (id === page ? ' active' : '') + '" data-page="' + id + '"><svg class="ui-icon"><use href="' + icon + '"/></svg><span>' + label + '</span></button>').join('') +
     (PANEL_VIEW ? '<button type="button" class="settings-nav-item settings-nav-logout" data-act="logout"><svg class="ui-icon"><use href="#i-logout"/></svg><span>退出登录</span></button>' : '');
-  document.getElementById('settings-page').scrollTop = 0;
+  const box = document.getElementById('settings-page');
+  box.scrollTop = 0;
+  /* 日志页:标题与筛选固定,只有列表滚动 */
+  box.classList.toggle('settings-page-split', page === 'logs' || page === 'mylogs');
   if (page === 'accounts') settingsLoadAccounts();
   else if (page === 'tabs') settingsRenderTabs();
   else if (page === 'logs') settingsRenderLogs();
@@ -215,10 +264,11 @@ function settingsEditor(a) {
 
 function settingsAccountCard(a) {
   if (settingsEditing === a.name) return settingsEditor(a);
-  const last = a.last_login ? '最近登录 ' + settingsTime(a.last_login.ts) + (a.last_login.ip ? ' · ' + escapeHtml(a.last_login.ip) : '') : '从未登录';
+  const last = a.last_seen ? '上次在线 ' + settingsTime(a.last_seen.ts) + (a.last_seen.ip ? ' · ' + escapeHtml(a.last_seen.ip) : '') : '从未登录';
   return '<div class="acc-card" data-name="' + escapeHtml(a.name) + '">' +
     '<div class="acc-card-head"><span class="acc-name">' + escapeHtml(a.name) + '</span>' +
-    (a.online ? '<span class="acc-online">在线 ' + escapeHtml(String(a.online)) + '</span>' : '') + '<span class="acc-meta">' + last + '</span></div>' +
+    (a.online ? '<span class="acc-online">在线 ' + escapeHtml(String(a.online)) + '</span>' : '') +
+    '<span class="acc-meta" title="上次打开或刷新面板的时间与 IP（含自动登录）">' + last + '</span></div>' +
     '<div class="acc-chips">' + settingsChips(a, settingsAcc) + '</div>' +
     '<div class="acc-actions">' + settingsBtn('acc-copy-link', '#i-clipboard', '复制链接') + settingsBtn('acc-edit', '#i-edit', '编辑权限') +
     settingsBtn('acc-reset', '#i-key', '重置密码', 'dash-btn-warn') + settingsBtn('acc-delete', '#i-trash', '删除', 'dash-btn-danger') + '</div></div>';
@@ -357,8 +407,13 @@ function settingsRenderLogs() {
     '<select id="mlog-kind" class="settings-select"><option value="">全部类型</option></select>' +
     '<span class="settings-search"><svg class="ui-icon"><use href="#i-search"/></svg><input id="mlog-q" class="settings-input" type="search" maxlength="50" placeholder="搜索账号、IP 或说明"></span>' +
     settingsBtn('logs-refresh', '#i-refresh', '刷新') + '</div>' +
-    '<div id="mlog-list" class="mlog-list">' + settingsEmpty('加载中……') + '</div><div id="mlog-pager"></div>');
-  settingsLoadLogs(1);
+    '<div id="mlog-list" class="mlog-list">' + settingsEmpty('加载中……') + '</div><div id="mlog-more" class="mlog-more"></div>');
+  settingsLogFeed = settingsFeed(page => settingsFetch(settingsUrl(ACCOUNTS_LOGS_ROUTE, {
+    account: document.getElementById('mlog-account').value, kind: document.getElementById('mlog-kind').value,
+    q: document.getElementById('mlog-q').value.trim(), page,
+  })), 'mlog-list', 'mlog-more', '没有符合条件的记录');
+  document.getElementById('mlog-list').addEventListener('scroll', () => settingsLogFeed.more(), {passive: true});
+  settingsLoadLogs();
 }
 
 function settingsFillSelect(sel, options) {
@@ -367,34 +422,22 @@ function settingsFillSelect(sel, options) {
   sel.value = options.some(o => o[0] === cur) ? cur : '';
 }
 
-async function settingsLoadLogs(page) {
-  const acc = document.getElementById('mlog-account'), kind = document.getElementById('mlog-kind'), q = document.getElementById('mlog-q');
-  if (!acc) return;
-  const seq = ++settingsLogSeq;
-  let d;
-  try {
-    d = await settingsFetch(settingsUrl(ACCOUNTS_LOGS_ROUTE, {account: acc.value, kind: kind.value, q: q.value.trim(), page: page || 1}));
-  } catch (err) {
-    const list = document.getElementById('mlog-list');
-    if (seq === settingsLogSeq && list) list.innerHTML = settingsEmpty(err.message, 'err');
-    return;
-  }
-  const list = document.getElementById('mlog-list');
-  if (seq !== settingsLogSeq || !list) return;
-  settingsFillSelect(acc, [['', '全部账号']].concat(d.accounts.map(n => [n, n])));
-  settingsFillSelect(kind, [['', '全部类型']].concat(Object.entries(d.kinds)));
-  settingsLogPage = d.page;
+/* 按当前筛选从第一批重新加载(打开、刷新、换筛选与搜索) */
+async function settingsLoadLogs() {
+  if (!settingsLogFeed || !document.getElementById('mlog-account')) return;
+  const d = await settingsLogFeed.load(false);
+  if (!d) return;
+  settingsFillSelect(document.getElementById('mlog-account'), [['', '全部账号']].concat(d.accounts.map(n => [n, n])));
+  settingsFillSelect(document.getElementById('mlog-kind'), [['', '全部类型']].concat(Object.entries(d.kinds)));
   document.getElementById('mlog-days').textContent = '保留 ' + d.retention_days + ' 天';
   document.getElementById('mlog-count').textContent = d.total;
-  list.innerHTML = d.logs.length ? d.logs.map(settingsLogRow).join('') : settingsEmpty('没有符合条件的记录');
-  document.getElementById('mlog-pager').innerHTML = settingsPager(d, 'logs-page');
 }
 
 /* ──── 子账号:账号信息 / 修改密码 / 账号日志 ──── */
-async function settingsLoadMe(page) {
+async function settingsLoadMe() {
   if (!settingsMe) settingsPaint(settingsEmpty('加载中……'));
   try {
-    settingsMe = await settingsFetch(SUB_BASE + 'me' + (page > 1 ? '?page=' + page : ''));
+    settingsMe = await settingsFetch(SUB_BASE + 'me');
   } catch (err) {
     settingsPaint(settingsEmpty(err.message, 'err'));
     return;
@@ -439,10 +482,14 @@ async function settingsSavePassword(btn) {
 }
 
 function settingsRenderMyLogs() {
-  const rows = settingsMe.logs;
   settingsPaint('<div class="settings-label">账号日志<span class="title-count">' + escapeHtml(String(settingsMe.total)) + '</span></div>' +
     '<p class="settings-hint">本账号的登录、退出与改密码，以及主管理员对本账号的操作</p>' +
-    (rows.length ? '<div class="mlog-list">' + rows.map(settingsLogRow).join('') + '</div>' + settingsPager(settingsMe, 'mylogs-page') : settingsEmpty('暂无记录')));
+    (settingsMe.logs.length ? '<div id="mylog-list" class="mlog-list"></div><div id="mylog-more" class="mlog-more"></div>' : settingsEmpty('暂无记录')));
+  if (!settingsMe.logs.length) return;
+  settingsMyFeed = settingsFeed(page => settingsFetch(SUB_BASE + 'me?page=' + page), 'mylog-list', 'mylog-more', '暂无记录');
+  settingsMyFeed.apply(settingsMe, false);
+  document.getElementById('mylog-list').addEventListener('scroll', () => settingsMyFeed.more(), {passive: true});
+  settingsMyFeed.more();
 }
 
 async function settingsLogout() {
@@ -458,9 +505,7 @@ function settingsAct(act, el) {
   if (act === 'settings-close') settingsClose();
   else if (act === 'logout') settingsLogout();
   else if (act === 'tabs-save') settingsSaveTabs(el);
-  else if (act === 'logs-refresh') settingsLoadLogs(settingsLogPage);
-  else if (act === 'logs-page') settingsLoadLogs(+el.dataset.to);
-  else if (act === 'mylogs-page') settingsLoadMe(+el.dataset.to);
+  else if (act === 'logs-refresh') settingsLoadLogs();
   else if (act === 'pw-save') settingsSavePassword(el);
   else if (act === 'copy') settingsCopyBtn(el, el.dataset.copy);
   else if (act === 'acc-copy-link') settingsCopyBtn(el, settingsLink(name));
@@ -500,10 +545,10 @@ document.getElementById('settings-btn').addEventListener('click', settingsOpen);
   backdrop.addEventListener('input', ev => {
     if (ev.target.id !== 'mlog-q') return;
     clearTimeout(settingsLogTimer);
-    settingsLogTimer = setTimeout(() => settingsLoadLogs(1), 300);
+    settingsLogTimer = setTimeout(settingsLoadLogs, 300);
   });
   backdrop.addEventListener('change', ev => {
-    if (ev.target.id === 'mlog-account' || ev.target.id === 'mlog-kind') settingsLoadLogs(1);
+    if (ev.target.id === 'mlog-account' || ev.target.id === 'mlog-kind') settingsLoadLogs();
   });
   /* 公共确认框开着时 Esc 归它处理 */
   document.addEventListener('keydown', ev => {

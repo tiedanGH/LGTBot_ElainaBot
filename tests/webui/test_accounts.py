@@ -106,7 +106,7 @@ def test_create_defaults_to_three_read_only_pages(acc):
     assert password not in json.dumps(stored) and acc.check_password(password, stored['pw'])
     [entry] = _rows(acc)
     assert (entry['account'], entry['target'], entry['kind'], entry['ip']) == (acc.ADMIN, 'alice', 'create', '9.9.9.9')
-    assert entry['detail'] == '权限：指标面板、操作审计、用户数据、修改密码'
+    assert entry['detail'] == '指标面板、操作审计、用户数据、修改密码'
 
 
 @pytest.mark.parametrize('name', ['a', 'with space', 'x' * 17, '主管理员', 'bad/slash', '', None, 123])
@@ -140,7 +140,7 @@ def test_login_session_and_logout(acc):
     acc.logout(token, '1.1.1.2')
     assert acc.session(token) is None
     kinds = [(e['kind'], e['ip'], e['detail']) for e in _rows(acc, 'alice')]
-    assert kinds == [('logout', '1.1.1.2', ''), ('login', '1.1.1.1', ''), ('login_fail', '1.1.1.1', '密码错误'), ('create', '', '权限：指标面板、操作审计、用户数据、修改密码')]
+    assert kinds == [('logout', '1.1.1.2', ''), ('login', '1.1.1.1', ''), ('login_fail', '1.1.1.1', '密码错误'), ('create', '', '指标面板、操作审计、用户数据、修改密码')]
 
 
 def test_unknown_account_and_bad_types_fail_without_logging(acc):
@@ -205,6 +205,31 @@ def test_session_slides_with_use_and_ends_after_thirty_days(acc, monkeypatch):
     assert acc.session(other) is None
 
 
+def test_last_seen_tracks_logins_and_panel_visits(acc, monkeypatch):
+    """★ 上次在线记密码登录与自动登录的时刻与 IP,同一 IP 一分钟内不重写;管理日志只记密码登录(「登录成功」);还没记过的老账号取最近一次登录。"""
+    now = [1_000_000.0]
+    monkeypatch.setattr(acc, '_now', lambda: now[0])
+    password, _ = acc.create('alice')
+    acc.login('alice', password, '1.1.1.1')
+    assert acc.list_accounts()[0]['last_seen'] == {'ts': 1_000_000, 'ip': '1.1.1.1'}
+    now[0] += 30
+    acc.mark_seen('alice', '1.1.1.1')
+    assert acc.list_accounts()[0]['last_seen']['ts'] == 1_000_000
+    acc.mark_seen('alice', '2.2.2.2')
+    assert acc.list_accounts()[0]['last_seen'] == {'ts': 1_000_030, 'ip': '2.2.2.2'}
+    now[0] += 3600
+    acc.mark_seen('alice', '2.2.2.2')
+    assert acc.list_accounts()[0]['last_seen']['ts'] == 1_003_630
+    logins = _rows(acc, 'alice', 'login')
+    assert len(logins) == 1 and logins[0]['kind_label'] == '登录成功'
+    accs = dict(acc._accounts.load())
+    accs['alice'] = {k: v for k, v in accs['alice'].items() if k not in ('seen', 'seen_ip')}
+    acc._accounts.save(accs)
+    assert acc.list_accounts()[0]['last_seen'] == {'ts': 1_000_000, 'ip': '1.1.1.1'}
+    acc.mark_seen('ghost', '9.9.9.9')
+    assert 'ghost' not in acc._accounts.load()
+
+
 def test_sessions_per_account_are_capped(acc):
     password, _ = acc.create('alice')
     tokens = [acc.login('alice', password, '1.1.1.1')[0] for _ in range(acc.MAX_SESSIONS + 2)]
@@ -232,7 +257,7 @@ def test_password_change_permission(acc):
     assert acc.session(token)['pw_change'] is False and acc._accounts.load()['alice']['pw_change'] is False
     assert acc.change_password('alice', password, 'another-pass', keep=token) == '没有修改密码的权限'
     assert acc.login('alice', password, '1.1.1.1')[0]                              # 密码没变
-    assert _rows(acc, kind='update')[0]['detail'] == '权限：指标面板、操作审计、用户数据、修改密码 → 指标面板、操作审计、用户数据'
+    assert _rows(acc, kind='update')[0]['detail'] == '指标面板、操作审计、用户数据'
     assert acc.update('alice', ['metrics', 'audit', 'users'], False) == '' and acc.session(token)['pw_change'] is False      # 不传时不变
     assert acc.reset('alice', 'set-by-admin')[1] == ''
     assert acc.create('bob', pw_change=False)[1] == '' and acc._accounts.load()['bob']['pw_change'] is False
@@ -243,12 +268,12 @@ def test_password_change_permission(acc):
 
 
 def test_admin_reset_update_and_delete(acc):
-    """★ 重置密码(随机或主管理员填写)后旧会话全部作废;改权限立即生效、写明前后权限(重启也算),没变化不记日志;删除后会话作废,它自己的日志随之删除,主管理员那边留着删除记录。"""
+    """★ 重置密码(随机或主管理员填写)后旧会话全部作废;改权限立即生效、写明改后的权限(重启也算),没变化不记日志;删除后会话作废,它自己的日志随之删除,主管理员那边留着删除记录。"""
     password, _ = acc.create('alice')
     token = acc.login('alice', password, '1.1.1.1')[0]
     assert acc.update('alice', ['users', 'logs'], True) == ''
     assert acc.session(token)['pages'] == ['logs', 'users'] and acc.session(token)['restart'] is True
-    assert _rows(acc, kind='update')[0]['detail'] == '权限：指标面板、操作审计、用户数据、修改密码 → 消息日志、用户数据、重启、修改密码'
+    assert _rows(acc, kind='update')[0]['detail'] == '消息日志、用户数据、重启、修改密码'
     n = acc.logs()[1]
     assert acc.update('alice', ['logs', 'users'], True) == '' and acc.logs()[1] == n
     assert acc.update('alice', [], True) and acc.update('ghost', ['users'], False) == '账号不存在'
@@ -372,6 +397,20 @@ async def test_panel_shows_login_until_signed_in_as_the_linked_account(acc, rout
     assert 'id="login-form"' in (await _hit(acc, 'panel', token=token, query={'u': 'bob'})).text
     resp = await _hit(acc, '', token=token)
     assert resp.headers['Cache-Control'] == 'no-store' and 'id="panel-view"' in resp.text
+
+
+async def test_opening_the_panel_counts_as_online(acc, routes, monkeypatch):
+    """带着有效会话打开 / 刷新面板就记上次在线;接口请求与只拿到登录页的不算。"""
+    now = [1_000_000.0]
+    monkeypatch.setattr(acc, '_now', lambda: now[0])
+    token = _login(acc)
+    now[0] += 120
+    await _hit(acc, 'me', token=token, remote='5.6.7.8')
+    assert acc.list_accounts()[0]['last_seen'] == {'ts': 1_000_000, 'ip': '1.2.3.4'}
+    await _hit(acc, 'panel', token=token, query={'u': 'bob'}, remote='5.6.7.8')
+    assert acc.list_accounts()[0]['last_seen']['ip'] == '1.2.3.4'
+    await _hit(acc, 'panel', token=token, remote='5.6.7.8')
+    assert acc.list_accounts()[0]['last_seen'] == {'ts': 1_000_120, 'ip': '5.6.7.8'}
 
 
 async def test_requests_without_a_session_get_401(acc, routes):
