@@ -446,6 +446,11 @@ def _logo_data_uri() -> str:
 _LOGO_DATA_URI = _logo_data_uri()
 
 
+def _favicon() -> str:
+    """网页图标用站标:面板经框架「新窗口打开」或子账号入口单独打开时显示在浏览器标签上。读不到站标就不加,空 href 会让浏览器拿页面本身当图标再请求一遍。"""
+    return f'<link rel="icon" type="image/png" href="{_LOGO_DATA_URI}">' if _LOGO_DATA_URI else ''
+
+
 # 主题存在浏览器里:主管理员默认跟随主框架面板;子账号用不了主框架,只有浅色 / 深色,默认浅色,另存一个键免得同一浏览器里互相影响
 _THEME_KEY, _SUB_THEME_KEY = 'lgtbot-page-theme', 'lgtbot-sub-theme'
 
@@ -479,7 +484,7 @@ def _render_html(acc: dict | None = None) -> str:
         js = js.replace("'/api/ext/lgtbot/", "'" + accounts.SUB_PREFIX).replace("'/api/web-pages/'", f"'{accounts.SUB_PREFIX}action/'")
         view = {'name': acc['name'], 'restart': acc['restart']}
     # 内容与数据放最后换:里面可能有玩家写的文字,不能再被后面的占位替换动到
-    return _fill(_MAIN_HTML, THEME_KEY=_SUB_THEME_KEY if acc else _THEME_KEY, THEME_DEFAULT='light' if acc else 'auto', ICON_SPRITE=_ICON_SPRITE,
+    return _fill(_MAIN_HTML, THEME_KEY=_SUB_THEME_KEY if acc else _THEME_KEY, THEME_DEFAULT='light' if acc else 'auto', FAVICON=_favicon(), ICON_SPRITE=_ICON_SPRITE,
                  LOGO_DATA_URI=_LOGO_DATA_URI, MAIN_CSS=_MAIN_CSS, SETTINGS_CSS=_SETTINGS_CSS, TAB_CSS='\n\n'.join(p[0]() for p in _TAB_PARTS.values()),
                  BODY_CLASS='sub-view' if acc else '', RESTART_HIDDEN=' hidden' if acc and not acc['restart'] else '',
                  TAB_BUTTONS=buttons, PAGE_JS=_fill(js, SUB_BASE=accounts.SUB_PREFIX), TAB_PANES=panes, PANEL_VIEW=_json_script(view),
@@ -488,7 +493,7 @@ def _render_html(acc: dict | None = None) -> str:
 
 def _render_login() -> str:
     """子账号登录页;链接的 ``?u=`` 预填账号。"""
-    return _fill(_LOGIN_HTML, THEME_KEY=_SUB_THEME_KEY, ICON_SPRITE=_ICON_SPRITE, LOGO_DATA_URI=_LOGO_DATA_URI, MAIN_CSS=_MAIN_CSS, SUB_BASE=accounts.SUB_PREFIX)
+    return _fill(_LOGIN_HTML, THEME_KEY=_SUB_THEME_KEY, FAVICON=_favicon(), ICON_SPRITE=_ICON_SPRITE, LOGO_DATA_URI=_LOGO_DATA_URI, MAIN_CSS=_MAIN_CSS, SUB_BASE=accounts.SUB_PREFIX)
 
 
 # ──────── 重启 / 计划重启端点(面板按钮 GET) ───────────────────────────────

@@ -215,7 +215,7 @@ plugins/LGTBot_ElainaBot/
 │
 ├── _images/                 仓库内置静态资源
 │   ├── logo_transparent_colorful.png   欢迎菜单顶部 logo
-│   └── lgtbot_icon.png      站标 64×64，Web 面板顶栏内联成 data URI
+│   └── lgtbot_icon.png      站标 64×64，内联成 data URI 用作面板顶栏与网页图标
 │
 ├── tools/
 │   ├── pack_prebuilt.sh     CI 打包脚本：收运行时子集 + 编译树里链接的共享库 + manifest.json → dist/*.zip

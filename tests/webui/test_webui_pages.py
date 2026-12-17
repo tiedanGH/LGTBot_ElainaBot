@@ -529,11 +529,13 @@ async def test_panel_restart_handler_truncates_long_reason(monkeypatch):
 
 
 def test_title_carries_the_inlined_site_logo():
-    """★ 站标走 data URI:面板 HTML 由框架路由吐出,页面里的相对路径落不到插件目录。"""
+    """★ 站标走 data URI:面板 HTML 由框架路由吐出,页面里的相对路径落不到插件目录;面板与子账号登录页都拿它当网页图标。"""
     wm = _main()
     html = wm._render_html()
     assert re.search(r'class="topbar-logo" src="data:image/png;base64,[A-Za-z0-9+/=]+"', html)
     assert '__LOGO_DATA_URI__' not in html          # 占位符必须被替换掉
+    icon = f'<link rel="icon" type="image/png" href="{wm._LOGO_DATA_URI}">'
+    assert wm._LOGO_DATA_URI.startswith('data:image/png;base64,') and icon in html and icon in wm._render_login()
 
 
 def test_missing_logo_file_does_not_break_the_page(tmp_path, monkeypatch):
@@ -546,6 +548,8 @@ def test_missing_logo_file_does_not_break_the_page(tmp_path, monkeypatch):
     html = wm._render_html()
     assert '<img class="topbar-logo" src="" alt="">LGTBot 机器人' in html
     assert '<div class="tabs">' in html
+    # 不留空 href 的网页图标,否则浏览器会拿页面本身当图标再请求一遍
+    assert 'rel="icon"' not in html and 'rel="icon"' not in wm._render_login() and '__FAVICON__' not in html
 
 
 # ─────────────────────────────────────────────────────────────────────────
