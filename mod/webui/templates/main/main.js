@@ -19,7 +19,7 @@ const TOKEN_QS = (function () {
 })();
 const apiUrl = (key) => '/api/web-pages/' + encodeURIComponent(key) + TOKEN_QS;
 
-/* 子账号视图为 {name, restart},主管理员为 null */
+/* 子账号视图为 {name, restart, pw_change},主管理员为 null */
 const PANEL_VIEW = JSON.parse(document.getElementById('panel-view').textContent);
 if (PANEL_VIEW) {
   /* 会话过期或被主管理员收回后接口一律 401 */

@@ -482,7 +482,7 @@ def _render_html(acc: dict | None = None) -> str:
     if acc is not None:
         # 模板里的接口路径都写成单引号字符串
         js = js.replace("'/api/ext/lgtbot/", "'" + accounts.SUB_PREFIX).replace("'/api/web-pages/'", f"'{accounts.SUB_PREFIX}action/'")
-        view = {'name': acc['name'], 'restart': acc['restart']}
+        view = {'name': acc['name'], 'restart': acc['restart'], 'pw_change': acc.get('pw_change', True)}
     # 内容与数据放最后换:里面可能有玩家写的文字,不能再被后面的占位替换动到
     return _fill(_MAIN_HTML, THEME_KEY=_SUB_THEME_KEY if acc else _THEME_KEY, THEME_DEFAULT='light' if acc else 'auto', FAVICON=_favicon(), ICON_SPRITE=_ICON_SPRITE,
                  LOGO_DATA_URI=_LOGO_DATA_URI, MAIN_CSS=_MAIN_CSS, SETTINGS_CSS=_SETTINGS_CSS, TAB_CSS='\n\n'.join(p[0]() for p in _TAB_PARTS.values()),

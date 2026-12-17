@@ -3,7 +3,7 @@
 """面板子账号 —— 账号、登录会话与管理日志,以及子账号入口 ``/api/ext/lgtbot/sub/*``。
 
 数据在 ``data/accounts/``:
-  · ``accounts.json`` 子账号 ``{账号: {pw, pages, restart, created}}``,``pw`` 是加盐的 PBKDF2 摘要
+  · ``accounts.json`` 子账号 ``{账号: {pw, pages, restart, pw_change, created}}``,``pw`` 是加盐的 PBKDF2 摘要,``pw_change`` 能否自己改密码(没有这个键算能)
   · ``sessions.json`` 登录会话 ``{令牌摘要: {name, created, expires, ip, tag}}``;只存令牌的 SHA-256,``tag`` 取自密码摘要,密码一改旧会话就失效
   · ``logs.db`` 管理日志(SQLite,保留一年):子账号自己的登录、退出、改密码记在它名下,主管理员的操作记在「主管理员」名下并写明对象
 
@@ -121,14 +121,18 @@ def _clean_pages(pages) -> list | None:
     return out or None
 
 
-def _perm(pages, restart) -> list:
-    """权限列表:可访问的标签,有重启权限时末尾加 ``restart``。"""
-    return list(pages) + (['restart'] if restart else [])
+def _perm(pages, restart, pw_change=True) -> list:
+    """权限列表:可访问的标签,有重启权限时加 ``restart``,能改密码时加 ``password``。"""
+    return list(pages) + (['restart'] if restart else []) + (['password'] if pw_change else [])
 
 
 def _perm_text(perm) -> str:
-    names = dict(_wiring['tabs'])
-    return '、'.join('重启' if p == 'restart' else names.get(p, p) for p in perm)
+    names = dict(_wiring['tabs'], restart='重启', password='修改密码')
+    return '、'.join(names.get(p, p) for p in perm)
+
+
+def _pw_change(a: dict) -> bool:
+    return bool(a.get('pw_change', True))
 
 
 # ──────── 管理日志(SQLite) ────────────────────────────────────────────────
@@ -265,13 +269,13 @@ def list_accounts() -> list:
             online = sum(1 for s in sess.values() if s.get('name') == name and s.get('expires', 0) > now and s.get('tag') == tag)
             # 同名账号删掉重建后,旧账号的登录不算
             seen = last.get(name) if last.get(name, {}).get('ts', 0) >= a.get('created', 0) else None
-            out.append({'name': name, 'pages': list(a.get('pages', [])), 'restart': bool(a.get('restart')), 'created': a.get('created', 0),
-                        'last_login': seen, 'online': online})
+            out.append({'name': name, 'pages': list(a.get('pages', [])), 'restart': bool(a.get('restart')), 'pw_change': _pw_change(a),
+                        'created': a.get('created', 0), 'last_login': seen, 'online': online})
     return out
 
 
-def create(name, pages=None, restart: bool = False, ip: str = '') -> tuple[str, str]:
-    """新建子账号,密码随机生成;返回 ``(密码, '')``,不合法时 ``('', 原因)``。``pages`` 不给时用默认的三个只读页面。"""
+def create(name, pages=None, restart: bool = False, ip: str = '', pw_change: bool = True) -> tuple[str, str]:
+    """新建子账号,密码随机生成;返回 ``(密码, '')``,不合法时 ``('', 原因)``。``pages`` 不给时用默认的三个只读页面,默认能自己改密码。"""
     name = name.strip() if isinstance(name, str) else ''
     if not NAME_RE.match(name) or name == ADMIN:
         return '', '账号应为 2–16 位字母、数字、下划线、连字符或汉字'
@@ -286,15 +290,15 @@ def create(name, pages=None, restart: bool = False, ip: str = '') -> tuple[str, 
             return '', '账号已存在'
         if len(accs) >= ACCOUNTS_MAX:
             return '', f'子账号最多 {ACCOUNTS_MAX} 个'
-        accs[name] = {'pw': pw, 'pages': pages, 'restart': bool(restart), 'created': int(_now())}
+        accs[name] = {'pw': pw, 'pages': pages, 'restart': bool(restart), 'pw_change': bool(pw_change), 'created': int(_now())}
         _accounts.save(accs)
-    perm = _perm(pages, restart)
+    perm = _perm(pages, restart, pw_change)
     _log(ADMIN, 'create', ip, f'权限：{_perm_text(perm)}', name, perm)
     return password, ''
 
 
-def update(name: str, pages, restart: bool, ip: str = '') -> str:
-    """修改可访问的页面与重启权限,立即生效;没有变化时不记日志。返回不合法的原因或 ``''``。"""
+def update(name: str, pages, restart: bool, ip: str = '', pw_change: bool | None = None) -> str:
+    """修改可访问的页面、重启权限与修改密码权限(``pw_change`` 为 None 时不变),立即生效;没有变化时不记日志。返回不合法的原因或 ``''``。"""
     pages = _clean_pages(pages)
     if not pages:
         return '请至少选择一个可访问的页面'
@@ -303,10 +307,11 @@ def update(name: str, pages, restart: bool, ip: str = '') -> str:
         a = accs.get(name)
         if not a:
             return '账号不存在'
-        old, new = _perm(a.get('pages', []), a.get('restart')), _perm(pages, restart)
+        pw_change = _pw_change(a) if pw_change is None else bool(pw_change)
+        old, new = _perm(a.get('pages', []), a.get('restart'), _pw_change(a)), _perm(pages, restart, pw_change)
         if old == new:
             return ''
-        a['pages'], a['restart'] = pages, bool(restart)
+        a['pages'], a['restart'], a['pw_change'] = pages, bool(restart), pw_change
         _accounts.save(accs)
     _log(ADMIN, 'update', ip, f'权限：{_perm_text(old)} → {_perm_text(new)}', name, new)
     return ''
@@ -399,7 +404,7 @@ def login(name, password, ip: str) -> tuple[str, str]:
 
 
 def session(token: str) -> dict | None:
-    """会话令牌对应的子账号 ``{name, pages, restart, created}``;过期、账号已删或密码已改时返回 None。有效时顺延 7 天,最晚到登录满 30 天。"""
+    """会话令牌对应的子账号 ``{name, pages, restart, pw_change, created}``;过期、账号已删或密码已改时返回 None。有效时顺延 7 天,最晚到登录满 30 天。"""
     if not token:
         return None
     key, now = _key(token), _now()
@@ -412,7 +417,7 @@ def session(token: str) -> dict | None:
         deadline = int(min(now + IDLE_DAYS * 86400, s.get('created', 0) + MAX_DAYS * 86400))
         if deadline - s.get('expires', 0) >= _TOUCH_S:
             _sessions.save(dict(sess, **{key: dict(s, expires=deadline)}))
-    return {'name': s['name'], 'pages': list(a.get('pages', [])), 'restart': bool(a.get('restart')), 'created': a.get('created', 0)}
+    return {'name': s['name'], 'pages': list(a.get('pages', [])), 'restart': bool(a.get('restart')), 'pw_change': _pw_change(a), 'created': a.get('created', 0)}
 
 
 def logout(token: str, ip: str = '') -> None:
@@ -426,12 +431,14 @@ def logout(token: str, ip: str = '') -> None:
 
 
 def change_password(name: str, old, new, ip: str = '', keep: str = '') -> str:
-    """子账号改自己的密码:要核对当前密码;改完当前会话继续有效,其余会话作废。返回不合法的原因或 ``''``。"""
-    if not isinstance(new, str) or not PW_MIN <= len(new) <= PW_MAX:
-        return f'新密码长度应为 {PW_MIN}–{PW_MAX} 位'
+    """子账号改自己的密码:要有修改密码权限并核对当前密码;改完当前会话继续有效,其余会话作废。返回不合法的原因或 ``''``。"""
     with _lock:
         a = _accounts.load().get(name)
         stored = a.get('pw', '') if a else ''
+    if a and not _pw_change(a):
+        return '没有修改密码的权限'
+    if not isinstance(new, str) or not PW_MIN <= len(new) <= PW_MAX:
+        return f'新密码长度应为 {PW_MIN}–{PW_MAX} 位'
     if not a or not check_password(old if isinstance(old, str) else '', stored):
         return '当前密码不正确'
     pw = hash_password(new)
@@ -487,16 +494,17 @@ async def admin_list_handler(request) -> 'web.Response':
 
 
 async def admin_post_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/accounts`` body ``{op, name, pages?, restart?, password?}``,``op`` 为 create / update / reset / delete;新建与重置的回包带一次性明文密码。"""
+    """``POST /api/ext/lgtbot/accounts`` body ``{op, name, pages?, restart?, pw_change?, password?}``,``op`` 为 create / update / reset / delete;新建与重置的回包带一次性明文密码。"""
     body = await _json_body(request)
     op, name, ip = body.get('op'), body.get('name'), _ip(request)
     if not isinstance(name, str) or not name:
         return _fail('请填写账号')
     password, err = '', ''
+    pw_change = body.get('pw_change') if isinstance(body.get('pw_change'), bool) else None
     if op == 'create':
-        password, err = await asyncio.to_thread(create, name, body.get('pages'), bool(body.get('restart')), ip)
+        password, err = await asyncio.to_thread(create, name, body.get('pages'), bool(body.get('restart')), ip, pw_change is not False)
     elif op == 'update':
-        err = await asyncio.to_thread(update, name, body.get('pages'), bool(body.get('restart')), ip)
+        err = await asyncio.to_thread(update, name, body.get('pages'), bool(body.get('restart')), ip, pw_change)
     elif op == 'reset':
         given = body.get('password')
         password, err = await asyncio.to_thread(reset, name, given.strip() if isinstance(given, str) else '', ip)
@@ -596,6 +604,8 @@ async def sub_handler(request) -> 'web.Response':
         resp.del_cookie(COOKIE, path=SUB_PREFIX)
         return resp
     if rest == 'password' and method == 'POST':
+        if not acc['pw_change']:
+            return _fail('没有修改密码的权限', 403)
         body = await _json_body(request)
         err = await asyncio.to_thread(change_password, acc['name'], body.get('old'), body.get('new'), _ip(request), token)
         return _fail(err) if err else web.json_response({'success': True, 'message': '密码已修改'})

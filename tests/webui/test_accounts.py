@@ -98,15 +98,15 @@ def test_password_hash_is_salted_and_verifies(acc):
 
 
 def test_create_defaults_to_three_read_only_pages(acc):
-    """★ 不给页面时默认指标面板、操作审计、用户数据(按标签栏顺序);密码随机生成,只存摘要;主管理员名下记一条创建日志,写明权限。"""
+    """★ 不给页面时默认指标面板、操作审计、用户数据(按标签栏顺序),默认能自己改密码;密码随机生成,只存摘要;主管理员名下记一条创建日志,写明权限。"""
     password, err = acc.create('alice', ip='9.9.9.9')
     assert err == '' and len(password) >= 12
     stored = acc._accounts.load()['alice']
-    assert stored['pages'] == ['metrics', 'audit', 'users'] and stored['restart'] is False
+    assert stored['pages'] == ['metrics', 'audit', 'users'] and stored['restart'] is False and stored['pw_change'] is True
     assert password not in json.dumps(stored) and acc.check_password(password, stored['pw'])
     [entry] = _rows(acc)
     assert (entry['account'], entry['target'], entry['kind'], entry['ip']) == (acc.ADMIN, 'alice', 'create', '9.9.9.9')
-    assert entry['detail'] == '权限：指标面板、操作审计、用户数据'
+    assert entry['detail'] == '权限：指标面板、操作审计、用户数据、修改密码'
 
 
 @pytest.mark.parametrize('name', ['a', 'with space', 'x' * 17, '主管理员', 'bad/slash', '', None, 123])
@@ -134,12 +134,13 @@ def test_login_session_and_logout(acc):
     assert acc.login('alice', 'wrong-password', '1.1.1.1') == ('', 'wrong')
     token, err = acc.login(' alice ', password, '1.1.1.1')
     assert err == '' and token
-    assert acc.session(token) == {'name': 'alice', 'pages': ['metrics', 'audit', 'users'], 'restart': False, 'created': acc._accounts.load()['alice']['created']}
+    assert acc.session(token) == {'name': 'alice', 'pages': ['metrics', 'audit', 'users'], 'restart': False, 'pw_change': True,
+                                  'created': acc._accounts.load()['alice']['created']}
     assert token not in json.dumps(acc._sessions.load())
     acc.logout(token, '1.1.1.2')
     assert acc.session(token) is None
     kinds = [(e['kind'], e['ip'], e['detail']) for e in _rows(acc, 'alice')]
-    assert kinds == [('logout', '1.1.1.2', ''), ('login', '1.1.1.1', ''), ('login_fail', '1.1.1.1', '密码错误'), ('create', '', '权限：指标面板、操作审计、用户数据')]
+    assert kinds == [('logout', '1.1.1.2', ''), ('login', '1.1.1.1', ''), ('login_fail', '1.1.1.1', '密码错误'), ('create', '', '权限：指标面板、操作审计、用户数据、修改密码')]
 
 
 def test_unknown_account_and_bad_types_fail_without_logging(acc):
@@ -223,13 +224,31 @@ def test_password_change_keeps_this_session_only(acc):
     assert _rows(acc, 'alice', 'password')[0]['ip'] == '1.1.1.1'
 
 
+def test_password_change_permission(acc):
+    """★ 修改密码权限默认开着;关掉后子账号不能自己改密码(会话照常有效),主管理员重置不受影响;开关写进权限日志;没有这个键的旧账号算能改。"""
+    password, _ = acc.create('alice')
+    token = acc.login('alice', password, '1.1.1.1')[0]
+    assert acc.update('alice', ['metrics', 'audit', 'users'], False, pw_change=False) == ''
+    assert acc.session(token)['pw_change'] is False and acc._accounts.load()['alice']['pw_change'] is False
+    assert acc.change_password('alice', password, 'another-pass', keep=token) == '没有修改密码的权限'
+    assert acc.login('alice', password, '1.1.1.1')[0]                              # 密码没变
+    assert _rows(acc, kind='update')[0]['detail'] == '权限：指标面板、操作审计、用户数据、修改密码 → 指标面板、操作审计、用户数据'
+    assert acc.update('alice', ['metrics', 'audit', 'users'], False) == '' and acc.session(token)['pw_change'] is False      # 不传时不变
+    assert acc.reset('alice', 'set-by-admin')[1] == ''
+    assert acc.create('bob', pw_change=False)[1] == '' and acc._accounts.load()['bob']['pw_change'] is False
+    accs = dict(acc._accounts.load())
+    accs['carol'] = {k: v for k, v in accs['bob'].items() if k != 'pw_change'}
+    acc._accounts.save(accs)
+    assert [a['pw_change'] for a in acc.list_accounts()] == [False, False, True]
+
+
 def test_admin_reset_update_and_delete(acc):
     """★ 重置密码(随机或主管理员填写)后旧会话全部作废;改权限立即生效、写明前后权限(重启也算),没变化不记日志;删除后会话作废,它自己的日志随之删除,主管理员那边留着删除记录。"""
     password, _ = acc.create('alice')
     token = acc.login('alice', password, '1.1.1.1')[0]
     assert acc.update('alice', ['users', 'logs'], True) == ''
     assert acc.session(token)['pages'] == ['logs', 'users'] and acc.session(token)['restart'] is True
-    assert _rows(acc, kind='update')[0]['detail'] == '权限：指标面板、操作审计、用户数据 → 消息日志、用户数据、重启'
+    assert _rows(acc, kind='update')[0]['detail'] == '权限：指标面板、操作审计、用户数据、修改密码 → 消息日志、用户数据、重启、修改密码'
     n = acc.logs()[1]
     assert acc.update('alice', ['logs', 'users'], True) == '' and acc.logs()[1] == n
     assert acc.update('alice', [], True) and acc.update('ghost', ['users'], False) == '账号不存在'
@@ -276,8 +295,8 @@ def test_own_logs_hide_ips_and_reasons(acc, monkeypatch):
     acc.reset('bob', ip='8.8.8.8')
     rows, total = acc.own_logs('bob', acc._accounts.load()['bob']['created'])
     assert total == 6 and {r['ip'] for r in rows} == {''}
-    assert [(r['kind'], r['detail']) for r in rows] == [('reset', ''), ('password', ''), ('update', '操作审计、用户数据、重启'), ('login', ''),
-                                                        ('login_fail', ''), ('create', '用户数据')]
+    assert [(r['kind'], r['detail']) for r in rows] == [('reset', ''), ('password', ''), ('update', '操作审计、用户数据、重启、修改密码'), ('login', ''),
+                                                        ('login_fail', ''), ('create', '用户数据、修改密码')]
 
 
 def test_log_filters_and_search(acc):
@@ -453,6 +472,19 @@ async def test_me_password_and_logout_endpoints(acc, routes):
     assert resp.status == 200 and acc.session(token) is None and resp.cookies[acc.COOKIE].value == ''
 
 
+async def test_password_endpoint_needs_the_permission(acc, routes):
+    """关掉修改密码权限后 /sub/password 直接 403;主管理员新建时可关掉,不传按开着算。"""
+    _a, wm = _mods()
+    handler = routes._routes[('POST', wm._ACCOUNTS_ROUTE)]['handler']
+    d = _body(await handler(_Req(wm._ACCOUNTS_ROUTE, 'POST', body={'op': 'create', 'name': 'alice', 'pw_change': False})))
+    assert d['accounts'][0]['pw_change'] is False
+    token = acc.login('alice', d['password'], '1.2.3.4')[0]
+    resp = await _hit(acc, 'password', token=token, method='POST', body={'old': d['password'], 'new': 'another-pass'})
+    assert resp.status == 403 and _body(resp)['message'] == '没有修改密码的权限'
+    d = _body(await handler(_Req(wm._ACCOUNTS_ROUTE, 'POST', body={'op': 'create', 'name': 'bob'})))
+    assert d['accounts'][1]['pw_change'] is True
+
+
 async def test_admin_handlers_manage_accounts(acc, routes):
     """主管理员接口:新建回包带一次性密码与高风险标签;未知操作与缺账号 400;日志接口给筛选项、总条数与保留天数,页码不对按第一页。"""
     _a, wm = _mods()
@@ -485,7 +517,7 @@ def test_sub_view_renders_only_allowed_tabs(acc, monkeypatch):
     assert f"'{accounts_prefix()}action/'" in html and "'/api/web-pages/'" not in html and '/sub/sub/' not in html
     assert len(re.findall(r'<button id="(?:planned-)?restart-btn"[^>]*\shidden>', html)) == 2
     view = json.loads(re.search(r'<script id="panel-view" type="application/json">(.*?)</script>', html).group(1))
-    assert view == {'name': 'alice', 'restart': False} and 'class="sub-view"' in html
+    assert view == {'name': 'alice', 'restart': False, 'pw_change': True} and 'class="sub-view"' in html
     assert wm.page_dashboard.TAB_CSS in html and wm.page_config.TAB_CSS in html                # 样式不含数据,各标签互相借用,全部拼上
     assert "localStorage.getItem('lgtbot-sub-theme') || 'light'" in html
     html = wm._render_html({'name': 'bob', 'pages': ['users'], 'restart': True, 'created': 0})

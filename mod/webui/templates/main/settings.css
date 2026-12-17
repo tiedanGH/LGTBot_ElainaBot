@@ -100,7 +100,7 @@
 .acc-chip.risk { background: color-mix(in srgb, var(--caution) 20%, transparent); color: var(--caution); }
 .acc-chip.safe { background: color-mix(in srgb, var(--out) 14%, transparent); color: var(--out); }
 .acc-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.acc-restart-pick { align-self: flex-start; }
+.acc-extra-picks { display: flex; flex-wrap: wrap; gap: 6px; }
 /* 刚创建 / 重置的账号密码 */
 .acc-cred {
   display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 8px;

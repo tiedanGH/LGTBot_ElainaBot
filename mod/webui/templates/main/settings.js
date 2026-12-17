@@ -7,8 +7,9 @@ const ACCOUNTS_LOGS_ROUTE = '__ACCOUNTS_LOGS_ROUTE__';
 const SUB_BASE = '__SUB_BASE__';
 let pageHiddenTabs = new Set('__HIDDEN_TABS__'.split(',').filter(Boolean));
 
+/* 子账号没有修改密码权限时不给「修改密码」页 */
 const SETTINGS_PAGES = PANEL_VIEW
-  ? [['me', '账号信息', '#i-user'], ['password', '修改密码', '#i-key'], ['mylogs', '账号日志', '#i-file-text']]
+  ? [['me', '账号信息', '#i-user']].concat(PANEL_VIEW.pw_change === false ? [] : [['password', '修改密码', '#i-key']], [['mylogs', '账号日志', '#i-file-text']])
   : [['accounts', '子账号', '#i-users'], ['tabs', '页面设置', '#i-gear'], ['logs', '管理日志', '#i-file-text']];
 /* 管理日志各类型的配色 */
 const SETTINGS_KIND_CLASS = {login: 'ok', login_fail: 'err', logout: 'muted', password: 'warn', reset: 'warn', create: 'accent', update: 'accent', delete: 'err'};
@@ -121,11 +122,13 @@ function settingsPermClass(d, tab) {
   return d.critical.includes(tab) ? ' crit' : d.risky.includes(tab) ? ' risk' : d.readonly.includes(tab) ? ' safe' : '';
 }
 
-function settingsChips(pages, restart, d) {
+/* a 是账号(pages / restart / pw_change) */
+function settingsChips(a, d) {
   const names = Object.fromEntries(d.tabs);
-  return pages.map(t => '<span class="acc-chip' + settingsPermClass(d, t) + '"><svg class="ui-icon"><use href="' + escapeHtml(settingsTabIcon(t)) + '"/></svg>' +
+  return a.pages.map(t => '<span class="acc-chip' + settingsPermClass(d, t) + '"><svg class="ui-icon"><use href="' + escapeHtml(settingsTabIcon(t)) + '"/></svg>' +
     escapeHtml(names[t] || t) + '</span>').join('') +
-    (restart ? '<span class="acc-chip risk"><svg class="ui-icon"><use href="#i-restart"/></svg>重启</span>' : '');
+    (a.restart ? '<span class="acc-chip risk"><svg class="ui-icon"><use href="#i-restart"/></svg>重启</span>' : '') +
+    (a.pw_change !== false ? '<span class="acc-chip"><svg class="ui-icon"><use href="#i-key"/></svg>修改密码</span>' : '');
 }
 
 /* 翻页条:一页放得下时不显示 */
@@ -202,7 +205,10 @@ function settingsEditor(a) {
     (a ? '<div class="acc-card-head"><span class="acc-name">' + escapeHtml(a.name) + '</span></div>'
        : '<label class="settings-field"><span>账号</span><input id="acc-new-name" class="settings-input" maxlength="16" autocomplete="off" spellcheck="false" placeholder="2–16 位字母、数字、下划线、连字符或汉字"></label>') +
     '<div class="settings-tabs">' + picks + '</div>' +
-    '<label class="settings-tab acc-restart-pick risk" title="高风险权限"><input type="checkbox" data-restart' + (a && a.restart ? ' checked' : '') + '><svg class="ui-icon"><use href="#i-restart"/></svg>重启权限：可操作机器人「重启」与「计划重启」</label>' +
+    '<div class="acc-extra-picks"><label class="settings-tab risk" title="高风险权限"><input type="checkbox" data-restart' + (a && a.restart ? ' checked' : '') +
+    '><svg class="ui-icon"><use href="#i-restart"/></svg>重启权限：可操作机器人「重启」与「计划重启」</label>' +
+    '<label class="settings-tab"><input type="checkbox" data-pwchange' + (!a || a.pw_change !== false ? ' checked' : '') +
+    '><svg class="ui-icon"><use href="#i-key"/></svg>修改密码：可自行修改登录密码</label></div>' +
     '<div class="settings-page-foot"><span id="acc-msg" class="settings-msg"></span>' + settingsBtn('acc-cancel', '#i-x', '取消') +
     (a ? settingsBtn('acc-save', '#i-save', '保存', 'dash-btn-primary') : settingsBtn('acc-create', '#i-plus', '创建', 'dash-btn-primary')) + '</div></div>';
 }
@@ -213,7 +219,7 @@ function settingsAccountCard(a) {
   return '<div class="acc-card" data-name="' + escapeHtml(a.name) + '">' +
     '<div class="acc-card-head"><span class="acc-name">' + escapeHtml(a.name) + '</span>' +
     (a.online ? '<span class="acc-online">在线 ' + escapeHtml(String(a.online)) + '</span>' : '') + '<span class="acc-meta">' + last + '</span></div>' +
-    '<div class="acc-chips">' + settingsChips(a.pages, a.restart, settingsAcc) + '</div>' +
+    '<div class="acc-chips">' + settingsChips(a, settingsAcc) + '</div>' +
     '<div class="acc-actions">' + settingsBtn('acc-copy-link', '#i-clipboard', '复制链接') + settingsBtn('acc-edit', '#i-edit', '编辑权限') +
     settingsBtn('acc-reset', '#i-key', '重置密码', 'dash-btn-warn') + settingsBtn('acc-delete', '#i-trash', '删除', 'dash-btn-danger') + '</div></div>';
 }
@@ -246,6 +252,7 @@ async function settingsSubmitEditor(btn, op) {
   const form = btn.closest('.acc-editor');
   const pages = [...form.querySelectorAll('input[data-pick]:checked')].map(b => b.dataset.pick);
   const restart = form.querySelector('input[data-restart]').checked;
+  const pwChange = form.querySelector('input[data-pwchange]').checked;
   const name = op === 'create' ? document.getElementById('acc-new-name').value.trim() : form.dataset.name;
   if (!name) return settingsMsg('acc-msg', '请填写账号', 'err');
   if (!pages.length) return settingsMsg('acc-msg', '请至少选择一个可访问的页面', 'err');
@@ -260,7 +267,7 @@ async function settingsSubmitEditor(btn, op) {
   }
   setBtnBusy(btn, op === 'create' ? '创建中……' : '保存中……');
   try {
-    const d = await settingsAccountPost({op, name, pages, restart});
+    const d = await settingsAccountPost({op, name, pages, restart, pw_change: pwChange});
     settingsEditing = null;
     settingsCred = op === 'create' ? {name, password: d.password, created: true} : null;
     settingsRenderAccounts();
@@ -401,7 +408,7 @@ function settingsRenderMe() {
   const a = settingsMe.account;
   settingsPaint('<div class="settings-label">账号信息</div><div class="me-grid">' +
     '<span class="me-k">账号</span><span class="me-v">' + escapeHtml(a.name) + '</span>' +
-    '<span class="me-k">可用权限</span><span class="me-v acc-chips">' + settingsChips(a.pages, a.restart, settingsMe) + '</span>' +
+    '<span class="me-k">可用权限</span><span class="me-v acc-chips">' + settingsChips(a, settingsMe) + '</span>' +
     '<span class="me-k">创建时间</span><span class="me-v">' + settingsTime(a.created) + '</span></div>' +
     '<p class="settings-hint">子账号可用权限由主管理员设置</p>');
 }
