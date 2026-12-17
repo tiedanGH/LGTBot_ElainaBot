@@ -166,7 +166,7 @@ _CORE_DELETE_ROUTE    = '/api/ext/lgtbot/crash/core-delete'
 _USERS_PAGE_ROUTE     = '/api/ext/lgtbot/users/page'
 # 消息日志自动刷新只取日志缓冲,不重新生成整页
 _LOGS_DATA_ROUTE      = '/api/ext/lgtbot/logs/data'
-# 操作审计按类别 / 来源 / 结果筛选后分页查询(?cat=&src=&result=&actor=&page=;审计流不设清空 / 删除端点)
+# 操作审计按类别 / 来源 / 结果筛选后分批查询(审计流不设清空 / 删除端点)
 _AUDIT_LIST_ROUTE     = '/api/ext/lgtbot/audit/list'
 # 昵称审核单条处置(要接 ?key= 与 ?op=,隐藏 action 的 provider 不接参数)
 _REVIEW_VERDICT_ROUTE = '/api/ext/lgtbot/review/verdict'

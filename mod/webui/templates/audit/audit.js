@@ -1,14 +1,17 @@
 /* ──── 操作审计 tab ────
- * 只读视图:唯一后端交互是按条件分页查询(AUDIT_LIST_ROUTE,刷新与翻页都走它)。所有渲染字段一律 escapeHtml。
+ * 只读视图:唯一后端交互是按条件分批查询(AUDIT_LIST_ROUTE,刷新、换筛选与下滑加载都走它)。所有渲染字段一律 escapeHtml。
  *
  * 筛选分两排、各维度多选:第一排结果与来源(含各个子账号),第二排分类;同一组内取并集,不同组之间取交集,空集 = 全部。
- * 换筛选回到第一页;状态不持久化,刷新页面回到全显。
+ * 记录表滚到底部附近时自动接着取下一批;刷新与换筛选从第一批重来;状态不持久化,刷新页面回到全显。
  */
 
 const AUDIT_LIST_ROUTE = '__AUDIT_LIST_ROUTE__';
 
-let auditData = null;              /* 最近一次 payload(当前页记录 / 总条数 / 状态 / 类别 / 来源) */
-let auditPage = 1;
+let auditData = null;              /* 最近一次 payload(这一批记录 / 总条数 / 状态 / 类别 / 来源) */
+let auditPage = 1;                 /* 已经取到第几批 */
+let auditRows = [];                /* 已加载的记录 */
+let auditIds = new Set();          /* 中途有新记录写入时,后一批会和前一批重叠,按 id 去重 */
+let auditLoading = false;
 let auditSeq = 0;                  /* 只认最后一次查询:连点筛选时先发的请求可能后到 */
 /* 选中的筛选值;actor 是子账号名,与来源同在第二排 */
 const auditFilter = {cat: new Set(), src: new Set(), actor: new Set(), result: new Set()};
@@ -144,23 +147,11 @@ function auditFiltering() {
 }
 
 /* ──── 渲染:记录表 ──── */
-function auditRenderTable() {
-  const tbody = document.getElementById('audit-table-body');
-  const rows = (auditData && auditData.entries) || [];
-
-  if (rows.length === 0) {
-    const text = !auditFiltering()
-      ? '暂无审计记录 —— 面板或指令触发的状态变更操作会自动记录在这里'
-      : '所选条件下暂无记录（点各排的「全部」恢复全部显示）';
-    tbody.innerHTML = '<tr class="audit-empty"><td colspan="6">' + escapeHtml(text) + '</td></tr>';
-    return;
-  }
-
-  tbody.innerHTML = rows.map(e => {
-    const cat = auditCatInfo(e.cat);
-    const fullTime = escapeHtml(auditFmtTime(e.ts));
-    const detail = e.detail || '';
-    return `<tr>
+function auditRowHtml(e) {
+  const cat = auditCatInfo(e.cat);
+  const fullTime = escapeHtml(auditFmtTime(e.ts));
+  const detail = e.detail || '';
+  return `<tr>
       <td class="audit-col-time" title="${fullTime}">${escapeHtml(auditFmtRelative(e.ts))}</td>
       <td class="audit-col-cat"><span class="audit-cat" data-cat="${escapeHtml(e.cat || '')}">${auditCatHtml(cat, e.cat)}</span></td>
       <td class="audit-col-action">${escapeHtml(e.action || '')}</td>
@@ -170,33 +161,60 @@ function auditRenderTable() {
       <td class="audit-col-src">${auditSrcHtml(e)}</td>
       <td class="audit-col-result">${auditResultHtml(e)}</td>
     </tr>`;
-  }).join('');
 }
 
-/* ──── 渲染:分页 ──── */
-function auditRenderPager() {
-  const pager = document.getElementById('audit-pager');
-  const d = auditData || {};
-  const total = d.total || 0;
-  pager.hidden = total === 0;
-  if (!total) {
-    pager.innerHTML = '';
+/* fresh 是这一批新增的行;append 为假时整表重画 */
+function auditRenderRows(fresh, append) {
+  const tbody = document.getElementById('audit-table-body');
+  if (!auditRows.length) {
+    const text = !auditFiltering()
+      ? '暂无审计记录 —— 面板或指令触发的状态变更操作会自动记录在这里'
+      : '所选条件下暂无记录（点各排的「全部」恢复全部显示）';
+    tbody.innerHTML = '<tr class="audit-empty"><td colspan="6">' + escapeHtml(text) + '</td></tr>';
     return;
   }
-  const pages = Math.max(1, Math.ceil(total / (d.page_size || 50)));
-  const page = d.page || 1;
-  pager.innerHTML = '<button class="dash-btn dash-btn-small" type="button" data-page="' + (page - 1) + '"' + (page <= 1 ? ' disabled' : '') + '>上一页</button>' +
-    '<span class="audit-pager-info">第 ' + escapeHtml(String(page)) + ' / ' + escapeHtml(String(pages)) + ' 页 · 共 ' + escapeHtml(String(total)) + ' 条</span>' +
-    '<button class="dash-btn dash-btn-small" type="button" data-page="' + (page + 1) + '"' + (page >= pages ? ' disabled' : '') + '>下一页</button>';
+  const html = fresh.map(auditRowHtml).join('');
+  if (append) tbody.insertAdjacentHTML('beforeend', html);
+  else tbody.innerHTML = html;
 }
 
-function auditApplyData(data) {
+/* ──── 渲染:表格下方的加载状态 ──── */
+function auditTotal() {
+  return (auditData && auditData.total) || 0;
+}
+
+function auditRenderMore() {
+  const more = document.getElementById('audit-more');
+  const total = auditTotal();
+  more.textContent = !total ? '' : auditRows.length < total
+    ? (auditLoading ? '加载中……' : '已显示 ' + auditRows.length + ' / ' + total + ' 条，继续下滑加载')
+    : '已全部显示，共 ' + total + ' 条';
+}
+
+/* 底部提示进入视野(含下方 300px)且还有没取的记录时接着取下一批 */
+function auditMaybeMore() {
+  const more = document.getElementById('audit-more');
+  const scroller = more.closest('.page-content');
+  if (auditLoading || !more.offsetParent || !scroller || auditRows.length >= auditTotal()) return;
+  if (more.getBoundingClientRect().top < scroller.getBoundingClientRect().bottom + 300) auditLoad(auditPage + 1, true);
+}
+
+function auditApplyData(data, append) {
+  if (!append) {
+    auditRows = [];
+    auditIds = new Set();
+  }
+  const fresh = (data.entries || []).filter(e => !auditIds.has(e.id));
+  /* 接着取却没有新记录(超过末页时服务端给的是末页):到此为止,不再自动加载 */
+  if (append && !fresh.length) data = Object.assign({}, data, {total: auditRows.length});
   auditData = data;
   auditPage = data.page || 1;
+  fresh.forEach(e => auditIds.add(e.id));
+  auditRows = auditRows.concat(fresh);
   auditApplyStatus(data);
-  auditRenderChips();
-  auditRenderTable();
-  auditRenderPager();
+  if (!append) auditRenderChips();
+  auditRenderRows(fresh, append);
+  auditRenderMore();
 }
 
 function auditLoadInline() {
@@ -215,11 +233,14 @@ function auditShowMsg(text, kind) {
   el.className = 'audit-action-msg dash-msg-' + (kind || 'info');
 }
 
-/* ──── 按当前筛选取第 page 页(刷新、换筛选、翻页共用) ──── */
-async function auditLoad(page) {
+/* ──── 按当前筛选取第 page 批:append 为真时接在已加载的后面(下滑加载),否则从头重画(刷新、换筛选) ──── */
+async function auditLoad(page, append) {
   const seq = ++auditSeq;
+  let ok = false;
+  auditLoading = true;
   const btn = document.getElementById('audit-refresh-btn');
-  if (btn) { btn.disabled = true; setBtnIcon(btn, '#i-hourglass', '...'); }
+  if (append) auditRenderMore();
+  else if (btn) { btn.disabled = true; setBtnIcon(btn, '#i-hourglass', '...'); }
   const qs = new URLSearchParams({page: String(page)});
   for (const [dim, set] of Object.entries(auditFilter)) {
     if (set.size) qs.set(dim, [...set].join(','));
@@ -229,29 +250,38 @@ async function auditLoad(page) {
     const data = await r.json();
     if (seq !== auditSeq) return;
     if (data.success) {
-      auditApplyData(data);
+      auditLoading = false;
+      auditApplyData(data, append);
       auditShowMsg('');
+      ok = true;
     } else {
       auditShowMsg(data.message || '查询失败', 'err');
     }
   } catch (e) {
-    auditShowMsg('请求失败：' + e.message, 'err');
+    if (seq === auditSeq) auditShowMsg('请求失败：' + e.message, 'err');
   } finally {
-    if (btn) { btn.disabled = false; setBtnIcon(btn, '#i-refresh', '刷新'); }
+    if (seq === auditSeq) {
+      auditLoading = false;
+      auditRenderMore();
+      if (!append && btn) { btn.disabled = false; setBtnIcon(btn, '#i-refresh', '刷新'); }
+    }
   }
+  /* 屏幕高、一批填不满时接着取;失败后不自动重试,等下次滚动 */
+  if (ok && seq === auditSeq) auditMaybeMore();
 }
 
 window.addEventListener('DOMContentLoaded', () => {
   if (!document.querySelector('.audit')) return;
   auditLoadInline();
-  document.getElementById('audit-refresh-btn').addEventListener('click', () => auditLoad(auditPage));
+  document.getElementById('audit-refresh-btn').addEventListener('click', () => auditLoad(1));
   for (const id of ['audit-filter-chips', 'audit-src-chips', 'audit-result-chips']) {
     document.getElementById(id).addEventListener('click', auditOnChipClick);
   }
-  document.getElementById('audit-pager').addEventListener('click', ev => {
-    const btn = ev.target.closest('[data-page]');
-    if (btn && !btn.disabled) auditLoad(+btn.dataset.page);
-  });
+  /* 面板的滚动区是 .page-content;切到本标签时也查一次,防止底部提示早就在视野里 */
+  const scroller = document.querySelector('.page-content');
+  if (scroller) scroller.addEventListener('scroll', auditMaybeMore, {passive: true});
+  const tab = document.querySelector('.tabs .tab[data-tab="audit"]');
+  if (tab) tab.addEventListener('click', () => setTimeout(auditMaybeMore, 0));
   /* 详情点击展开 / 收起 */
   document.getElementById('audit-table-body').addEventListener('click', ev => {
     const el = ev.target.closest('.audit-detail-text');

@@ -3,7 +3,7 @@
 """「🛡️ 操作审计」标签 —— 只读展示 ``ops/audit.py`` 的持久化审计记录。
 
 ★ 安全准则 ★
-  · **纯只读**:唯一接口是按条件分页查询(``list_handler``);
+  · **纯只读**:唯一接口是按条件分批查询(``list_handler``);
     **不提供清空 / 删除端点**(防自毁审计)。容量控制完全由
     ``audit.RETENTION_DAYS`` 的到期清理负责,无任何可干预入口。
   · 本模块不产生审计记录,只消费;写入方是各状态变更端点的入口层
@@ -13,7 +13,7 @@
 Python 侧职责:
   · ``TAB_HTML`` / ``TAB_CSS`` / ``TAB_JS`` 从 ``templates/audit/`` 加载
   · ``get_data()`` 返回首屏 payload(第一页记录 + 状态 + 类别 / 来源映射)
-  · ``list_handler`` —— ``GET /api/ext/lgtbot/audit/list``,按类别 / 来源 / 结果筛选后取一页,刷新与翻页都走它
+  · ``list_handler`` —— ``GET /api/ext/lgtbot/audit/list``,按类别 / 来源 / 结果筛选后取一批,刷新、换筛选与下滑加载都走它
 """
 
 from __future__ import annotations

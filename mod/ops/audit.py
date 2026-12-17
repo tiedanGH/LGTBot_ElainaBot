@@ -4,7 +4,7 @@
 
 谁在写:各状态变更端点的**入口层**(webui pages 的按钮端点、dispatcher 的 /重启 与 /计划重启 指令、backup 的自动备份),
 每个入口一行 ``audit.record(cat, action, detail, ok, src)`` 并标注来源;共享 helper 不挂钩。
-谁在读:``webui/pages/audit``(只读展示,按类别 / 来源 / 结果筛选后分页查询)。
+谁在读:``webui/pages/audit``(只读展示,按类别 / 来源 / 结果筛选后分批查询)。
 
 设计:
   · 一条记录一行,按时间建索引:记一条只插一行,耗时与总条数无关;过期清理按时间删除,同样走索引。
@@ -40,7 +40,7 @@ RETENTION_S = RETENTION_DAYS * 86400
 # 说明的长度上限,容得下同一时刻多群订阅推送合记的群列表
 DETAIL_MAX = 2000
 
-# 面板分页每页条数
+# 面板每次加载的条数
 PAGE_SIZE = 50
 
 AUDIT_DIR = os.path.join(boot.DATA_DIR, 'audit')
