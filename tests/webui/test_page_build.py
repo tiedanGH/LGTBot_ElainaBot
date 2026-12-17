@@ -166,3 +166,28 @@ def test_no_build_starts_or_second_remove_while_build_dir_is_being_removed(build
     finally:
         lock.release()
     assert page_build._start_build(['bash', 'build.sh'], '完整编译')['success'] is True
+
+
+class _JsonReq:
+    def __init__(self, body):
+        self._body = body
+
+    async def json(self):
+        if isinstance(self._body, Exception):
+            raise self._body
+        return self._body
+
+
+async def test_target_route_writes_only_valid_target_names(tmp_path, monkeypatch):
+    """「编译指定目标」的参数文件由插件路由写入:合法目标名落盘供后续动作读取,非法名与格式不对的请求 400 且不动文件。"""
+    pytest.importorskip('aiohttp')
+    import json
+    path = tmp_path / 'build_target_input.json'
+    monkeypatch.setattr(page_build, 'PARAMS_PATH', str(path))
+    resp = await page_build.target_handler(_JsonReq({'target': ' numcomb '}))
+    assert resp.status == 200 and json.loads(path.read_text(encoding='utf-8')) == {'target': 'numcomb'}
+    assert page_build._read_last_custom_target() == 'numcomb'
+    for body in ({'target': 'rm -rf /'}, {'target': '1abc'}, {'target': ''}, {'target': 5}, ['numcomb'], ValueError('not json')):
+        resp = await page_build.target_handler(_JsonReq(body))
+        assert resp.status == 400 and json.loads(resp.text)['success'] is False
+    assert json.loads(path.read_text(encoding='utf-8')) == {'target': 'numcomb'}

@@ -151,6 +151,10 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
   display: inline-flex; align-items: center; gap: 6px;
 }
 .restart-btn:hover { background: var(--hover); border-color: var(--border-2); }
+/* 子账号没有重启权限时两个重启按钮带 hidden */
+.restart-btn[hidden] { display: none; }
+/* 子账号视图里只有主管理员能用的入口(API Token、模拟发送等) */
+.sub-view .admin-only { display: none !important; }
 /* 计划重启按钮激活(维护模式开启)时橙色高亮,提醒管理员当前挡着新游戏 */
 .planned-btn.active { border-color: #e6a23c; color: #e6a23c; }
 
@@ -404,48 +408,6 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
 .sort-row.dragging { position: relative; z-index: 1; border-color: var(--accent); box-shadow: 0 4px 14px rgba(0, 0, 0, .18); }
 .sort-row.dragging .sort-grip { cursor: grabbing; color: var(--accent); }
 
-/* ───── 页面设置弹窗(右上角齿轮):层级低于公共确认框 ───── */
-.settings-backdrop {
-  position: fixed; inset: 0; z-index: 9000;
-  background: rgba(0, 0, 0, .5);
-  display: flex; align-items: center; justify-content: center; padding: 20px;
-}
-.settings-backdrop[hidden] { display: none; }
-.settings-modal {
-  width: 100%; max-width: 560px; max-height: 88vh;
-  display: flex; flex-direction: column;
-  background: var(--panel); color: var(--text);
-  border: 1px solid var(--border); border-radius: 10px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, .35);
-}
-.settings-head { display: flex; align-items: center; gap: 10px; padding: 16px 18px 12px; border-bottom: 1px solid var(--border); }
-.settings-heading { flex: 1 1 auto; font-size: 15px; font-weight: 600; }
-.settings-close {
-  flex: 0 0 auto; width: 30px; height: 30px; border-radius: 6px; cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center;
-  background: transparent; border: 1px solid transparent; color: var(--text-muted);
-}
-.settings-close:hover { background: var(--hover); border-color: var(--border); color: var(--text); }
-.settings-body { padding: 14px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-.settings-label { font-size: 13px; font-weight: 600; }
-.settings-hint { margin: 0; font-size: 12px; color: var(--text-muted); }
-.settings-tabs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin-top: 4px; }
-.settings-tab {
-  display: flex; align-items: center; gap: 8px; padding: 7px 10px; font-size: 13px; cursor: pointer; user-select: none;
-  border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2);
-}
-.settings-tab:hover { border-color: var(--border-2); }
-.settings-tab input { margin: 0; accent-color: var(--accent); }
-.settings-tab .ui-icon { width: 16px; height: 16px; color: var(--text-muted); }
-.settings-tab.locked { cursor: default; opacity: .7; }
-.settings-foot {
-  display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap;
-  padding: 12px 18px; border-top: 1px solid var(--border);
-  background: var(--panel-2); border-radius: 0 0 10px 10px;
-}
-.settings-msg { flex: 1 1 160px; font-size: 12px; }
-.settings-msg:empty { display: none; }
-
 /* ───── 危险按钮 ─────
    .dash-btn-danger:红色调,用于不可逆 / 破坏性操作,与 warn 区分开 */
 .dash-btn-danger {
@@ -478,8 +440,6 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
   /* 顶部导航 / 内容滚动区:padding 收紧,标签再窄一些 */
   .tabs .tab { font-size: 11px; padding: 7px 7px; }
   .tab-icon { width: 15px; height: 15px; margin-right: 4px; vertical-align: -3px; }
-  .settings-backdrop { padding: 10px; }
-  .settings-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sticky-top { padding: 16px 12px 0; }
   .page-content { padding: 0 12px 12px; }
 

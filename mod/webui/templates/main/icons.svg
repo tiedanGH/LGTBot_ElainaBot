@@ -336,4 +336,14 @@
     <path stroke-width="2" d="M2.6 2.9v6.1h6.1"/>
     <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>
   </symbol>
+
+  <symbol id="i-user" viewBox="0 0 24 24">
+    <circle cx="12" cy="8" r="3.8"/>
+    <path d="M4.6 20.2v-1.4a4.4 4.4 0 0 1 4.4-4.4h6a4.4 4.4 0 0 1 4.4 4.4v1.4"/>
+  </symbol>
+
+  <symbol id="i-logout" viewBox="0 0 24 24">
+    <path d="M14.4 4.2H18a1.8 1.8 0 0 1 1.8 1.8v12a1.8 1.8 0 0 1-1.8 1.8h-3.6"/>
+    <path d="M9.6 16.4 5.2 12l4.4-4.4M5.4 12h9.8"/>
+  </symbol>
 </svg>

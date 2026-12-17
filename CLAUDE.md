@@ -191,7 +191,7 @@ mod/quota: fix race                            # 不要带路径
 | `stats/`      | `metrics`（运行指标 + lgtbot.db 统计查询）/ `stats_image`（统计卡片渲染）                                                                                                      |
 | `announce/`   | `notice`（更新公告分段）/ `urgent`（紧急公告）                                                                                                                             |
 | `ops/`        | `audit`（操作审计）/ `backup`（数据备份）/ `prebuilt` + `_prebuilt_swap`（预编译包）/ `corefile`（游戏 core 文件解析）                                                                 |
-| `webui/`      | Web 面板：`main`（页面注册 + 路由）/ `api/`（对外 HTTP API）/ `pages/`（各标签页）/ `templates/`                                                                                  |
+| `webui/`      | Web 面板：`main`（页面注册 + 路由）/ `accounts`（子账号与 /sub/ 入口）/ `api/`（对外 HTTP API）/ `pages/`（各标签页）/ `templates/`                                                       |
 
 新增功能时优先选最契合的现有模块，**只有职责明显独立时才新建文件**；新文件放进最契合的子包，`mod/` 根目录只放引擎桥接与共享基础模块。
 

@@ -15,13 +15,11 @@
 .audit-status-label {
   font-size: 12px; color: var(--text-muted); font-weight: 500;
 }
+.audit-status-note { font-size: 11px; font-weight: 400; color: var(--text-faint); }
 .audit-status-value {
   font-size: 18px; font-weight: 600; color: var(--accent);
   font-family: 'Consolas', 'Menlo', monospace;
   word-break: break-all;
-}
-.audit-status-sub {
-  font-size: 11px; color: var(--text-faint);
 }
 
 /* ── 筛选操作条:第一排结果与来源两组,第二排分类,各带小标签 ── */
@@ -87,11 +85,18 @@ html[data-theme="dark"] [data-cat="message"] { --cat: #f283a8; }
 .audit-chip[data-src="指令"] { --cat: var(--img); --cat-solid: var(--img); }
 .audit-chip[data-src="API"] { --cat: var(--accent); --cat-solid: var(--accent); }
 .audit-chip[data-src="自动"] { --cat: var(--in); --cat-solid: var(--in); }
+/* 子账号来源单独一色,「子」字加粗加深(深色主题提亮) */
+.audit { --sub-src: #a33ea1; --sub-src-strong: #5f1c5d; }
+html[data-theme="dark"] .audit { --sub-src: #df8ddd; --sub-src-strong: #f8dcf7; }
+.audit-chip[data-dim="actor"] { --cat: var(--sub-src); --cat-solid: #a33ea1; }
+.audit-chip[data-dim="actor"]:not(.active) b, .audit-badge-sub b { color: var(--sub-src-strong); font-weight: 700; }
 .audit-chip[data-result="ok"] { --cat: var(--in); --cat-solid: var(--in); }
 .audit-chip[data-result="err"] { --cat: #dc3545; --cat-solid: #dc3545; }
 .audit-chip[data-result="partial"] { --cat: var(--img); --cat-solid: var(--img); }
 .audit-chip[data-result="warn"] { --cat: var(--caution); --cat-solid: var(--caution); }
 .audit-chip .ui-icon, .audit-cat .ui-icon { width: 14px; height: 14px; }
+/* 「全部」没选中时用更深的灰,与灰色的「面板」区分 */
+.audit-chip[data-value=""]:not(.active) { --cat: var(--text); background: color-mix(in srgb, var(--text) 20%, var(--panel)); }
 .audit-chip:hover { border-color: var(--cat); }
 .audit-chip.active {
   background: var(--cat-solid); border-color: var(--cat-solid);
@@ -135,7 +140,7 @@ html[data-theme="dark"] [data-cat="message"] { --cat: #f283a8; }
   color: var(--cat);
 }
 .audit-col-action { width: 1px; white-space: nowrap; }
-.audit-col-src    { width: 1px; white-space: nowrap; }
+.audit-col-src    { width: 1px; white-space: nowrap; text-align: center; }
 .audit-col-result { width: 1px; white-space: nowrap; }
 /* 结果:图标 + 两个字,颜色按结果区分 */
 .audit-result { display: inline-flex; align-items: center; gap: 4px; }
@@ -168,8 +173,10 @@ html[data-theme="dark"] [data-cat="message"] { --cat: #f283a8; }
   font-weight: 600;
 }
 
-/* 子账号来源的徽标后面写账号名 */
-.audit-actor { margin-left: 6px; font-size: 12px; color: var(--text-muted); }
+.audit-table .audit-badge-sub {
+  background: color-mix(in srgb, var(--sub-src) 16%, transparent);
+  color: var(--sub-src);
+}
 
 /* ── 分页:表格下方居中 ── */
 .audit-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 10px; }

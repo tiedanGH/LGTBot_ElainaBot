@@ -68,16 +68,26 @@ function auditSrcBadgeClass(src) {
   return 'dash-badge';
 }
 
+/* 子账号写成「子 账号名」,筛选与记录里一样 */
+function auditActorHtml(name) {
+  return '<b>子</b> ' + escapeHtml(name);
+}
+
+function auditSrcHtml(e) {
+  if (e.actor) return '<span class="dash-badge audit-badge-sub">' + auditActorHtml(e.actor) + '</span>';
+  return '<span class="' + auditSrcBadgeClass(e.src) + '">' + escapeHtml(e.src || '—') + '</span>';
+}
+
 /* ──── 渲染:状态卡 ──── */
 function auditApplyStatus(data) {
   document.getElementById('audit-path').textContent = data.audit_path || '—';
-  const days = data.retention_days || 365;
+  const note = document.createElement('span');
+  note.className = 'audit-status-note';
+  note.textContent = ' · 保留 ' + (data.retention_days || 365) + ' 天';
+  document.getElementById('audit-count-label').replaceChildren('记录条数', note);
   document.getElementById('audit-count').textContent = data.count || 0;
-  document.getElementById('audit-count-sub').textContent = '保留最近 ' + days + ' 天';
   document.getElementById('audit-oldest').textContent =
     data.oldest_ts ? auditFmtRelative(data.oldest_ts) : '（暂无记录）';
-  document.getElementById('audit-oldest-sub').textContent =
-    data.oldest_ts ? auditFmtTime(data.oldest_ts) : '状态变更操作触发后自动记录';
   document.getElementById('audit-size').textContent = auditFmtBytes(data.size_bytes || 0);
 }
 
@@ -97,7 +107,7 @@ function auditRenderChips() {
   const actors = (auditData && auditData.actors) || [];
   document.getElementById('audit-src-chips').innerHTML = auditChip('src', '', '全部', f.src.size === 0 && f.actor.size === 0) +
     srcs.map(s => auditChip('src', s, escapeHtml(s), f.src.has(s))).join('') +
-    actors.map(a => auditChip('actor', a, escapeHtml(a), f.actor.has(a))).join('');
+    actors.map(a => auditChip('actor', a, auditActorHtml(a), f.actor.has(a))).join('');
   document.getElementById('audit-result-chips').innerHTML = auditChip('result', '', '全部', f.result.size === 0) +
     AUDIT_RESULTS.map(([k, label, icon]) => auditChip('result', k, '<svg class="ui-icon btn-icon"><use href="' + icon + '"/></svg><span class="btn-label">' + label + '</span>', f.result.has(k))).join('');
 }
@@ -157,7 +167,7 @@ function auditRenderTable() {
       <td class="audit-col-detail">${detail
         ? '<span class="audit-detail-text" title="' + escapeHtml(detail) + '">' + escapeHtml(detail) + '</span>'
         : '<span class="audit-detail-text">—</span>'}</td>
-      <td class="audit-col-src"><span class="${auditSrcBadgeClass(e.src)}">${escapeHtml(e.src || '—')}</span>${e.actor ? '<span class="audit-actor">' + escapeHtml(e.actor) + '</span>' : ''}</td>
+      <td class="audit-col-src">${auditSrcHtml(e)}</td>
       <td class="audit-col-result">${auditResultHtml(e)}</td>
     </tr>`;
   }).join('');

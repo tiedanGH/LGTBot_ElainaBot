@@ -37,7 +37,7 @@
     1. 前端 confirm 前 regex 校验 ``^[A-Za-z_][A-Za-z0-9_\\-]{0,62}$``
     2. 后端 ``_validate_target_name`` 再校验同样规则;前端绕过(改 JS)也无法
        让特殊字符进入 argv
-  · target 名通过 framework ``/api/config-file/save`` POST 写到
+  · target 名经 ``target_handler``(``POST /api/ext/lgtbot/build/target``)校验后写到
     ``data/build/build_target_input.json`` 临时文件，后端读 JSON 取出来再过
     校验。``json.loads`` 本身就杜绝任何 shell 转义可能(里面是字符串字面量，
     不是 shell 字符串)。
@@ -571,7 +571,7 @@ def _read_last_custom_target() -> str:
     任一环节失败返回空串(等价于"无历史值"——前端 prompt 不预填)。
 
     这是 prompt 预填功能的数据源 —— 用户连续编译同一个 target 时不用重复
-    输入。文件由 buildCustom 经 framework /api/config-file/save POST 写入。
+    输入。文件由 buildCustom 经 ``target_handler`` 写入。
     """
     try:
         with open(PARAMS_PATH, 'r', encoding='utf-8') as f:
@@ -592,7 +592,6 @@ def get_data() -> str:
         'state': state,
         'log_segments': _ansi_to_segments(log_text),
         'log_size': _log_size(),
-        'params_path': os.path.abspath(PARAMS_PATH),
         'last_custom_target': _read_last_custom_target(),
         'plugin_dir': boot.PLUGIN_DIR,
         'build_sh_exists': os.path.isfile(os.path.join(boot.PLUGIN_DIR, 'build.sh')),
@@ -669,7 +668,7 @@ def render_build_list() -> str:
 def render_build_custom() -> str:
     """🎯 编译指定目标 —— 从 PARAMS_PATH 读 target,严格白名单后启动。
 
-    PARAMS_PATH 由 JS 通过 framework ``/api/config-file/save`` POST 写入，
+    PARAMS_PATH 由 ``target_handler`` 写入，
     内容形如 ``{"target": "numcomb"}``。后端读 JSON 后再次校验，**不信任前端**。
     """
     ok, msg = _require_build_sh()
@@ -730,6 +729,27 @@ def render_build_new_target() -> str:
     return _fragment(_start_build(
         ['bash', 'build.sh', '-t', target],
         f'编译新游戏目标 {target}'))
+
+
+async def target_handler(request) -> 'web.Response':
+    """``POST /api/ext/lgtbot/build/target`` body ``{"target"}`` —— 「编译指定目标 / 新游戏目标」先把目标写进 PARAMS_PATH,再触发对应动作;目标名不合法时 400。"""
+    from aiohttp import web
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    target = body.get('target') if isinstance(body, dict) else None
+    target = target.strip() if isinstance(target, str) else ''
+    if not _validate_target_name(target):
+        return web.json_response({'success': False, 'message': '目标名称非法：只允许字母、数字、下划线和连字符，长度 1-63，首字符为字母或下划线'}, status=400)
+    try:
+        tmp = PARAMS_PATH + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump({'target': target}, f)
+        os.replace(tmp, PARAMS_PATH)
+    except OSError as e:
+        return web.json_response({'success': False, 'message': f'写入参数文件失败：{e}'}, status=500)
+    return web.json_response({'success': True})
 
 
 def render_build_kill() -> str:

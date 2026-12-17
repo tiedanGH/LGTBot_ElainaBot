@@ -2,13 +2,14 @@
 <html lang="zh" data-theme="light">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LGTBot 机器人</title>
   <script>
     (function () {
       try {
-        var m = localStorage.getItem('lgtbot-page-theme') || 'auto';
+        var m = localStorage.getItem('__THEME_KEY__') || '__THEME_DEFAULT__';
         var dark = (m === 'dark') ||
-                   (m !== 'light' && localStorage.getItem('elaina_dark') === '1');
+                   (m === 'auto' && localStorage.getItem('elaina_dark') === '1');
         document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
       } catch (e) {}
     })();
@@ -16,142 +17,46 @@
   <style>
 __MAIN_CSS__
 
+__SETTINGS_CSS__
+
 /* ───── 各 tab 专属样式(每个 page_*.py 的 TAB_CSS) ───── */
-__DASHBOARD_CSS__
-
-__METRICS_CSS__
-
-__CONFIG_CSS__
-
-__BUILD_CSS__
-
-__LOGS_CSS__
-
-__USERS_CSS__
-
-__BACKUP_CSS__
-
-__AUDIT_CSS__
-
-__REVIEW_CSS__
-
-__CRASH_CSS__
-
-__PREBUILT_CSS__
-
-__TITLES_CSS__
-
-__POINTS_CSS__
-
-__SCHEDULE_CSS__
+__TAB_CSS__
   </style>
 </head>
-<body>
+<body class="__BODY_CLASS__">
 __ICON_SPRITE__
 
   <div class="sticky-top">
     <div class="topbar">
       <h1><img class="topbar-logo" src="__LOGO_DATA_URI__" alt="">LGTBot 机器人</h1>
       <div class="topbar-actions">
-        <button id="settings-btn" class="icon-btn" title="页面设置"><svg class="ui-icon"><use href="#i-gear"/></svg></button>
+        <button id="settings-btn" class="icon-btn" title="设置"><svg class="ui-icon"><use href="#i-gear"/></svg></button>
         <button id="theme-toggle" class="icon-btn" title="主题：自动（跟随主面板）"><svg class="ui-icon"><use href="#i-theme-auto"/></svg></button>
-        <button id="planned-restart-btn" class="restart-btn planned-btn" title="切换维护模式：暂停创建新游戏"><svg class="ui-icon"><use href="#i-maintenance"/></svg><span id="planned-restart-label">计划重启</span></button>
-        <button id="restart-btn" class="restart-btn" title="重启 LGTBot 引擎 (整进程重载 C++)"><svg class="ui-icon"><use href="#i-restart"/></svg><span>重启 LGTBot</span></button>
+        <button id="planned-restart-btn" class="restart-btn planned-btn" title="切换维护模式：暂停创建新游戏"__RESTART_HIDDEN__><svg class="ui-icon"><use href="#i-maintenance"/></svg><span id="planned-restart-label">计划重启</span></button>
+        <button id="restart-btn" class="restart-btn" title="重启 LGTBot 引擎 (整进程重载 C++)"__RESTART_HIDDEN__><svg class="ui-icon"><use href="#i-restart"/></svg><span>重启 LGTBot</span></button>
       </div>
     </div>
 
+    <!-- 标签按钮与内容由 webui/main.py 按 _TAB_BAR 生成,子账号只有它能访问的标签 -->
     <div class="tabs">
-      <button class="tab active" data-tab="dashboard"><svg class="ui-icon tab-icon"><use href="#i-dashboard"/></svg>仪表盘<span class="tab-clean-badge" id="dash-clean-badge">清理</span></button>
-      <button class="tab" data-tab="metrics"><svg class="ui-icon tab-icon"><use href="#i-metrics"/></svg>指标面板</button>
-      <button class="tab" data-tab="config"><svg class="ui-icon tab-icon"><use href="#i-config"/></svg>配置管理</button>
-      <button class="tab" data-tab="prebuilt"><svg class="ui-icon tab-icon"><use href="#i-prebuilt"/></svg>预编译部署</button>
-      <button class="tab" data-tab="build"><svg class="ui-icon tab-icon"><use href="#i-build"/></svg>引擎编译</button>
-      <button class="tab" data-tab="titles"><svg class="ui-icon tab-icon"><use href="#i-title"/></svg>头衔系统</button>
-      <button class="tab" data-tab="points"><svg class="ui-icon tab-icon"><use href="#i-medal"/></svg>胜点商店</button>
-      <button class="tab" data-tab="schedule"><svg class="ui-icon tab-icon"><use href="#i-clock"/></svg>定时任务</button>
-      <button class="tab" data-tab="backup"><svg class="ui-icon tab-icon"><use href="#i-backup"/></svg>数据备份</button>
-      <button class="tab" data-tab="logs"><svg class="ui-icon tab-icon"><use href="#i-logs"/></svg>消息日志<span class="tab-live-badge" id="live-badge">实时</span></button>
-      <button class="tab" data-tab="crash"><svg class="ui-icon tab-icon"><use href="#i-crash"/></svg>崩溃转储<span class="tab-clean-badge" id="crash-clean-badge">清理</span></button>
-      <button class="tab" data-tab="review"><svg class="ui-icon tab-icon"><use href="#i-review"/></svg>昵称审核<span class="tab-alert-badge" id="review-pending-badge"></span></button>
-      <button class="tab" data-tab="audit"><svg class="ui-icon tab-icon"><use href="#i-audit"/></svg>操作审计</button>
-      <button class="tab" data-tab="users"><svg class="ui-icon tab-icon"><use href="#i-users"/></svg>用户数据</button>
+__TAB_BUTTONS__
     </div>
   </div>
 
   <div class="page-content">
-    <div id="tab-dashboard" class="tab-pane active">
-__DASHBOARD_HTML__
-    </div>
-
-    <div id="tab-metrics" class="tab-pane">
-__METRICS_HTML__
-    </div>
-
-    <div id="tab-config" class="tab-pane">
-__CONFIG_HTML__
-    </div>
-
-    <div id="tab-prebuilt" class="tab-pane">
-__PREBUILT_HTML__
-    </div>
-
-    <div id="tab-build" class="tab-pane">
-__BUILD_HTML__
-    </div>
-
-    <div id="tab-titles" class="tab-pane">
-__TITLES_HTML__
-    </div>
-
-    <div id="tab-points" class="tab-pane">
-__POINTS_HTML__
-    </div>
-
-    <div id="tab-schedule" class="tab-pane">
-__SCHEDULE_HTML__
-    </div>
-
-    <div id="tab-backup" class="tab-pane">
-__BACKUP_HTML__
-    </div>
-
-    <div id="tab-logs" class="tab-pane">
-__LOGS_HTML__
-    </div>
-
-    <div id="tab-audit" class="tab-pane">
-__AUDIT_HTML__
-    </div>
-
-    <div id="tab-crash" class="tab-pane">
-__CRASH_HTML__
-    </div>
-
-    <div id="tab-review" class="tab-pane">
-__REVIEW_HTML__
-    </div>
-
-    <div id="tab-users" class="tab-pane">
-__USERS_HTML__
-    </div>
+__TAB_PANES__
   </div>
 
-  <!-- 页面设置弹窗:勾选顶部显示哪些标签,列表由 main.js 按标签栏生成 -->
+  <!-- 设置弹窗:左侧分页与内容由 settings.js 按主管理员 / 子账号生成 -->
   <div id="settings-backdrop" class="settings-backdrop" hidden>
     <div class="settings-modal" role="dialog" aria-modal="true">
       <div class="settings-head">
-        <span class="settings-heading">页面设置</span>
-        <button class="settings-close" type="button" data-act="settings-cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button>
+        <span class="settings-heading">设置</span>
+        <button class="settings-close" type="button" data-act="settings-close" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button>
       </div>
-      <div class="settings-body">
-        <div class="settings-label">顶部标签</div>
-        <p class="settings-hint">取消勾选的标签不在顶部显示，仪表盘始终显示</p>
-        <div id="settings-tabs" class="settings-tabs"></div>
-      </div>
-      <div class="settings-foot">
-        <span id="settings-msg" class="settings-msg"></span>
-        <button class="dash-btn dash-btn-small" type="button" data-act="settings-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>
-        <button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="settings-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>
+      <div class="settings-main">
+        <nav id="settings-nav" class="settings-nav"></nav>
+        <div id="settings-page" class="settings-page"></div>
       </div>
     </div>
   </div>
@@ -176,49 +81,11 @@ __USERS_HTML__
     </div>
   </div>
 
-  <script id="dashboard-data" type="application/json">__DASHBOARD_DATA__</script>
-  <script id="metrics-data" type="application/json">__METRICS_DATA__</script>
-  <script id="config-data" type="application/json">__CONFIG_DATA__</script>
-  <script id="build-data" type="application/json">__BUILD_DATA__</script>
-  <script id="log-data" type="application/json">__LOG_DATA__</script>
-  <script id="backup-data" type="application/json">__BACKUP_DATA__</script>
-  <script id="audit-data" type="application/json">__AUDIT_DATA__</script>
-  <script id="review-data" type="application/json">__REVIEW_DATA__</script>
-  <script id="crash-data" type="application/json">__CRASH_DATA__</script>
-  <script id="prebuilt-data" type="application/json">__PREBUILT_DATA__</script>
-  <script id="titles-data" type="application/json">__TITLES_DATA__</script>
-  <script id="points-data" type="application/json">__POINTS_DATA__</script>
-  <script id="schedule-data" type="application/json">__SCHEDULE_DATA__</script>
+  <!-- 子账号视图为 {name, restart},主管理员为 null -->
+  <script id="panel-view" type="application/json">__PANEL_VIEW__</script>
+__TAB_DATA__
   <script>
-__MAIN_JS__
-
-__DASHBOARD_JS__
-
-__METRICS_JS__
-
-__CONFIG_JS__
-
-__BUILD_JS__
-
-__LOGS_JS__
-
-__USERS_JS__
-
-__BACKUP_JS__
-
-__AUDIT_JS__
-
-__REVIEW_JS__
-
-__CRASH_JS__
-
-__PREBUILT_JS__
-
-__TITLES_JS__
-
-__POINTS_JS__
-
-__SCHEDULE_JS__
+__PAGE_JS__
   </script>
 </body>
 </html>

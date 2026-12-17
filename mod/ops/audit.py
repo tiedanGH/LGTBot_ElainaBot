@@ -15,11 +15,12 @@
   · **不提供任何清空 API / 端点**(防自毁审计);容量靠保留期到点清理,不限条数。
   · 结果要过一阵才知道的操作(引擎编译)先记 ``pending``,结果出来后 ``finish()`` 按 id 改写同一条;分批出结果的(同一时刻的多群订阅推送)也用它逐次改写同一条。
   · 成功 / 失败之外还有两种结果(``result``):几项里有成有败记 ``PARTIAL``,做成了但带警告记 ``WARN``;``ok`` 照旧表示是否全部做成,部分成功为假、警告为真。
-  · ``actor`` 记具体是谁操作的(子账号的账号名),主账号与指令、自动任务留空。
+  · ``actor`` 记具体是谁操作的(子账号的账号名),主账号与指令、自动任务留空;子账号经子账号入口操作时入口设上 ``ACTOR``,面板来源的记录自动改记成子账号来源。
 """
 
 from __future__ import annotations
 
+import contextvars
 import os
 import sqlite3
 import threading
@@ -50,6 +51,7 @@ SRC_PANEL = '面板'
 SRC_CMD = '指令'
 SRC_AUTO = '自动'
 SRC_API = 'API'      # 编译 API 等对其他插件开放的 HTTP 接口触发
+SRC_SUB = '子账号'   # 子账号在面板上的操作,actor 写是哪个账号
 # 面板筛选里来源的顺序,子账号排在这些后面
 SOURCES = (SRC_PANEL, SRC_CMD, SRC_API, SRC_AUTO)
 
@@ -98,6 +100,9 @@ CREATE TABLE IF NOT EXISTS audit (
 CREATE INDEX IF NOT EXISTS audit_ts ON audit (ts);
 """
 _COLUMNS = 'id, ts, cat, action, detail, ok, src, result, pending, actor'
+
+# 当前请求的子账号名,由子账号入口设置;不设时为空
+ACTOR: contextvars.ContextVar = contextvars.ContextVar('lgtbot_audit_actor', default='')
 
 # 同一进程内串行写;跨热重载的新旧模块各有一把锁,靠 SQLite 自己的文件锁与 busy 超时
 _lock = threading.Lock()
@@ -152,6 +157,8 @@ def record(cat: str, action: str, detail: str = '',
     ``pending`` 的记录面板显示「等待」,之后用 ``finish(id, …)`` 写入结果;``result`` 取 ``PARTIAL`` / ``WARN``,别的值不记;``actor`` 是子账号的账号名。
     """
     try:
+        if not actor and src == SRC_PANEL and ACTOR.get():
+            src, actor = SRC_SUB, ACTOR.get()
         now = int(time.time())
         rid = uuid.uuid4().hex
         row = (rid, now, str(cat), str(action), str(detail)[:DETAIL_MAX], int(bool(ok)), str(src),

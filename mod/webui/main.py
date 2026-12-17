@@ -9,18 +9,20 @@ LGTBot WebUI 入口 —— 注册「LGTBot 机器人」侧边栏页面并组装�
     子模块 update / 清理各缓存 / 引擎编译启停),通过 wrap ``web_pages.get_pages``
     从侧边栏列表过滤;前端用 ``fetch(apiUrl(key))`` 触发，响应是单 HTML 片段
     (``<div id="msg">`` / ``<pre id="result">``),JS 用 DOMParser 解析。
-  · 顶部标题栏右侧放页面设置、主题、计划重启与「重启 LGTBot」按钮(整页通用，不属于任一标签);页面设置只管顶部隐藏哪些标签,存 data/webui.json
-  · 面板标签:仪表盘(``page_dashboard``)/ 指标面板(``page_metrics``)/
+  · 顶部标题栏右侧放设置、主题、计划重启与「重启 LGTBot」按钮(整页通用，不属于任一标签);设置弹窗里主管理员管子账号、顶部隐藏哪些标签(存 data/webui.json)与管理日志
+  · 面板标签(``_TAB_BAR``):仪表盘(``page_dashboard``)/ 指标面板(``page_metrics``)/
     配置管理(``page_config``)/ 引擎编译(``page_build``)/ 数据备份
     (``page_backup``)/ 消息日志(``page_logs``)/ 操作审计(``page_audit``)/
     用户数据(``page_users``)/ 头衔系统(``page_titles``)/ 胜点商店(``page_points``)/ 定时任务(``page_schedule``);各自的 HTML / JS / 数据生成都委托给对应模块,
     本文件只做组装
+  · 子账号(``accounts``):每个面板路由与隐藏动作都在 ``_SUB_ROUTE_TABS`` / ``_actions()`` 里归到一个标签,子账号只能用有权限的标签的;不归任何标签的只有主管理员能用
 
 HTML / CSS / JS 在 ``templates/main/`` 的 ``main.html`` / ``main.css`` /
-``main.js`` 中;模板在 import 时一次性读入并缓存，插件热重载会随之自动重新读盘。
+``main.js`` / ``settings.*`` 中;模板在 import 时一次性读入并缓存，插件热重载会随之自动重新读盘。
 
 每次 HTTP 请求 ``_render_html()`` 跑一次，把所有标签的 HTML/JS 片段和数据
 JSON 都拼进同一份 HTML —— 这样无论用户当前在哪个标签上，刷新都能就地更新。
+子账号的面板只拼它有权限的标签,其余标签的数据不取,脚本里的接口路径改到 ``/sub/`` 入口下。
 
 设计注意点:
   · ``_LazyHtmlDict.get('html')`` 返回 truthy 占位而非真调 provider,避免框架
@@ -39,7 +41,6 @@ import base64
 import html
 import json
 import os
-import re
 
 from aiohttp import web
 
@@ -47,6 +48,7 @@ from core.plugin import web_pages
 from .. import boot, state as _plugin_state
 from ..ops import audit
 from ..stats import metrics
+from . import accounts
 from .api import at_all as at_all_api, build as build_api, message as message_api, restart as restart_api
 from .pages import (audit as page_audit, backup as page_backup, build as page_build,
                     config as page_config, crash as page_crash, dashboard as page_dashboard,
@@ -126,6 +128,8 @@ _DASH_DOWNLOAD_UPDATE_ROUTE  = '/api/ext/lgtbot/update/download'    # 免 git:�
 _PREBUILT_LIST_ROUTE  = '/api/ext/lgtbot/prebuilt/list'
 _BACKUP_CREATE_ROUTE  = '/api/ext/lgtbot/backup/create'
 _BUILD_REMOVE_ROUTE   = '/api/ext/lgtbot/build/remove'
+# 「编译指定目标 / 新游戏目标」先 POST {target} 写参数文件,再触发对应的隐藏动作
+_BUILD_TARGET_ROUTE   = '/api/ext/lgtbot/build/target'
 # 配置管理「游戏开关」:列表要起子进程读游戏信息,同样在工作线程里跑;保存是带 JSON 体的 POST
 _GAMES_LIST_ROUTE     = '/api/ext/lgtbot/games/list'
 _GAMES_SAVE_ROUTE     = '/api/ext/lgtbot/games/save'
@@ -229,8 +233,31 @@ _POINTS_ROUTES = (
     ('POST', _POINTS_PRODUCTS_ROUTE, page_points.products_handler),
     ('POST', _POINTS_BACKPACK_ROUTE, page_points.backpack_handler),
 )
-# 页面设置(右上角齿轮):保存顶部隐藏的标签
+# 设置弹窗(右上角齿轮):保存顶部隐藏的标签;子账号列表与增删改(GET / POST)、管理日志(GET)
 _SETTINGS_ROUTE = '/api/ext/lgtbot/settings'
+_ACCOUNTS_ROUTE      = '/api/ext/lgtbot/accounts'
+_ACCOUNTS_LOGS_ROUTE = '/api/ext/lgtbot/accounts/logs'
+# 子账号的全部请求:登录页与面板、账号自身、隐藏动作与转发到面板路由(免框架登录,凭子账号会话)
+_SUB_ROUTE = accounts.SUB_PREFIX + '*'
+
+# 子账号可用的面板路由,按所属标签;'restart' 归重启权限。不在这里的(页面设置、子账号管理、消息 API 的 Token 与模拟发送)只有主管理员能用
+_SUB_ROUTE_TABS = {route: tab for tab, routes in (
+    ('dashboard', (_BIND_BOT_ROUTE, _DASH_CHECK_UPDATE_ROUTE, _DASH_DO_UPDATE_ROUTE, _DASH_DO_UPDATE_FORCE_ROUTE, _DASH_UPDATE_SUBMODULE_ROUTE, _DASH_INIT_REPO_ROUTE, _DASH_DOWNLOAD_UPDATE_ROUTE)),
+    ('config', (_CONFIG_SAVE_ROUTE, _GAMES_LIST_ROUTE, _GAMES_SAVE_ROUTE)),
+    ('prebuilt', (_PREBUILT_LIST_ROUTE, _PREBUILT_DOWNLOAD_ROUTE, _PREBUILT_TESTMIRRORS_ROUTE, _PREBUILT_MIRROR_ROUTE, _PREBUILT_UPLOAD_ROUTE)),
+    ('build', (_BUILD_REMOVE_ROUTE, _BUILD_TARGET_ROUTE)),
+    ('titles', (_TITLES_LIST_ROUTE, _TITLES_LOOKUP_ROUTE, _TITLES_SEARCH_ROUTE, _TITLES_SAVE_ROUTE, _TITLES_DELETE_ROUTE, _TITLES_COLORS_ROUTE, _TITLES_CATEGORIES_ROUTE,
+                _TITLES_TITLE_ROUTE, _TITLES_TITLE_DELETE_ROUTE, _TITLES_GRANT_ROUTE, _TITLES_SETS_ROUTE, _TITLES_DRAW_ROUTE, _TITLES_LIBRARY_ROUTE)),
+    ('points', tuple(route for _m, route, _fn in _POINTS_ROUTES)),
+    ('schedule', tuple(route for _m, route, _fn in _SCHEDULE_ROUTES)),
+    ('backup', (_BACKUP_RESTORE_ROUTE, _BACKUP_DELETE_ROUTE, _BACKUP_DOWNLOAD_ROUTE, _BACKUP_CREATE_ROUTE)),
+    ('logs', (_LOGS_DATA_ROUTE,)),
+    ('crash', (_CRASH_VIEW_ROUTE, _CRASH_DOWNLOAD_ROUTE, _CRASH_DELETE_ROUTE, _CORE_DOWNLOAD_ROUTE, _CORE_DELETE_ROUTE)),
+    ('review', (_REVIEW_VERDICT_ROUTE, _REVIEW_SETTINGS_ROUTE)),
+    ('audit', (_AUDIT_LIST_ROUTE,)),
+    ('users', (_USERS_PAGE_ROUTE,)),
+    ('restart', (_PLANNED_RESTART_ROUTE, _RESTART_PANEL_ROUTE)),
+) for route in routes}
 
 # 所有「不该出现在侧边栏列表」的 key —— filter wrap 据此过滤
 _HIDDEN_KEYS = frozenset({
@@ -292,16 +319,83 @@ def _load(name: str) -> str:
 _MAIN_HTML = _load('main/main.html')
 _MAIN_CSS = _load('main/main.css')
 _MAIN_JS = _load('main/main.js')
+_SETTINGS_CSS = _load('main/settings.css')
+_SETTINGS_JS = _load('main/settings.js')
+_LOGIN_HTML = _load('main/login.html')
 # 图标 sprite —— 整页只内联一份,各处用 use 元素按 id 引用
 _ICON_SPRITE = _load('main/icons.svg')
+
+
+# ──────── 标签 ──────────────────────────────────────────────────────────
+
+# 标签栏,按显示顺序:(id, 名称, 图标, 角标)
+_TAB_BAR = (
+    ('dashboard', '仪表盘', 'i-dashboard', '<span class="tab-clean-badge" id="dash-clean-badge">清理</span>'),
+    ('metrics', '指标面板', 'i-metrics', ''),
+    ('config', '配置管理', 'i-config', ''),
+    ('prebuilt', '预编译部署', 'i-prebuilt', ''),
+    ('build', '引擎编译', 'i-build', ''),
+    ('titles', '头衔系统', 'i-title', ''),
+    ('points', '胜点商店', 'i-medal', ''),
+    ('schedule', '定时任务', 'i-clock', ''),
+    ('backup', '数据备份', 'i-backup', ''),
+    ('logs', '消息日志', 'i-logs', '<span class="tab-live-badge" id="live-badge">实时</span>'),
+    ('crash', '崩溃转储', 'i-crash', '<span class="tab-clean-badge" id="crash-clean-badge">清理</span>'),
+    ('review', '昵称审核', 'i-review', '<span class="tab-alert-badge" id="review-pending-badge"></span>'),
+    ('audit', '操作审计', 'i-audit', ''),
+    ('users', '用户数据', 'i-users', ''),
+)
+_TAB_IDS = tuple(t[0] for t in _TAB_BAR)
+_TAB_NAMES = tuple((t[0], t[1]) for t in _TAB_BAR)
+
+
+def _fill(text: str, **values) -> str:
+    """把 ``__KEY__`` 占位换成对应的值。"""
+    for key, value in values.items():
+        text = text.replace(f'__{key}__', value)
+    return text
+
+
+# 各标签的 (样式, 内容, 数据 script 的 id, 数据, 脚本),都是渲染时才调用的函数;样式与脚本按这里的顺序拼接
+_TAB_PARTS = {
+    'dashboard': (lambda: page_dashboard.TAB_CSS, lambda: page_dashboard.TAB_HTML, 'dashboard-data', lambda: page_dashboard.get_data(), lambda: page_dashboard.TAB_JS),
+    'metrics': (lambda: page_metrics.TAB_CSS, lambda: page_metrics.TAB_HTML, 'metrics-data', lambda: page_metrics.get_data(), lambda: page_metrics.TAB_JS),
+    'config': (lambda: page_config.TAB_CSS, lambda: page_config.render_tab_html(), 'config-data', lambda: page_config.get_data(), lambda: page_config.render_tab_js()),
+    'build': (lambda: page_build.TAB_CSS, lambda: page_build.TAB_HTML, 'build-data', lambda: page_build.get_data(),
+              lambda: _fill(page_build.TAB_JS, BUILD_TARGET_ROUTE=_BUILD_TARGET_ROUTE)),
+    'logs': (lambda: page_logs.TAB_CSS, lambda: page_logs.TAB_HTML, 'log-data', lambda: page_logs.get_data(),
+             lambda: _fill(page_logs.TAB_JS, LOGS_DATA_ROUTE=_LOGS_DATA_ROUTE, MSGAPI_ROUTE=_MSG_API_ROUTE, MSGAPI_SETTINGS_ROUTE=_MSG_API_SETTINGS_ROUTE,
+                           MSGAPI_SIMULATE_ROUTE=_MSG_API_SIMULATE_ROUTE)),
+    'users': (lambda: page_users.TAB_CSS, lambda: page_users.TAB_HTML, '', None, lambda: page_users.TAB_JS),
+    'backup': (lambda: page_backup.TAB_CSS, lambda: page_backup.TAB_HTML, 'backup-data', lambda: page_backup.get_data(), lambda: page_backup.TAB_JS),
+    'audit': (lambda: page_audit.TAB_CSS, lambda: page_audit.TAB_HTML, 'audit-data', lambda: page_audit.get_data(),
+              lambda: _fill(page_audit.TAB_JS, AUDIT_LIST_ROUTE=_AUDIT_LIST_ROUTE)),
+    'review': (lambda: page_review.TAB_CSS, lambda: page_review.TAB_HTML, 'review-data', lambda: page_review.get_data(),
+               lambda: _fill(page_review.TAB_JS, REVIEW_REFRESH_KEY=_REVIEW_REFRESH_KEY, REVIEW_TOGGLE_KEY=_REVIEW_TOGGLE_KEY, REVIEW_SCAN_START_KEY=_REVIEW_SCAN_START_KEY,
+                             REVIEW_SCAN_PAUSE_KEY=_REVIEW_SCAN_PAUSE_KEY, REVIEW_SCAN_RESET_KEY=_REVIEW_SCAN_RESET_KEY, REVIEW_VERDICT_ROUTE=_REVIEW_VERDICT_ROUTE,
+                             REVIEW_SETTINGS_ROUTE=_REVIEW_SETTINGS_ROUTE)),
+    'crash': (lambda: page_crash.TAB_CSS, lambda: page_crash.TAB_HTML, 'crash-data', lambda: page_crash.get_data(), lambda: page_crash.TAB_JS),
+    'prebuilt': (lambda: page_prebuilt.TAB_CSS, lambda: page_prebuilt.TAB_HTML, 'prebuilt-data', lambda: page_prebuilt.get_data(), lambda: page_prebuilt.TAB_JS),
+    'titles': (lambda: page_titles.TAB_CSS, lambda: page_titles.TAB_HTML, 'titles-data', lambda: page_titles.get_data(),
+               lambda: _fill(page_titles.TAB_JS, TITLES_LIST_ROUTE=_TITLES_LIST_ROUTE, TITLES_LOOKUP_ROUTE=_TITLES_LOOKUP_ROUTE, TITLES_SEARCH_ROUTE=_TITLES_SEARCH_ROUTE,
+                             TITLES_SAVE_ROUTE=_TITLES_SAVE_ROUTE, TITLES_DELETE_ROUTE=_TITLES_DELETE_ROUTE, TITLES_COLORS_ROUTE=_TITLES_COLORS_ROUTE,
+                             TITLES_CATEGORIES_ROUTE=_TITLES_CATEGORIES_ROUTE, TITLES_TITLE_ROUTE=_TITLES_TITLE_ROUTE, TITLES_TITLE_DELETE_ROUTE=_TITLES_TITLE_DELETE_ROUTE,
+                             TITLES_GRANT_ROUTE=_TITLES_GRANT_ROUTE, TITLES_SETS_ROUTE=_TITLES_SETS_ROUTE, TITLES_DRAW_ROUTE=_TITLES_DRAW_ROUTE,
+                             TITLES_LIBRARY_ROUTE=_TITLES_LIBRARY_ROUTE)),
+    'points': (lambda: page_points.TAB_CSS, lambda: page_points.TAB_HTML, 'points-data', lambda: page_points.get_data(),
+               lambda: _fill(page_points.TAB_JS, POINTS_LIST_ROUTE=_POINTS_LIST_ROUTE, POINTS_SEARCH_ROUTE=_POINTS_SEARCH_ROUTE, POINTS_CONFIG_ROUTE=_POINTS_CONFIG_ROUTE,
+                             POINTS_APPLY_ROUTE=_POINTS_APPLY_ROUTE, POINTS_PRODUCTS_ROUTE=_POINTS_PRODUCTS_ROUTE, POINTS_BACKPACK_ROUTE=_POINTS_BACKPACK_ROUTE)),
+    'schedule': (lambda: page_schedule.TAB_CSS, lambda: page_schedule.TAB_HTML, 'schedule-data', lambda: page_schedule.get_data(),
+                 lambda: _fill(page_schedule.TAB_JS, SCHEDULE_LIST_ROUTE=_SCHEDULE_LIST_ROUTE, SCHEDULE_SYSTEM_ROUTE=_SCHEDULE_SYSTEM_ROUTE,
+                               SCHEDULE_RUN_ROUTE=_SCHEDULE_RUN_ROUTE, SCHEDULE_SUB_ROUTE=_SCHEDULE_SUB_ROUTE, SCHEDULE_AT_ALL_ROUTE=_SCHEDULE_AT_ALL_ROUTE)),
+}
 
 
 # ──────── 页面设置(右上角齿轮) ─────────────────────────────────────────────
 # 只是页面显示偏好:存 data/webui.json 各设备共用,修改不记审计
 
 _SETTINGS_PATH = os.path.join(boot.DATA_DIR, 'webui.json')
-# 标签栏里的全部标签,按模板顺序;仪表盘不能隐藏
-_TAB_IDS = tuple(re.findall(r'<button class="tab[^"]*" data-tab="(\w+)"', _MAIN_HTML))
+# 仪表盘不能隐藏
 _HIDEABLE_TABS = frozenset(_TAB_IDS) - {'dashboard'}
 
 
@@ -352,108 +446,49 @@ def _logo_data_uri() -> str:
 _LOGO_DATA_URI = _logo_data_uri()
 
 
-def _render_html() -> str:
-    """每次访问页面调用，生成最新 HTML(含各标签的内容和数据)。框架在事件循环里同步调用这里,不能放慢查询:用户数据由标签自己经路由在线程池里取。"""
-    return (_MAIN_HTML
-            .replace('__ICON_SPRITE__', _ICON_SPRITE)
-            .replace('__LOGO_DATA_URI__', _LOGO_DATA_URI)
-            .replace('__MAIN_CSS__', _MAIN_CSS)
-            .replace('__DASHBOARD_CSS__', page_dashboard.TAB_CSS)
-            .replace('__METRICS_CSS__', page_metrics.TAB_CSS)
-            .replace('__CONFIG_CSS__', page_config.TAB_CSS)
-            .replace('__BUILD_CSS__', page_build.TAB_CSS)
-            .replace('__LOGS_CSS__', page_logs.TAB_CSS)
-            .replace('__USERS_CSS__', page_users.TAB_CSS)
-            .replace('__BACKUP_CSS__', page_backup.TAB_CSS)
-            .replace('__AUDIT_CSS__', page_audit.TAB_CSS)
-            .replace('__REVIEW_CSS__', page_review.TAB_CSS)
-            .replace('__CRASH_CSS__', page_crash.TAB_CSS)
-            .replace('__PREBUILT_CSS__', page_prebuilt.TAB_CSS)
-            .replace('__TITLES_CSS__', page_titles.TAB_CSS)
-            .replace('__POINTS_CSS__', page_points.TAB_CSS)
-            .replace('__SCHEDULE_CSS__', page_schedule.TAB_CSS)
-            .replace('__DASHBOARD_HTML__', page_dashboard.TAB_HTML)
-            .replace('__METRICS_HTML__', page_metrics.TAB_HTML)
-            .replace('__CONFIG_HTML__', page_config.render_tab_html())
-            .replace('__BUILD_HTML__', page_build.TAB_HTML)
-            .replace('__LOGS_HTML__', page_logs.TAB_HTML)
-            .replace('__USERS_HTML__', page_users.TAB_HTML)
-            .replace('__BACKUP_HTML__', page_backup.TAB_HTML)
-            .replace('__AUDIT_HTML__', page_audit.TAB_HTML)
-            .replace('__REVIEW_HTML__', page_review.TAB_HTML)
-            .replace('__CRASH_HTML__', page_crash.TAB_HTML)
-            .replace('__PREBUILT_HTML__', page_prebuilt.TAB_HTML)
-            .replace('__TITLES_HTML__', page_titles.TAB_HTML)
-            .replace('__POINTS_HTML__', page_points.TAB_HTML)
-            .replace('__SCHEDULE_HTML__', page_schedule.TAB_HTML)
-            .replace('__DASHBOARD_DATA__', page_dashboard.get_data())
-            .replace('__METRICS_DATA__', page_metrics.get_data())
-            .replace('__CONFIG_DATA__', page_config.get_data())
-            .replace('__BUILD_DATA__', page_build.get_data())
-            .replace('__LOG_DATA__', page_logs.get_data())
-            .replace('__BACKUP_DATA__', page_backup.get_data())
-            .replace('__AUDIT_DATA__', page_audit.get_data())
-            .replace('__REVIEW_DATA__', page_review.get_data())
-            .replace('__CRASH_DATA__', page_crash.get_data())
-            .replace('__PREBUILT_DATA__', page_prebuilt.get_data())
-            .replace('__TITLES_DATA__', page_titles.get_data())
-            .replace('__POINTS_DATA__', page_points.get_data())
-            .replace('__SCHEDULE_DATA__', page_schedule.get_data())
-            .replace('__MAIN_JS__', _MAIN_JS)
-            .replace('__DASHBOARD_JS__', page_dashboard.TAB_JS)
-            .replace('__METRICS_JS__', page_metrics.TAB_JS)
-            .replace('__CONFIG_JS__', page_config.render_tab_js())
-            .replace('__BUILD_JS__', page_build.TAB_JS)
-            .replace('__LOGS_JS__', page_logs.TAB_JS
-                     .replace('__LOGS_DATA_ROUTE__', _LOGS_DATA_ROUTE)
-                     .replace('__MSGAPI_ROUTE__', _MSG_API_ROUTE)
-                     .replace('__MSGAPI_SETTINGS_ROUTE__', _MSG_API_SETTINGS_ROUTE)
-                     .replace('__MSGAPI_SIMULATE_ROUTE__', _MSG_API_SIMULATE_ROUTE))
-            .replace('__USERS_JS__', page_users.TAB_JS)
-            .replace('__BACKUP_JS__', page_backup.TAB_JS)
-            .replace('__AUDIT_JS__', page_audit.TAB_JS.replace('__AUDIT_LIST_ROUTE__', _AUDIT_LIST_ROUTE))
-            .replace('__REVIEW_JS__', page_review.TAB_JS
-                     .replace('__REVIEW_REFRESH_KEY__', _REVIEW_REFRESH_KEY)
-                     .replace('__REVIEW_TOGGLE_KEY__', _REVIEW_TOGGLE_KEY)
-                     .replace('__REVIEW_SCAN_START_KEY__', _REVIEW_SCAN_START_KEY)
-                     .replace('__REVIEW_SCAN_PAUSE_KEY__', _REVIEW_SCAN_PAUSE_KEY)
-                     .replace('__REVIEW_SCAN_RESET_KEY__', _REVIEW_SCAN_RESET_KEY)
-                     .replace('__REVIEW_VERDICT_ROUTE__', _REVIEW_VERDICT_ROUTE)
-                     .replace('__REVIEW_SETTINGS_ROUTE__', _REVIEW_SETTINGS_ROUTE))
-            .replace('__CRASH_JS__', page_crash.TAB_JS)
-            .replace('__PREBUILT_JS__', page_prebuilt.TAB_JS)
-            .replace('__TITLES_JS__', page_titles.TAB_JS
-                     .replace('__TITLES_LIST_ROUTE__', _TITLES_LIST_ROUTE)
-                     .replace('__TITLES_LOOKUP_ROUTE__', _TITLES_LOOKUP_ROUTE)
-                     .replace('__TITLES_SEARCH_ROUTE__', _TITLES_SEARCH_ROUTE)
-                     .replace('__TITLES_SAVE_ROUTE__', _TITLES_SAVE_ROUTE)
-                     .replace('__TITLES_DELETE_ROUTE__', _TITLES_DELETE_ROUTE)
-                     .replace('__TITLES_COLORS_ROUTE__', _TITLES_COLORS_ROUTE)
-                     .replace('__TITLES_CATEGORIES_ROUTE__', _TITLES_CATEGORIES_ROUTE)
-                     .replace('__TITLES_TITLE_ROUTE__', _TITLES_TITLE_ROUTE)
-                     .replace('__TITLES_TITLE_DELETE_ROUTE__', _TITLES_TITLE_DELETE_ROUTE)
-                     .replace('__TITLES_GRANT_ROUTE__', _TITLES_GRANT_ROUTE)
-                     .replace('__TITLES_SETS_ROUTE__', _TITLES_SETS_ROUTE)
-                     .replace('__TITLES_DRAW_ROUTE__', _TITLES_DRAW_ROUTE)
-                     .replace('__TITLES_LIBRARY_ROUTE__', _TITLES_LIBRARY_ROUTE))
-            .replace('__POINTS_JS__', page_points.TAB_JS
-                     .replace('__POINTS_LIST_ROUTE__', _POINTS_LIST_ROUTE)
-                     .replace('__POINTS_SEARCH_ROUTE__', _POINTS_SEARCH_ROUTE)
-                     .replace('__POINTS_CONFIG_ROUTE__', _POINTS_CONFIG_ROUTE)
-                     .replace('__POINTS_APPLY_ROUTE__', _POINTS_APPLY_ROUTE)
-                     .replace('__POINTS_PRODUCTS_ROUTE__', _POINTS_PRODUCTS_ROUTE)
-                     .replace('__POINTS_BACKPACK_ROUTE__', _POINTS_BACKPACK_ROUTE))
-            .replace('__SCHEDULE_JS__', page_schedule.TAB_JS
-                     .replace('__SCHEDULE_LIST_ROUTE__', _SCHEDULE_LIST_ROUTE)
-                     .replace('__SCHEDULE_SYSTEM_ROUTE__', _SCHEDULE_SYSTEM_ROUTE)
-                     .replace('__SCHEDULE_RUN_ROUTE__', _SCHEDULE_RUN_ROUTE)
-                     .replace('__SCHEDULE_SUB_ROUTE__', _SCHEDULE_SUB_ROUTE)
-                     .replace('__SCHEDULE_AT_ALL_ROUTE__', _SCHEDULE_AT_ALL_ROUTE))
-            .replace('__PAGE_KEY__', PAGE_KEY)
-            .replace('__RESTART_ROUTE__', _RESTART_PANEL_ROUTE)
-            .replace('__PLANNED_ON__', '1' if _plugin_state.is_planned_restart() else '0')
-            .replace('__SETTINGS_ROUTE__', _SETTINGS_ROUTE)
-            .replace('__HIDDEN_TABS__', ','.join(_hidden_tabs())))
+# 主题存在浏览器里:主管理员默认跟随主框架面板;子账号用不了主框架,只有浅色 / 深色,默认浅色,另存一个键免得同一浏览器里互相影响
+_THEME_KEY, _SUB_THEME_KEY = 'lgtbot-page-theme', 'lgtbot-sub-theme'
+
+
+def _json_script(value) -> str:
+    """嵌进 script 标签的 JSON;转义 ``</`` 防止提前闭合。"""
+    return json.dumps(value, ensure_ascii=False).replace('</', '<\\/')
+
+
+def _render_html(acc: dict | None = None) -> str:
+    """每次访问页面调用，生成最新 HTML(含各标签的内容和数据)。框架在事件循环里同步调用这里,不能放慢查询:用户数据由标签自己经路由在线程池里取。
+
+    ``acc`` 是子账号(``accounts.session`` 的返回)时只拼它有权限的标签,其余标签的数据不取;脚本里的接口路径改到子账号入口下,没有重启权限时藏起两个重启按钮。
+    样式不含数据,各标签之间还互相借用(表单、徽标),所以总是全部拼上。
+    """
+    tabs = [t for t in _TAB_IDS if acc is None or t in acc['pages']]
+    first = tabs[0] if tabs else ''
+    parts = [(t, p) for t, p in _TAB_PARTS.items() if t in tabs]
+    buttons = '\n'.join(f'      <button class="tab{" active" if t == first else ""}" data-tab="{t}"><svg class="ui-icon tab-icon"><use href="#{icon}"/></svg>{name}{badge}</button>'
+                        for t, name, icon, badge in _TAB_BAR if t in tabs)
+    panes = '\n\n'.join(f'    <div id="tab-{t}" class="tab-pane{" active" if t == first else ""}">\n{_TAB_PARTS[t][1]()}\n    </div>' for t in tabs)
+    js = '\n\n'.join([
+        _fill(_MAIN_JS, PAGE_KEY=PAGE_KEY, RESTART_ROUTE=_RESTART_PANEL_ROUTE, PLANNED_ON='1' if _plugin_state.is_planned_restart() else '0',
+              THEME_KEY=_SUB_THEME_KEY if acc else _THEME_KEY),
+        _fill(_SETTINGS_JS, SETTINGS_ROUTE=_SETTINGS_ROUTE, ACCOUNTS_ROUTE=_ACCOUNTS_ROUTE, ACCOUNTS_LOGS_ROUTE=_ACCOUNTS_LOGS_ROUTE,
+              HIDDEN_TABS='' if acc else ','.join(_hidden_tabs())),
+    ] + [p[4]() for _t, p in parts])
+    view = None
+    if acc is not None:
+        # 模板里的接口路径都写成单引号字符串
+        js = js.replace("'/api/ext/lgtbot/", "'" + accounts.SUB_PREFIX).replace("'/api/web-pages/'", f"'{accounts.SUB_PREFIX}action/'")
+        view = {'name': acc['name'], 'restart': acc['restart']}
+    # 内容与数据放最后换:里面可能有玩家写的文字,不能再被后面的占位替换动到
+    return _fill(_MAIN_HTML, THEME_KEY=_SUB_THEME_KEY if acc else _THEME_KEY, THEME_DEFAULT='light' if acc else 'auto', ICON_SPRITE=_ICON_SPRITE,
+                 LOGO_DATA_URI=_LOGO_DATA_URI, MAIN_CSS=_MAIN_CSS, SETTINGS_CSS=_SETTINGS_CSS, TAB_CSS='\n\n'.join(p[0]() for p in _TAB_PARTS.values()),
+                 BODY_CLASS='sub-view' if acc else '', RESTART_HIDDEN=' hidden' if acc and not acc['restart'] else '',
+                 TAB_BUTTONS=buttons, PAGE_JS=_fill(js, SUB_BASE=accounts.SUB_PREFIX), TAB_PANES=panes, PANEL_VIEW=_json_script(view),
+                 TAB_DATA='\n'.join(f'  <script id="{p[2]}" type="application/json">{p[3]()}</script>' for _t, p in parts if p[2]))
+
+
+def _render_login() -> str:
+    """子账号登录页;链接的 ``?u=`` 预填账号。"""
+    return _fill(_LOGIN_HTML, THEME_KEY=_SUB_THEME_KEY, ICON_SPRITE=_ICON_SPRITE, LOGO_DATA_URI=_LOGO_DATA_URI, MAIN_CSS=_MAIN_CSS, SUB_BASE=accounts.SUB_PREFIX)
 
 
 # ──────── 重启 / 计划重启端点(面板按钮 GET) ───────────────────────────────
@@ -603,6 +638,52 @@ def _threaded(fn, with_reason: bool = False):
     return handler
 
 
+def _actions() -> tuple:
+    """隐藏动作:(key, provider, 所属标签);标签为 None 的只有主管理员能用。注册时现取 provider。"""
+    return (
+        # 仪表盘:清理缓存 + 进行中对局列表(只读,前端每几秒实时轮询)
+        (_DASH_CLEAR_AVATAR_KEY, page_dashboard.render_clear_avatar, 'dashboard'),
+        (_DASH_CLEAR_AVATAR_7D_KEY, page_dashboard.render_clear_avatar_7d, 'dashboard'),
+        (_DASH_CLEAR_GEN_KEY, page_dashboard.render_clear_gen, 'dashboard'),
+        (_DASH_CLEAR_GEN_7D_KEY, page_dashboard.render_clear_gen_7d, 'dashboard'),
+        (_DASH_CLEAR_MATCH_ALL_KEY, page_dashboard.render_clear_match_all, 'dashboard'),
+        (_DASH_CLEAR_MATCH_7D_KEY, page_dashboard.render_clear_match_7d, 'dashboard'),
+        (_DASH_MATCHES_KEY, page_dashboard.render_matches, 'dashboard'),
+        # 配置管理:插件配置热重载(key 沿用 dash 前缀,与 JS 侧一致)+ 紧急公告的开关翻转 / 清空已通知群
+        (_DASH_RELOAD_CONFIG_KEY, page_config.render_reload_config, 'config'),
+        (_URGENT_TOGGLE_KEY, page_config.render_urgent_toggle, 'config'),
+        (_URGENT_RESET_KEY, page_config.render_urgent_reset, 'config'),
+        # 引擎编译;编译 API 的 Token 也能调重启 API,只给主管理员
+        (_BUILD_FULL_KEY, page_build.render_build_full, 'build'),
+        (_BUILD_INCR_KEY, page_build.render_build_incr, 'build'),
+        (_BUILD_BRIDGE_KEY, page_build.render_build_bridge, 'build'),
+        (_BUILD_LIST_KEY, page_build.render_build_list, 'build'),
+        (_BUILD_CUSTOM_KEY, page_build.render_build_custom, 'build'),
+        (_BUILD_NEWTARGET_KEY, page_build.render_build_new_target, 'build'),
+        (_BUILD_KILL_KEY, page_build.render_build_kill, 'build'),
+        (_BUILD_CLEAN_KEY, page_build.render_build_clean, 'build'),
+        (_BUILD_LOG_KEY, page_build.render_build_log, 'build'),
+        (_BUILD_API_TOKEN_KEY, build_api.render_api_token, None),
+        # 数据备份列表(恢复 / 删除 / 下载要接 ?name=,走真路由)
+        (_BACKUP_LIST_KEY, page_backup.render_list, 'backup'),
+        # 昵称审核:总开关 + 批量扫描控制(单条处置走带 ?key= 的真路由)
+        (_REVIEW_REFRESH_KEY, page_review.render_refresh, 'review'),
+        (_REVIEW_TOGGLE_KEY, page_review.render_toggle, 'review'),
+        (_REVIEW_SCAN_START_KEY, page_review.render_scan_start, 'review'),
+        (_REVIEW_SCAN_PAUSE_KEY, page_review.render_scan_pause, 'review'),
+        (_REVIEW_SCAN_RESET_KEY, page_review.render_scan_reset, 'review'),
+        # 崩溃转储列表刷新(查看正文 / 下载走带 ?name= 的真路由)
+        (_CRASH_LIST_KEY, page_crash.render_list, 'crash'),
+        # 指标面板统一刷新:数据统计 + 运行指标 + 游戏数据
+        (_METRICS_REFRESH_KEY, page_metrics.render_refresh, 'metrics'),
+        # 预编译部署:进度轮询 / 取消下载 / 本地·预编译切换
+        (_PREBUILT_STATE_KEY, page_prebuilt.render_state, 'prebuilt'),
+        (_PREBUILT_CANCEL_KEY, page_prebuilt.render_cancel, 'prebuilt'),
+        (_PREBUILT_SWITCH_LOCAL_KEY, page_prebuilt.render_switch_local, 'prebuilt'),
+        (_PREBUILT_SWITCH_PREBUILT_KEY, page_prebuilt.render_switch_prebuilt, 'prebuilt'),
+    )
+
+
 def register():
     """在 ``web_pages._registry`` 中注册主页与所有 action 端点,并挂上带参的真路由。
 
@@ -621,62 +702,15 @@ def register():
     }
     web_pages._registry[PAGE_KEY] = _LazyHtmlDict(log_base, _render_html)
 
-
-    # Dashboard action 端点
-    _register_hidden_action(_DASH_CLEAR_AVATAR_KEY,      page_dashboard.render_clear_avatar)
-    _register_hidden_action(_DASH_CLEAR_AVATAR_7D_KEY,   page_dashboard.render_clear_avatar_7d)
-    _register_hidden_action(_DASH_CLEAR_GEN_KEY,         page_dashboard.render_clear_gen)
-    _register_hidden_action(_DASH_CLEAR_GEN_7D_KEY,      page_dashboard.render_clear_gen_7d)
-    _register_hidden_action(_DASH_CLEAR_MATCH_ALL_KEY,   page_dashboard.render_clear_match_all)
-    _register_hidden_action(_DASH_CLEAR_MATCH_7D_KEY,    page_dashboard.render_clear_match_7d)
-    # 插件配置热重载:key 沿用 dash 前缀(与 JS 侧一致),provider 在 page_config
-    _register_hidden_action(_DASH_RELOAD_CONFIG_KEY,     page_config.render_reload_config)
-    # 配置管理「紧急公告」的两个动作(开关翻转 / 清空已通知群)
-    _register_hidden_action(_URGENT_TOGGLE_KEY,          page_config.render_urgent_toggle)
-    _register_hidden_action(_URGENT_RESET_KEY,           page_config.render_urgent_reset)
-    # 进行中对局列表(只读,前端每几秒实时轮询)
-    _register_hidden_action(_DASH_MATCHES_KEY,           page_dashboard.render_matches)
-
-    # 引擎编译 action 端点
-    _register_hidden_action(_BUILD_FULL_KEY,    page_build.render_build_full)
-    _register_hidden_action(_BUILD_INCR_KEY,    page_build.render_build_incr)
-    _register_hidden_action(_BUILD_BRIDGE_KEY,  page_build.render_build_bridge)
-    _register_hidden_action(_BUILD_LIST_KEY,    page_build.render_build_list)
-    _register_hidden_action(_BUILD_CUSTOM_KEY,  page_build.render_build_custom)
-    _register_hidden_action(_BUILD_NEWTARGET_KEY, page_build.render_build_new_target)
-    _register_hidden_action(_BUILD_KILL_KEY,    page_build.render_build_kill)
-    _register_hidden_action(_BUILD_CLEAN_KEY,   page_build.render_build_clean)
-    _register_hidden_action(_BUILD_LOG_KEY,     page_build.render_build_log)
-    _register_hidden_action(_BUILD_API_TOKEN_KEY, build_api.render_api_token)
-
-    # 数据备份 action 端点
-    # · create / list:无参,沿用 _register_hidden_action 的 fragment 协议
-    # · restore / delete / download:要从 ?name= 拿参数,走 web_pages.register_route 真路由
-    _register_hidden_action(_BACKUP_LIST_KEY,   page_backup.render_list)
-
-    # 昵称审核 action 端点(总开关 + 批量扫描控制;单条处置走下方带 ?key= 的真路由)
-    _register_hidden_action(_REVIEW_REFRESH_KEY, page_review.render_refresh)
-    _register_hidden_action(_REVIEW_TOGGLE_KEY, page_review.render_toggle)
-    _register_hidden_action(_REVIEW_SCAN_START_KEY, page_review.render_scan_start)
-    _register_hidden_action(_REVIEW_SCAN_PAUSE_KEY, page_review.render_scan_pause)
-    _register_hidden_action(_REVIEW_SCAN_RESET_KEY, page_review.render_scan_reset)
-
-    # 崩溃转储 action 端点(只读刷新;查看正文 / 下载走下方带 ?name= 的真路由)
-    _register_hidden_action(_CRASH_LIST_KEY, page_crash.render_list)
-
-    # 指标面板 action 端点(统一刷新:数据统计 + 运行指标 + 游戏数据)
-    _register_hidden_action(_METRICS_REFRESH_KEY, page_metrics.render_refresh)
-
-    # 预编译部署 action 端点(远程列表 / 进度轮询 / 本地·预编译切换)
-    _register_hidden_action(_PREBUILT_STATE_KEY,           page_prebuilt.render_state)
-    _register_hidden_action(_PREBUILT_CANCEL_KEY,          page_prebuilt.render_cancel)
-    _register_hidden_action(_PREBUILT_SWITCH_LOCAL_KEY,    page_prebuilt.render_switch_local)
-    _register_hidden_action(_PREBUILT_SWITCH_PREBUILT_KEY, page_prebuilt.render_switch_prebuilt)
+    acts = _actions()
+    for key, provider, _tab in acts:
+        _register_hidden_action(key, provider)
 
     web_pages.register_route('GET', _BACKUP_RESTORE_ROUTE, page_backup.restore_handler, auth=True)
     web_pages.register_route('GET', _BACKUP_DELETE_ROUTE, page_backup.delete_handler, auth=True)
     web_pages.register_route('GET', _BACKUP_DOWNLOAD_ROUTE, page_backup.download_handler, auth=True)
     web_pages.register_route('GET', _BIND_BOT_ROUTE, page_dashboard.bind_bot_handler, auth=True)
+    web_pages.register_route('POST', _BUILD_TARGET_ROUTE, page_build.target_handler, auth=True)
     for route, fn in _THREADED_ROUTES:
         web_pages.register_route('GET', route, _threaded(fn, route in _UPDATE_REASON_ROUTES), auth=True)
     web_pages.register_route('GET', _PLANNED_RESTART_ROUTE, planned_restart_handler, auth=True)
@@ -727,6 +761,13 @@ def register():
     for method, route, fn in _SCHEDULE_ROUTES + _POINTS_ROUTES:
         web_pages.register_route(method, route, fn, auth=True)
     web_pages.register_route('POST', _SETTINGS_ROUTE, settings_handler, auth=True)
+    web_pages.register_route('GET', _ACCOUNTS_ROUTE, accounts.admin_list_handler, auth=True)
+    web_pages.register_route('POST', _ACCOUNTS_ROUTE, accounts.admin_post_handler, auth=True)
+    web_pages.register_route('GET', _ACCOUNTS_LOGS_ROUTE, accounts.admin_logs_handler, auth=True)
+    # 子账号入口免框架登录:handler 自验子账号会话,再按标签权限分发
+    web_pages.register_route('*', _SUB_ROUTE, accounts.sub_handler, auth=False)
+    accounts.setup(render=_render_html, login=_render_login, route_tabs=_SUB_ROUTE_TABS, action_tabs={k: t for k, _p, t in acts if t},
+                   actions={k: p for k, p, t in acts if t}, tabs=_TAB_NAMES)
 
     _ensure_get_pages_filters_hidden()
 
@@ -739,6 +780,7 @@ def unregister():
     web_pages.unregister_route('GET', _BACKUP_DELETE_ROUTE)
     web_pages.unregister_route('GET', _BACKUP_DOWNLOAD_ROUTE)
     web_pages.unregister_route('GET', _BIND_BOT_ROUTE)
+    web_pages.unregister_route('POST', _BUILD_TARGET_ROUTE)
     for route, _fn in _THREADED_ROUTES:
         web_pages.unregister_route('GET', route)
     web_pages.unregister_route('GET', _PLANNED_RESTART_ROUTE)
@@ -785,3 +827,7 @@ def unregister():
     for method, route, _fn in _SCHEDULE_ROUTES + _POINTS_ROUTES:
         web_pages.unregister_route(method, route)
     web_pages.unregister_route('POST', _SETTINGS_ROUTE)
+    web_pages.unregister_route('GET', _ACCOUNTS_ROUTE)
+    web_pages.unregister_route('POST', _ACCOUNTS_ROUTE)
+    web_pages.unregister_route('GET', _ACCOUNTS_LOGS_ROUTE)
+    web_pages.unregister_route('*', _SUB_ROUTE)

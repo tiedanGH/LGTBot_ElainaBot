@@ -7,7 +7,7 @@ const PLANNED_RESTART_ROUTE = '/api/ext/lgtbot/planned-restart';
 /* 服务端渲染时注入的「计划重启」当前状态(1=维护模式开启) */
 const PLANNED_RESTART_ON = '__PLANNED_ON__' === '1';
 const REFRESH_MS = 3000;
-const STORAGE_THEME = 'lgtbot-page-theme';
+const STORAGE_THEME = '__THEME_KEY__';
 /* 主框架面板的夜间模式开关(web/dist 里写的同源 localStorage 键) */
 const FRAMEWORK_DARK_KEY = 'elaina_dark';
 
@@ -18,6 +18,19 @@ const TOKEN_QS = (function () {
   return m ? ('?token=' + m[1]) : '';
 })();
 const apiUrl = (key) => '/api/web-pages/' + encodeURIComponent(key) + TOKEN_QS;
+
+/* 子账号视图为 {name, restart},主管理员为 null */
+const PANEL_VIEW = JSON.parse(document.getElementById('panel-view').textContent);
+if (PANEL_VIEW) {
+  /* 会话过期或被主管理员收回后接口一律 401 */
+  const rawFetch = window.fetch.bind(window);
+  window.fetch = async (...args) => {
+    const r = await rawFetch(...args);
+    if (r.status === 401) showBanner('登录已过期，请刷新页面重新登录', true);
+    return r;
+  };
+  try { sessionStorage.removeItem('lgtbot-sub-reload'); } catch (e) {}
+}
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c =>
@@ -42,15 +55,15 @@ function statusHtml(text, kind) {
 const OPENID_RE = /^[0-9A-Za-z]{32}$/;
 
 /* ──── 主题(顶部标题栏右侧的 #theme-toggle,整页通用)────
-   自动 → 浅色 → 深色三态循环,默认自动;「自动」跟随主框架面板的夜间模式。 */
-const THEME_MODES = ['auto', 'light', 'dark'];
+   自动 → 浅色 → 深色三态循环,默认自动;「自动」跟随主框架面板的夜间模式。子账号用不了主框架面板,只有浅色 / 深色,默认浅色。 */
+const THEME_MODES = PANEL_VIEW ? ['light', 'dark'] : ['auto', 'light', 'dark'];
 const THEME_ICON = {auto: '#i-theme-auto', light: '#i-theme-light', dark: '#i-theme-dark'};
 const THEME_TITLE = {
   auto: '主题：自动（跟随主面板）',
   light: '主题：浅色',
   dark: '主题：深色',
 };
-let themeMode = 'auto';
+let themeMode = THEME_MODES[0];
 
 function frameworkDark() {
   try { return localStorage.getItem(FRAMEWORK_DARK_KEY) === '1'; } catch (e) { return false; }
@@ -60,7 +73,7 @@ function resolveTheme(mode) {
   return frameworkDark() ? 'dark' : 'light';
 }
 function applyTheme(mode) {
-  themeMode = (THEME_MODES.indexOf(mode) >= 0) ? mode : 'auto';
+  themeMode = (THEME_MODES.indexOf(mode) >= 0) ? mode : THEME_MODES[0];
   document.documentElement.setAttribute('data-theme', resolveTheme(themeMode));
   const btn = document.getElementById('theme-toggle');
   if (btn) {
@@ -73,7 +86,7 @@ function applyTheme(mode) {
 function initTheme() {
   let saved = '';
   try { saved = localStorage.getItem(STORAGE_THEME) || ''; } catch (e) {}
-  applyTheme(saved || 'auto');       // 没存过 / 存了旧值 → 自动
+  applyTheme(saved || THEME_MODES[0]);       // 没存过 / 存了旧值 → 默认
 }
 document.getElementById('theme-toggle').addEventListener('click', () => {
   applyTheme(THEME_MODES[(THEME_MODES.indexOf(themeMode) + 1) % THEME_MODES.length]);
@@ -249,90 +262,6 @@ function renderKeepScroll(box, html, scrollSel) {
   const body = box.querySelector(scrollSel);
   if (body) body.scrollTop = top;
 }
-
-/* ──── 页面设置 ──── 顶部隐藏哪些标签,存在服务端各设备共用;仪表盘始终显示,修改不记审计 */
-const SETTINGS_ROUTE = '__SETTINGS_ROUTE__';
-let pageHiddenTabs = new Set('__HIDDEN_TABS__'.split(',').filter(Boolean));
-
-function applyHiddenTabs() {
-  document.querySelectorAll('.tabs .tab').forEach(btn => {
-    btn.hidden = btn.dataset.tab !== 'dashboard' && pageHiddenTabs.has(btn.dataset.tab);
-  });
-  /* 正在看的标签被隐藏时回到仪表盘 */
-  const active = document.querySelector('.tabs .tab.active');
-  if (active && active.hidden) document.querySelector('.tabs .tab[data-tab="dashboard"]').click();
-}
-
-/* 标签名不含「清理」「实时」等角标 */
-function tabLabel(btn) {
-  return [...btn.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join('').trim();
-}
-
-function settingsOpen() {
-  const items = [...document.querySelectorAll('.tabs .tab')].map(btn => {
-    const locked = btn.dataset.tab === 'dashboard';
-    const item = document.createElement('label');
-    item.className = 'settings-tab' + (locked ? ' locked' : '');
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.dataset.tab = btn.dataset.tab;
-    box.checked = locked || !pageHiddenTabs.has(btn.dataset.tab);
-    box.disabled = locked;
-    const icon = btn.querySelector('.tab-icon').cloneNode(true);
-    icon.setAttribute('class', 'ui-icon');
-    item.append(box, icon, tabLabel(btn));
-    return item;
-  });
-  document.getElementById('settings-tabs').replaceChildren(...items);
-  document.getElementById('settings-msg').innerHTML = '';
-  document.getElementById('settings-backdrop').hidden = false;
-}
-
-function settingsClose() {
-  document.getElementById('settings-backdrop').hidden = true;
-}
-
-async function settingsSave(btn) {
-  const hidden = [...document.querySelectorAll('#settings-tabs input:not(:checked)')].map(box => box.dataset.tab);
-  setBtnBusy(btn, '保存中……');
-  try {
-    const r = await fetch(SETTINGS_ROUTE + TOKEN_QS, {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({hidden_tabs: hidden}), cache: 'no-store',
-    });
-    const d = await r.json();
-    if (!d.success) throw new Error(d.message || '保存失败');
-    pageHiddenTabs = new Set(d.hidden_tabs);
-    applyHiddenTabs();
-    settingsClose();
-  } catch (err) {
-    const msg = document.getElementById('settings-msg');
-    msg.innerHTML = statusHtml(err.message, 'err');
-    msg.className = 'settings-msg dash-msg-err';
-  } finally {
-    clearBtnBusy(btn);
-  }
-}
-
-document.getElementById('settings-btn').addEventListener('click', settingsOpen);
-(function () {
-  const backdrop = document.getElementById('settings-backdrop');
-  backdrop.addEventListener('mousedown', ev => {
-    if (ev.target === backdrop) settingsClose();
-  });
-  backdrop.addEventListener('click', ev => {
-    const el = ev.target.closest('[data-act]');
-    if (!el || el.disabled) return;
-    if (el.dataset.act === 'settings-cancel') settingsClose();
-    else if (el.dataset.act === 'settings-save') settingsSave(el);
-  });
-  /* 公共确认框开着时 Esc 归它处理 */
-  document.addEventListener('keydown', ev => {
-    if (ev.key !== 'Escape' || backdrop.hidden) return;
-    if (!document.getElementById('dash-modal-backdrop').classList.contains('hidden')) return;
-    settingsClose();
-  });
-})();
-applyHiddenTabs();
 
 /* ──── 顶部全宽横幅(重启按钮反馈用)──── */
 function showBanner(msg, isWarning) {
@@ -591,7 +520,10 @@ window.addEventListener('DOMContentLoaded', () => {
   initTheme();
   applyPlannedRestartUI(PLANNED_RESTART_ON);
   _dashBindModalEvents();
-  logsLoadInline();
-  setInterval(logsRefresh, REFRESH_MS);
-  setInterval(dashMatchesRefresh, REFRESH_MS);
+  /* 子账号没有权限的标签不在页面上 */
+  if (typeof logsLoadInline === 'function') {
+    logsLoadInline();
+    setInterval(logsRefresh, REFRESH_MS);
+  }
+  if (typeof dashMatchesRefresh === 'function') setInterval(dashMatchesRefresh, REFRESH_MS);
 });

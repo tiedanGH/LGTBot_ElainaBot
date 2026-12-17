@@ -52,6 +52,7 @@ _persistent: dict = {
     'waiting_rooms': {},
     'nickname_review_queue': {},
     'nickname_review_flagged': set(),
+    'account_login_fails': {},
 }
 
 
@@ -117,6 +118,7 @@ def _clean_runtime_state():
     _persistent['waiting_rooms'].clear()
     _persistent['nickname_review_queue'].clear()
     _persistent['nickname_review_flagged'].clear()
+    _persistent['account_login_fails'].clear()
     # 按钮冷却记录是 dispatcher 的模块级 dict,不在 _persistent 里;清理来防止假用户会串进后面的用例
     _dispatcher = sys.modules.get('plugins.LGTBot_ElainaBot.mod.dispatcher')
     if _dispatcher is not None:

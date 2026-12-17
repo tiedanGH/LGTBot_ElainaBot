@@ -4,7 +4,7 @@
  *     已运行时间;running 时显示「终止编译」按钮
  *   · 启动 / 终止 / 删 build/ 都先弹 confirm(启动类显示完整命令)再发起请求
  *   · 自定义目标:前端 prompt + 严格白名单(同后端 _validate_target_name),
- *     合法后通过 framework /api/config-file/save 写参数文件,再调编译端点
+ *     合法后通过 BUILD_TARGET_ROUTE 写参数文件,再调编译端点
  *
  * 安全:
  *   · 前端白名单只是第一道闸:后端独立校验,且用 argv list-form Popen,改 JS 绕过也注入不了 shell。
@@ -25,13 +25,12 @@ const BUILD_KEYS = {
 };
 /* 删除 build/:服务端在工作线程里删(不卡 bot 收发),响应同样是 #result 片段 */
 const BUILD_REMOVE_ROUTE = '/api/ext/lgtbot/build/remove';
+const BUILD_TARGET_ROUTE = '__BUILD_TARGET_ROUTE__';
 
 /* 自定义目标名白名单(同后端):字母/数字/下划线/连字符,1-63 字符,
    首字符必须是字母或下划线 */
 const BUILD_TARGET_RE = /^[A-Za-z_][A-Za-z0-9_\-]{0,62}$/;
 
-/* 从 build-data 取来的配置参数文件绝对路径,自定义目标时 POST 用 */
-let buildParamsPath = '';
 /* 上次「编译指定目标」用的 target 名,作为下一次 prompt 的预填值 */
 let buildLastCustomTarget = '';
 let buildPollTimer = null;
@@ -147,7 +146,6 @@ function buildApplyState(state, logSegments, logSize) {
 function buildLoadInline() {
   try {
     const data = JSON.parse(document.getElementById('build-data').textContent);
-    buildParamsPath = data.params_path || '';
     buildLastCustomTarget = data.last_custom_target || '';
     buildApplyState(data.state || {}, data.log_segments || [], data.log_size || 0);
     if (data.state && data.state.running) buildStartPolling();
@@ -291,20 +289,12 @@ async function buildTargetFlow(key, cmdOf, makeConfirm) {
   const ok = await dashConfirm(makeConfirm(target, cmdOf(target)), {level: 'warn'});
   if (!ok) return;
 
-  /* 4. 写参数文件 —— framework /api/config-file/save 接受 plugins/ 下绝对路径 */
-  if (!buildParamsPath) {
-    await dashAlert('❌ 参数文件路径未注入，无法继续 (请刷新页面)', {level: 'danger'});
-    return;
-  }
+  /* 4. 写参数文件(后端再校验一次目标名) */
   try {
-    const r = await fetch('/api/config-file/save' + TOKEN_QS, {
+    const r = await fetch(BUILD_TARGET_ROUTE + TOKEN_QS, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        path: buildParamsPath,
-        content: JSON.stringify({target: target}),
-        format: 'json',
-      }),
+      body: JSON.stringify({target: target}),
     });
     const wj = await r.json();
     if (!wj.success) {

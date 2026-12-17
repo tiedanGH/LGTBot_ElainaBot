@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LGTBot 子账号登录</title>
+  <script>
+    (function () {
+      try {
+        document.documentElement.setAttribute('data-theme', localStorage.getItem('__THEME_KEY__') === 'dark' ? 'dark' : 'light');
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+__MAIN_CSS__
+
+/* ───── 子账号登录页 ───── */
+.login-wrap { flex: 1 1 auto; overflow-y: auto; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+.login-card {
+  width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 14px; padding: 26px 26px 22px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, .12);
+}
+.login-title { display: flex; align-items: center; gap: 9px; font-size: 18px; font-weight: 600; color: var(--accent); }
+.login-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-muted); }
+.login-field input {
+  padding: 8px 11px; font-size: 14px; color: var(--text); background: var(--panel-2);
+  border: 1px solid var(--border); border-radius: 6px;
+}
+.login-field input:focus { outline: none; border-color: var(--accent); background: var(--panel); }
+.login-msg { font-size: 12px; }
+.login-msg:empty { display: none; }
+.login-btn { padding: 9px 14px; font-size: 13px; }
+  </style>
+</head>
+<body>
+__ICON_SPRITE__
+
+  <div class="login-wrap">
+    <form id="login-form" class="login-card" autocomplete="on">
+      <div class="login-title"><img class="topbar-logo" src="__LOGO_DATA_URI__" alt="">LGTBot 机器人</div>
+      <label class="login-field">子账号<input id="login-name" name="username" maxlength="16" autocomplete="username" spellcheck="false" required></label>
+      <label class="login-field">密码<input id="login-password" name="password" type="password" maxlength="64" autocomplete="current-password" required></label>
+      <div id="login-msg" class="login-msg dash-msg-err"></div>
+      <button id="login-btn" class="dash-btn dash-btn-primary login-btn" type="submit"><svg class="ui-icon btn-icon"><use href="#i-key"/></svg><span class="btn-label">登录</span></button>
+    </form>
+  </div>
+
+  <script>
+    const SUB_BASE = '__SUB_BASE__';
+    const wanted = new URLSearchParams(location.search).get('u') || '';
+    const nameEl = document.getElementById('login-name');
+    const pwEl = document.getElementById('login-password');
+    nameEl.value = wanted;
+    (wanted ? pwEl : nameEl).focus();
+
+    /* 从别的网站点进来时浏览器不带会话 Cookie:已登录就重新打开一次 */
+    if (document.referrer && new URL(document.referrer).origin !== location.origin && !sessionStorage.getItem('lgtbot-sub-reload')) {
+      fetch(SUB_BASE + 'me', {cache: 'no-store'}).then(r => r.ok ? r.json() : null).then(d => {
+        if (!d || !d.success || (wanted && d.account.name !== wanted)) return;
+        sessionStorage.setItem('lgtbot-sub-reload', '1');
+        location.replace(location.href);
+      }).catch(() => {});
+    }
+
+    /* 失败提示:前面放失败图标,文字按纯文本放进去 */
+    function loginError(text) {
+      const msg = document.getElementById('login-msg');
+      msg.innerHTML = '<svg class="ui-icon btn-icon status-icon"><use href="#i-x-circle"/></svg>';
+      msg.append(text);
+    }
+
+    document.getElementById('login-form').addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const btn = document.getElementById('login-btn');
+      const msg = document.getElementById('login-msg');
+      msg.textContent = '';
+      btn.disabled = true;
+      try {
+        const r = await fetch(SUB_BASE + 'login', {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, cache: 'no-store',
+          body: JSON.stringify({name: nameEl.value.trim(), password: pwEl.value}),
+        });
+        const d = await r.json().catch(() => null);
+        if (d && d.success) {
+          try { sessionStorage.removeItem('lgtbot-sub-reload'); } catch (e) {}
+          const u = nameEl.value.trim();
+          location.replace(location.pathname + '?u=' + encodeURIComponent(u));
+          return;
+        }
+        loginError((d && d.message) || ('登录失败（HTTP ' + r.status + '）'));
+        pwEl.value = '';
+        pwEl.focus();
+      } catch (e) {
+        loginError('网络异常，请稍后再试');
+      }
+      btn.disabled = false;
+    });
+  </script>
+</body>
+</html>
