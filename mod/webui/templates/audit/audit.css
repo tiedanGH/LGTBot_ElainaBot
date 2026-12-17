@@ -2,7 +2,7 @@
    布局与数据备份 tab 同构:状态卡 grid + 记录表格 + 操作 toolbar;
    额外的类别筛选 chips(多选切换)与来源 / 结果徽标。 */
 
-/* ── 顶部 3 卡状态网格(条数 / 最早记录 / 文件大小) ── */
+/* ── 顶部 3 卡状态网格(条数 / 文件大小 / 最早记录) ── */
 .audit-status-grid {
   display: grid; gap: 12px;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -197,6 +197,8 @@ html[data-theme="dark"] .audit { --sub-src: #df8ddd; --sub-src-strong: #f8dcf7; 
 /* ── 移动端微调(来源列保留不隐藏,靠表格横向滚动) ── */
 @media (max-width: 600px) {
   .audit-status-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  /* 前两张对半,最早记录单独一行 */
+  .audit-status-card:nth-child(3) { grid-column: 1 / -1; }
   .audit-status-card { padding: 10px 12px; }
   .audit-status-value { font-size: 15px; }
   .audit-table { width: max-content; min-width: 100%; }

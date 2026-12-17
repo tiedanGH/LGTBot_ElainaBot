@@ -58,6 +58,8 @@
 .dash-update-row .dash-update-actions {
   display: inline-flex; gap: 6px; flex-wrap: wrap;
 }
+/* 按钮都藏起来时整块收起 */
+.dash-update-row .dash-update-actions:not(:has(> :not([style*="display: none"]):not([style*="display:none"]))) { display: none; }
 
 /* ── 缓存 grid ── */
 .dash-cache-grid {
