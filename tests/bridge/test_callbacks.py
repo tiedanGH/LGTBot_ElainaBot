@@ -207,7 +207,7 @@ async def test_dm_uses_its_own_ref_or_direct_push_before_borrowing(monkeypatch):
     assert quota._active_ref['g:G1'][0]['count'] == 0
 
 
-@pytest.mark.parametrize('code, global_pause', [(40054004, False), (40034024, True)])
+@pytest.mark.parametrize('code, global_pause', [(40054004, False), (40054013, False), (40034024, True)])
 async def test_refused_borrow_is_refunded_and_paused(monkeypatch, code, global_pause):
     """★ 借来的群引用被拒:退回群里的这次;非好友只停这个玩家,越权(机器人还不能借)全局暂停;这条私信不再重试。"""
     sender = _fake_sender()
@@ -1056,6 +1056,7 @@ def push_env(monkeypatch):
 
 
 def test_send_result_reads_only_an_explicit_failure():
+    assert callbacks._send_result((False, {'code': 11255, 'err_code': '40034100'}, {})) == (False, 40034100)
     assert callbacks._send_result(_err(40034100)) == (False, 40034100)
     assert callbacks._send_result((False, {'err_code': '40034128'}, {})) == (False, 40034128)
     assert callbacks._send_result((False, 'boom', {})) == (False, None)
