@@ -1,22 +1,23 @@
 /* ──── 设置弹窗(右上角齿轮)────
-   左侧分页:主管理员是子账号 / 页面设置 / 管理日志,子账号是账号信息 / 修改密码 / 账号日志与退出登录。
+   左侧分页:主管理员是子账号 / 公开页面 / 页面设置 / 管理日志,子账号是账号信息 / 修改密码 / 账号日志与退出登录。
    页面设置只管顶部隐藏哪些标签,存在服务端各设备共用;仪表盘始终显示,修改不记审计 */
 const SETTINGS_ROUTE = '__SETTINGS_ROUTE__';
 const ACCOUNTS_ROUTE = '__ACCOUNTS_ROUTE__';
 const ACCOUNTS_LOGS_ROUTE = '__ACCOUNTS_LOGS_ROUTE__';
+const PUBLIC_SETTINGS_ROUTE = '__PUBLIC_SETTINGS_ROUTE__';
 const SUB_BASE = '__SUB_BASE__';
 let pageHiddenTabs = new Set('__HIDDEN_TABS__'.split(',').filter(Boolean));
 
-/* 子账号没有修改密码权限时不给「修改密码」页 */
 const SETTINGS_PAGES = PANEL_VIEW
-  ? [['me', '账号信息', '#i-user']].concat(PANEL_VIEW.pw_change === false ? [] : [['password', '修改密码', '#i-key']], [['mylogs', '账号日志', '#i-file-text']])
-  : [['accounts', '子账号', '#i-users'], ['tabs', '页面设置', '#i-gear'], ['logs', '管理日志', '#i-file-text']];
+  ? [['me', '账号信息', '#i-user'], ['password', '修改密码', '#i-key'], ['mylogs', '账号日志', '#i-file-text']]
+  : [['accounts', '子账号', '#i-users'], ['public', '公开页面', '#i-globe'], ['tabs', '页面设置', '#i-gear'], ['logs', '管理日志', '#i-file-text']];
 /* 管理日志各类型的配色 */
-const SETTINGS_KIND_CLASS = {login: 'ok', login_fail: 'err', logout: 'muted', password: 'warn', reset: 'warn', create: 'accent', update: 'accent', delete: 'err'};
+const SETTINGS_KIND_CLASS = {login: 'ok', login_fail: 'err', logout: 'muted', password: 'warn', reset: 'warn', create: 'accent', update: 'accent', delete: 'err', public: 'warn'};
 
 let settingsCurrent = '';
 let settingsAcc = null;       /* 主管理员:子账号列表回包 */
 let settingsMe = null;        /* 子账号:账号信息回包 */
+let settingsPub = null;       /* 主管理员:公开页面回包 */
 let settingsEditing = null;   /* 正在编辑的子账号,'' 为新建 */
 let settingsCred = null;      /* 刚创建 / 重置的 {name, password, created},只显示这一次 */
 let settingsLogTimer = 0;
@@ -122,13 +123,12 @@ function settingsPermClass(d, tab) {
   return d.critical.includes(tab) ? ' crit' : d.risky.includes(tab) ? ' risk' : d.readonly.includes(tab) ? ' safe' : '';
 }
 
-/* a 是账号(pages / restart / pw_change) */
+/* a 是账号(pages / restart) */
 function settingsChips(a, d) {
   const names = Object.fromEntries(d.tabs);
   return a.pages.map(t => '<span class="acc-chip' + settingsPermClass(d, t) + '"><svg class="ui-icon"><use href="' + escapeHtml(settingsTabIcon(t)) + '"/></svg>' +
     escapeHtml(names[t] || t) + '</span>').join('') +
-    (a.restart ? '<span class="acc-chip risk"><svg class="ui-icon"><use href="#i-restart"/></svg>重启</span>' : '') +
-    (a.pw_change !== false ? '<span class="acc-chip"><svg class="ui-icon"><use href="#i-key"/></svg>修改密码</span>' : '');
+    (a.restart ? '<span class="acc-chip risk"><svg class="ui-icon"><use href="#i-restart"/></svg>重启</span>' : '');
 }
 
 /* 分批加载的日志列表:列表滚到底部附近时接着取下一批,按 seq 去重,接着取却没有新记录(超过末页)时到此为止。
@@ -210,6 +210,7 @@ function settingsShow(page) {
   /* 日志页:标题与筛选固定,只有列表滚动 */
   box.classList.toggle('settings-page-split', page === 'logs' || page === 'mylogs');
   if (page === 'accounts') settingsLoadAccounts();
+  else if (page === 'public') settingsLoadPublic();
   else if (page === 'tabs') settingsRenderTabs();
   else if (page === 'logs') settingsRenderLogs();
   else settingsLoadMe();
@@ -254,10 +255,8 @@ function settingsEditor(a) {
     (a ? '<div class="acc-card-head"><span class="acc-name">' + escapeHtml(a.name) + '</span></div>'
        : '<label class="settings-field"><span>账号</span><input id="acc-new-name" class="settings-input" maxlength="16" autocomplete="off" spellcheck="false" placeholder="2–16 位字母、数字、下划线、连字符或汉字"></label>') +
     '<div class="settings-tabs">' + picks + '</div>' +
-    '<div class="acc-extra-picks"><label class="settings-tab risk" title="高风险权限"><input type="checkbox" data-restart' + (a && a.restart ? ' checked' : '') +
+    '<label class="settings-tab acc-restart-pick risk" title="高风险权限"><input type="checkbox" data-restart' + (a && a.restart ? ' checked' : '') +
     '><svg class="ui-icon"><use href="#i-restart"/></svg>重启权限：可操作机器人「重启」与「计划重启」</label>' +
-    '<label class="settings-tab"><input type="checkbox" data-pwchange' + (!a || a.pw_change !== false ? ' checked' : '') +
-    '><svg class="ui-icon"><use href="#i-key"/></svg>修改密码：可自行修改登录密码</label></div>' +
     '<div class="settings-page-foot"><span id="acc-msg" class="settings-msg"></span>' + settingsBtn('acc-cancel', '#i-x', '取消') +
     (a ? settingsBtn('acc-save', '#i-save', '保存', 'dash-btn-primary') : settingsBtn('acc-create', '#i-plus', '创建', 'dash-btn-primary')) + '</div></div>';
 }
@@ -302,7 +301,6 @@ async function settingsSubmitEditor(btn, op) {
   const form = btn.closest('.acc-editor');
   const pages = [...form.querySelectorAll('input[data-pick]:checked')].map(b => b.dataset.pick);
   const restart = form.querySelector('input[data-restart]').checked;
-  const pwChange = form.querySelector('input[data-pwchange]').checked;
   const name = op === 'create' ? document.getElementById('acc-new-name').value.trim() : form.dataset.name;
   if (!name) return settingsMsg('acc-msg', '请填写账号', 'err');
   if (!pages.length) return settingsMsg('acc-msg', '请至少选择一个可访问的页面', 'err');
@@ -317,7 +315,7 @@ async function settingsSubmitEditor(btn, op) {
   }
   setBtnBusy(btn, op === 'create' ? '创建中……' : '保存中……');
   try {
-    const d = await settingsAccountPost({op, name, pages, restart, pw_change: pwChange});
+    const d = await settingsAccountPost({op, name, pages, restart});
     settingsEditing = null;
     settingsCred = op === 'create' ? {name, password: d.password, created: true} : null;
     settingsRenderAccounts();
@@ -351,6 +349,48 @@ async function settingsDeleteAccount(name) {
     settingsRenderAccounts();
   } catch (err) {
     await dashAlert('删除失败：' + err.message, {level: 'danger'});
+  }
+}
+
+/* ──── 主管理员:公开页面 ──── */
+async function settingsLoadPublic() {
+  if (!settingsPub) settingsPaint(settingsEmpty('加载中……'));
+  try {
+    settingsPub = await settingsFetch(settingsUrl(PUBLIC_SETTINGS_ROUTE));
+  } catch (err) {
+    if (settingsCurrent === 'public') settingsPaint(settingsEmpty(err.message, 'err'));
+    return;
+  }
+  if (settingsCurrent === 'public') settingsRenderPublic();
+}
+
+function settingsPublicLink() {
+  return location.origin + settingsPub.path;
+}
+
+function settingsRenderPublic() {
+  const d = settingsPub, names = Object.fromEntries(d.tabs);
+  const chips = d.pages.map(t => '<span class="acc-chip safe"><svg class="ui-icon"><use href="' + escapeHtml(settingsTabIcon(t)) + '"/></svg>' + escapeHtml(names[t] || t) + '</span>').join('');
+  settingsPaint('<div class="settings-label">公开页面</div><p class="settings-hint">开启后，游客打开公开链接即可免登录查看下列页面</p>' +
+    '<div class="pub-switch"><input type="checkbox" class="pcfg-switch" id="pub-enabled"' + (d.enabled ? ' checked' : '') + '><label for="pub-enabled">开启公开页面</label>' +
+    '<span class="pub-state' + (d.enabled ? '' : ' off') + '">' + (d.enabled ? '已开启' : '未开启') + '</span><span id="pub-msg" class="settings-msg"></span></div>' +
+    '<div class="me-grid">' +
+    '<span class="me-k">公开链接</span><span class="me-v pub-link"><code class="acc-cred-v">' + escapeHtml(settingsPublicLink()) + '</code>' +
+    settingsBtn('pub-copy', '#i-clipboard', '复制链接') + settingsBtn('pub-open', '#i-globe', '打开') + '</span>' +
+    '<span class="me-k">开放页面</span><span class="me-v acc-chips">' + chips + '</span>' +
+    '<span class="me-k">访问限制</span><span class="me-v">同一 IP 每分钟最多访问 ' + escapeHtml(String(d.limit)) + ' 次，页面数据缓存 ' + escapeHtml(String(d.cache)) + ' 秒</span></div>');
+}
+
+/* 开关立即生效;失败时拨回原状 */
+async function settingsSetPublic(box) {
+  box.disabled = true;
+  try {
+    settingsPub = await settingsFetch(settingsUrl(PUBLIC_SETTINGS_ROUTE), {enabled: box.checked});
+    if (settingsCurrent === 'public') settingsRenderPublic();
+  } catch (err) {
+    box.checked = !box.checked;
+    box.disabled = false;
+    settingsMsg('pub-msg', err.message, 'err');
   }
 }
 
@@ -509,6 +549,8 @@ function settingsAct(act, el) {
   else if (act === 'pw-save') settingsSavePassword(el);
   else if (act === 'copy') settingsCopyBtn(el, el.dataset.copy);
   else if (act === 'acc-copy-link') settingsCopyBtn(el, settingsLink(name));
+  else if (act === 'pub-copy') settingsCopyBtn(el, settingsPublicLink());
+  else if (act === 'pub-open') window.open(settingsPublicLink(), '_blank', 'noopener');
   else if (act === 'cred-close') { settingsCred = null; settingsRenderAccounts(); }
   else if (act === 'acc-new') { settingsEditing = ''; settingsCred = null; settingsRenderAccounts(); }
   else if (act === 'acc-edit') { settingsEditing = name; settingsRenderAccounts(); }
@@ -549,6 +591,7 @@ document.getElementById('settings-btn').addEventListener('click', settingsOpen);
   });
   backdrop.addEventListener('change', ev => {
     if (ev.target.id === 'mlog-account' || ev.target.id === 'mlog-kind') settingsLoadLogs();
+    else if (ev.target.id === 'pub-enabled') settingsSetPublic(ev.target);
   });
   /* 公共确认框开着时 Esc 归它处理 */
   document.addEventListener('keydown', ev => {

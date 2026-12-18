@@ -1,14 +1,16 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""面板子账号 —— 账号、登录会话与管理日志,以及子账号入口 ``/api/ext/lgtbot/sub/*``。
+"""面板子账号与公开页面 —— 账号、登录会话与管理日志,子账号入口 ``/api/ext/lgtbot/sub/*``,以及游客免登录的公开页面入口 ``/api/ext/lgtbot/public/*``。
 
 数据在 ``data/accounts/``:
-  · ``accounts.json`` 子账号 ``{账号: {pw, pages, restart, pw_change, created, seen, seen_ip}}``,``pw`` 是加盐的 PBKDF2 摘要,``pw_change`` 能否自己改密码(没有这个键算能),``seen`` / ``seen_ip`` 上次在线(打开或刷新面板、登录)的时刻与 IP
+  · ``accounts.json`` 子账号 ``{账号: {pw, pages, restart, created, seen, seen_ip}}``,``pw`` 是加盐的 PBKDF2 摘要,``seen`` / ``seen_ip`` 上次在线(打开或刷新面板、登录)的时刻与 IP
   · ``sessions.json`` 登录会话 ``{令牌摘要: {name, created, expires, ip, tag}}``;只存令牌的 SHA-256,``tag`` 取自密码摘要,密码一改旧会话就失效
-  · ``logs.db`` 管理日志(SQLite,保留一年):子账号自己的登录、退出、改密码记在它名下,主管理员的操作记在「主管理员」名下并写明对象
+  · ``public.json`` 公开页面开关 ``{enabled}``
+  · ``logs.db`` 管理日志(SQLite,保留一年):子账号自己的登录、退出、改密码记在它名下,主管理员的操作(含开关公开页面)记在「主管理员」名下并写明对象
 
 主管理员在主框架面板里管理子账号(走框架会话鉴权的路由);子账号凭账号密码登录,会话 7 天内有访问就续期、登录满 30 天必须重新登录,同一 IP 一天内输错 5 次封 12 小时。
 子账号的请求一律走 ``/sub/`` 入口:按 ``webui.main`` 交来的路由 / 隐藏动作 → 标签对照逐个核对权限,对照里没有的一律拒绝;转发给原来的 handler 时设上 ``audit.ACTOR``,面板操作记成子账号来源。
+公开页面只开放 ``PUBLIC_PAGES`` 里的标签,只认页面与这些标签的隐藏动作;同一 IP 一分钟最多 20 次请求,页面与动作结果缓存一分钟,访客再多也只取一次数据。
 """
 
 from __future__ import annotations
@@ -17,6 +19,8 @@ import asyncio
 import copy
 import hashlib
 import hmac
+import html
+import json
 import os
 import re
 import secrets
@@ -38,9 +42,10 @@ from ..users.titles import _JsonFile
 log = get_logger(PLUGIN, 'LGTBot')
 
 ADMIN = '主管理员'
-# 只读的三个页面,新建时默认勾上,面板里标蓝
-READONLY_PAGES = ('metrics', 'audit', 'users')
-DEFAULT_PAGES = READONLY_PAGES
+# 新建时默认勾上的三个只读页面
+DEFAULT_PAGES = ('metrics', 'audit', 'users')
+# 只读页面,面板里标蓝;消息日志含聊天内容,不默认勾上
+READONLY_PAGES = DEFAULT_PAGES + ('logs',)
 # 能更新桥接层代码、换绑机器人、改插件与引擎配置(含管理员名单)的标签,面板里标红
 CRITICAL_PAGES = ('dashboard', 'config')
 # 能改动服务器上的程序或数据、能放行违规昵称的标签,面板里标黄
@@ -57,15 +62,20 @@ RETENTION_DAYS = 365
 PAGE_SIZE = 50
 # 登录失败:同一 IP 一天内输错 5 次封 12 小时
 FAIL_WINDOW, MAX_FAILS, BAN_S = 86400, 5, 43200
+# 公开页面能开放的标签
+PUBLIC_PAGES = ('metrics',)
+# 公开页面:同一 IP 一分钟最多 20 次请求,页面与动作结果缓存一分钟
+PUBLIC_WINDOW, PUBLIC_MAX, PUBLIC_CACHE_S = 60, 20, 60
 PW_MIN, PW_MAX = 8, 64
 NAME_RE = re.compile(r'^[A-Za-z0-9_\-\u4e00-\u9fff]{2,16}$')
 KINDS = {'login': '登录成功', 'login_fail': '登录失败', 'logout': '退出登录', 'password': '修改密码',
-         'create': '创建账号', 'update': '修改权限', 'reset': '重置密码', 'delete': '删除账号'}
+         'create': '创建账号', 'update': '修改权限', 'reset': '重置密码', 'delete': '删除账号', 'public': '公开页面'}
 _ITERATIONS = 200_000
 # 账号不存在时也算一遍摘要,响应时间不暴露账号是否存在
 _DUMMY = f'pbkdf2_sha256${_ITERATIONS}${"0" * 32}${"0" * 64}'
 
 SUB_PREFIX = '/api/ext/lgtbot/sub/'
+PUBLIC_PREFIX = '/api/ext/lgtbot/public/'
 _ROUTE_PREFIX = '/api/ext/lgtbot/'
 # 同一主机上多个实例各用各的 Cookie
 COOKIE = 'lgtbot_sub_' + hashlib.sha256(boot.DATA_DIR.encode('utf-8')).hexdigest()[:8]
@@ -74,12 +84,17 @@ _DIR = os.path.join(boot.DATA_DIR, 'accounts')
 _accounts = _JsonFile(os.path.join(_DIR, 'accounts.json'), dict)
 _sessions = _JsonFile(os.path.join(_DIR, 'sessions.json'), dict)
 _LOG_PATH = os.path.join(_DIR, 'logs.db')
+_public = _JsonFile(os.path.join(_DIR, 'public.json'), dict)
 _lock = threading.Lock()
-# 登录失败记录 {IP: {times, until}}:挂在持久容器上,热重载后封禁照样有效
+# 登录失败记录 {IP: {times, until}} 与公开页面的请求记录 {IP: [时刻]}:挂在持久容器上,热重载后封禁与限流照样有效
 _FAILS = boot._get_persistent()['account_login_fails']
+_PUBLIC_HITS = boot._get_persistent()['public_hits']
+# 公开页面的页面与动作结果 {key: (过期时刻, 文本)};请求记录上次清理的时刻
+_public_cache: dict = {}
+_public_swept = 0.0
 
-# webui.main 注册时交来:渲染面板与登录页、路由 / 隐藏动作 → 标签、隐藏动作的 provider、全部标签 (id, 名称)
-_wiring = {'render': None, 'login': None, 'route_tabs': {}, 'action_tabs': {}, 'actions': {}, 'tabs': ()}
+# webui.main 注册时交来:渲染面板、登录页、公开页面与提示页,路由 / 隐藏动作 → 标签,隐藏动作的 provider(公开页面另有一份公开版),全部标签 (id, 名称)
+_wiring = {'render': None, 'login': None, 'public': None, 'notice': None, 'route_tabs': {}, 'action_tabs': {}, 'actions': {}, 'public_actions': {}, 'tabs': ()}
 
 
 def setup(**kw) -> None:
@@ -123,18 +138,15 @@ def _clean_pages(pages) -> list | None:
     return out or None
 
 
-def _perm(pages, restart, pw_change=True) -> list:
-    """权限列表:可访问的标签,有重启权限时加 ``restart``,能改密码时加 ``password``。"""
-    return list(pages) + (['restart'] if restart else []) + (['password'] if pw_change else [])
+def _perm(pages, restart) -> list:
+    """权限列表:可访问的标签,有重启权限时末尾加 ``restart``。"""
+    return list(pages) + (['restart'] if restart else [])
 
 
 def _perm_text(perm) -> str:
-    names = dict(_wiring['tabs'], restart='重启', password='修改密码')
-    return '、'.join(names.get(p, p) for p in perm)
-
-
-def _pw_change(a: dict) -> bool:
-    return bool(a.get('pw_change', True))
+    """权限的中文名;认不出的(已不存在的标签或权限)不列。"""
+    names = dict(_wiring['tabs'], restart='重启')
+    return '、'.join(names[p] for p in perm if p in names)
 
 
 # ──────── 管理日志(SQLite) ────────────────────────────────────────────────
@@ -285,13 +297,13 @@ def list_accounts() -> list:
             # 还没记过上次在线的账号取最近一次登录;同名账号删掉重建后,旧账号的登录不算
             seen = {'ts': a['seen'], 'ip': a.get('seen_ip', '')} if a.get('seen') else (
                 last.get(name) if last.get(name, {}).get('ts', 0) >= a.get('created', 0) else None)
-            out.append({'name': name, 'pages': list(a.get('pages', [])), 'restart': bool(a.get('restart')), 'pw_change': _pw_change(a),
-                        'created': a.get('created', 0), 'last_seen': seen, 'online': online})
+            out.append({'name': name, 'pages': list(a.get('pages', [])), 'restart': bool(a.get('restart')), 'created': a.get('created', 0),
+                        'last_seen': seen, 'online': online})
     return out
 
 
-def create(name, pages=None, restart: bool = False, ip: str = '', pw_change: bool = True) -> tuple[str, str]:
-    """新建子账号,密码随机生成;返回 ``(密码, '')``,不合法时 ``('', 原因)``。``pages`` 不给时用默认的三个只读页面,默认能自己改密码。"""
+def create(name, pages=None, restart: bool = False, ip: str = '') -> tuple[str, str]:
+    """新建子账号,密码随机生成;返回 ``(密码, '')``,不合法时 ``('', 原因)``。``pages`` 不给时用默认的三个只读页面。"""
     name = name.strip() if isinstance(name, str) else ''
     if not NAME_RE.match(name) or name == ADMIN:
         return '', '账号应为 2–16 位字母、数字、下划线、连字符或汉字'
@@ -306,15 +318,15 @@ def create(name, pages=None, restart: bool = False, ip: str = '', pw_change: boo
             return '', '账号已存在'
         if len(accs) >= ACCOUNTS_MAX:
             return '', f'子账号最多 {ACCOUNTS_MAX} 个'
-        accs[name] = {'pw': pw, 'pages': pages, 'restart': bool(restart), 'pw_change': bool(pw_change), 'created': int(_now())}
+        accs[name] = {'pw': pw, 'pages': pages, 'restart': bool(restart), 'created': int(_now())}
         _accounts.save(accs)
-    perm = _perm(pages, restart, pw_change)
+    perm = _perm(pages, restart)
     _log(ADMIN, 'create', ip, _perm_text(perm), name, perm)
     return password, ''
 
 
-def update(name: str, pages, restart: bool, ip: str = '', pw_change: bool | None = None) -> str:
-    """修改可访问的页面、重启权限与修改密码权限(``pw_change`` 为 None 时不变),立即生效;没有变化时不记日志。返回不合法的原因或 ``''``。"""
+def update(name: str, pages, restart: bool, ip: str = '') -> str:
+    """修改可访问的页面与重启权限,立即生效;没有变化时不记日志。返回不合法的原因或 ``''``。"""
     pages = _clean_pages(pages)
     if not pages:
         return '请至少选择一个可访问的页面'
@@ -323,11 +335,10 @@ def update(name: str, pages, restart: bool, ip: str = '', pw_change: bool | None
         a = accs.get(name)
         if not a:
             return '账号不存在'
-        pw_change = _pw_change(a) if pw_change is None else bool(pw_change)
-        old, new = _perm(a.get('pages', []), a.get('restart'), _pw_change(a)), _perm(pages, restart, pw_change)
+        old, new = _perm(a.get('pages', []), a.get('restart')), _perm(pages, restart)
         if old == new:
             return ''
-        a['pages'], a['restart'], a['pw_change'] = pages, bool(restart), pw_change
+        a['pages'], a['restart'] = pages, bool(restart)
         _accounts.save(accs)
     _log(ADMIN, 'update', ip, _perm_text(new), name, new)
     return ''
@@ -421,7 +432,7 @@ def login(name, password, ip: str) -> tuple[str, str]:
 
 
 def session(token: str) -> dict | None:
-    """会话令牌对应的子账号 ``{name, pages, restart, pw_change, created}``;过期、账号已删或密码已改时返回 None。有效时顺延 7 天,最晚到登录满 30 天。"""
+    """会话令牌对应的子账号 ``{name, pages, restart, created}``;过期、账号已删或密码已改时返回 None。有效时顺延 7 天,最晚到登录满 30 天。"""
     if not token:
         return None
     key, now = _key(token), _now()
@@ -434,7 +445,7 @@ def session(token: str) -> dict | None:
         deadline = int(min(now + IDLE_DAYS * 86400, s.get('created', 0) + MAX_DAYS * 86400))
         if deadline - s.get('expires', 0) >= _TOUCH_S:
             _sessions.save(dict(sess, **{key: dict(s, expires=deadline)}))
-    return {'name': s['name'], 'pages': list(a.get('pages', [])), 'restart': bool(a.get('restart')), 'pw_change': _pw_change(a), 'created': a.get('created', 0)}
+    return {'name': s['name'], 'pages': list(a.get('pages', [])), 'restart': bool(a.get('restart')), 'created': a.get('created', 0)}
 
 
 def logout(token: str, ip: str = '') -> None:
@@ -448,12 +459,10 @@ def logout(token: str, ip: str = '') -> None:
 
 
 def change_password(name: str, old, new, ip: str = '', keep: str = '') -> str:
-    """子账号改自己的密码:要有修改密码权限并核对当前密码;改完当前会话继续有效,其余会话作废。返回不合法的原因或 ``''``。"""
+    """子账号改自己的密码:要核对当前密码;改完当前会话继续有效,其余会话作废。返回不合法的原因或 ``''``。"""
     with _lock:
         a = _accounts.load().get(name)
         stored = a.get('pw', '') if a else ''
-    if a and not _pw_change(a):
-        return '没有修改密码的权限'
     if not isinstance(new, str) or not PW_MIN <= len(new) <= PW_MAX:
         return f'新密码长度应为 {PW_MIN}–{PW_MAX} 位'
     if not a or not check_password(old if isinstance(old, str) else '', stored):
@@ -468,6 +477,48 @@ def change_password(name: str, old, new, ip: str = '', keep: str = '') -> str:
         _drop_sessions_unlocked(name, keep, _tag(pw))
     _log(name, 'password', ip)
     return ''
+
+
+# ──────── 公开页面(游客免登录) ────────────────────────────────────────────
+
+def public_enabled() -> bool:
+    return bool(_public.load().get('enabled'))
+
+
+def set_public(enabled: bool, ip: str = '') -> None:
+    """开关公开页面;有变化时清掉缓存并记一条管理日志。"""
+    enabled = bool(enabled)
+    with _lock:
+        if public_enabled() == enabled:
+            return
+        _public.save({'enabled': enabled})
+    _public_cache.clear()
+    _log(ADMIN, 'public', ip, '开启' if enabled else '关闭')
+
+
+def _public_allowed(ip: str) -> bool:
+    """同一 IP 一分钟最多 20 次请求;请求记录每分钟清理一次。"""
+    global _public_swept
+    now = _now()
+    if now - _public_swept >= PUBLIC_WINDOW:
+        _public_swept = now
+        for k in [k for k, ts in _PUBLIC_HITS.items() if not ts or now - ts[-1] >= PUBLIC_WINDOW]:
+            del _PUBLIC_HITS[k]
+    times = [t for t in _PUBLIC_HITS.get(ip, ()) if now - t < PUBLIC_WINDOW]
+    ok = len(times) < PUBLIC_MAX
+    _PUBLIC_HITS[ip] = times + [now] if ok else times
+    return ok
+
+
+def _public_cached(key: str, fn) -> str:
+    """页面与动作结果按 ``key`` 缓存一分钟。"""
+    now = _now()
+    hit = _public_cache.get(key)
+    if hit and hit[0] > now:
+        return hit[1]
+    text = fn()
+    _public_cache[key] = (now + PUBLIC_CACHE_S, text)
+    return text
 
 
 # ──────── HTTP:主管理员的管理接口(框架会话鉴权) ──────────────────────────
@@ -511,17 +562,16 @@ async def admin_list_handler(request) -> 'web.Response':
 
 
 async def admin_post_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/accounts`` body ``{op, name, pages?, restart?, pw_change?, password?}``,``op`` 为 create / update / reset / delete;新建与重置的回包带一次性明文密码。"""
+    """``POST /api/ext/lgtbot/accounts`` body ``{op, name, pages?, restart?, password?}``,``op`` 为 create / update / reset / delete;新建与重置的回包带一次性明文密码。"""
     body = await _json_body(request)
     op, name, ip = body.get('op'), body.get('name'), _ip(request)
     if not isinstance(name, str) or not name:
         return _fail('请填写账号')
     password, err = '', ''
-    pw_change = body.get('pw_change') if isinstance(body.get('pw_change'), bool) else None
     if op == 'create':
-        password, err = await asyncio.to_thread(create, name, body.get('pages'), bool(body.get('restart')), ip, pw_change is not False)
+        password, err = await asyncio.to_thread(create, name, body.get('pages'), bool(body.get('restart')), ip)
     elif op == 'update':
-        err = await asyncio.to_thread(update, name, body.get('pages'), bool(body.get('restart')), ip, pw_change)
+        err = await asyncio.to_thread(update, name, body.get('pages'), bool(body.get('restart')), ip)
     elif op == 'reset':
         given = body.get('password')
         password, err = await asyncio.to_thread(reset, name, given.strip() if isinstance(given, str) else '', ip)
@@ -543,6 +593,21 @@ async def admin_logs_handler(request) -> 'web.Response':
         return {'success': True, 'logs': rows, 'total': total, 'page': page, 'page_size': PAGE_SIZE, 'accounts': log_accounts(), 'kinds': KINDS,
                 'retention_days': RETENTION_DAYS}
     return web.json_response(await asyncio.to_thread(run))
+
+
+def _public_payload() -> dict:
+    return {'success': True, 'enabled': public_enabled(), 'path': PUBLIC_PREFIX + 'panel', 'pages': list(PUBLIC_PAGES), 'tabs': [list(t) for t in _wiring['tabs']],
+            'limit': PUBLIC_MAX, 'cache': PUBLIC_CACHE_S}
+
+
+async def admin_public_handler(request) -> 'web.Response':
+    """``GET / POST /api/ext/lgtbot/accounts/public`` —— 公开页面的开关、链接与访问限制;POST body ``{enabled}`` 开关。"""
+    if request.method == 'POST':
+        enabled = (await _json_body(request)).get('enabled')
+        if not isinstance(enabled, bool):
+            return _fail('请求格式错误')
+        await asyncio.to_thread(set_public, enabled, _ip(request))
+    return web.json_response(await asyncio.to_thread(_public_payload))
 
 
 # ──────── HTTP:子账号入口 /api/ext/lgtbot/sub/* ───────────────────────────
@@ -624,8 +689,6 @@ async def sub_handler(request) -> 'web.Response':
         resp.del_cookie(COOKIE, path=SUB_PREFIX)
         return resp
     if rest == 'password' and method == 'POST':
-        if not acc['pw_change']:
-            return _fail('没有修改密码的权限', 403)
         body = await _json_body(request)
         err = await asyncio.to_thread(change_password, acc['name'], body.get('old'), body.get('new'), _ip(request), token)
         return _fail(err) if err else web.json_response({'success': True, 'message': '密码已修改'})
@@ -647,3 +710,28 @@ async def sub_handler(request) -> 'web.Response':
         return _fail('没有访问这个页面的权限', 403)
     with _acting(acc['name']):
         return await entry['handler'](request)
+
+
+# ──────── HTTP:公开页面入口 /api/ext/lgtbot/public/* ──────────────────────
+
+def _public_fail(page: bool, message: str, status: int) -> 'web.Response':
+    """页面请求给提示页;动作请求给 ``<pre id="result">`` 片段,前端照常解出原因。"""
+    if page:
+        return _html(_wiring['notice'](message), status)
+    body = json.dumps({'success': False, 'message': message}, ensure_ascii=False)
+    return _html(f'<pre id="result">{html.escape(body)}</pre>', status)
+
+
+async def public_handler(request) -> 'web.Response':
+    """公开页面入口(只注册 GET):``panel`` 页面,``action/<key>`` 开放标签的隐藏动作;没开启时 404,同一 IP 请求过多时 429。"""
+    rest = request.path[len(PUBLIC_PREFIX):]
+    page = rest in ('', 'panel')
+    key = unquote(rest[len('action/'):]) if rest.startswith('action/') else ''
+    provider = _wiring['public_actions'].get(key)
+    if not page and provider is None:
+        return _public_fail(False, '接口不存在', 404)
+    if not public_enabled():
+        return _public_fail(page, '公开页面未开启', 404)
+    if not _public_allowed(_ip(request)):
+        return _public_fail(page, '访问过于频繁，请稍后再试', 429)
+    return _html(_public_cached('panel', _wiring['public']) if page else _public_cached('action/' + key, provider))

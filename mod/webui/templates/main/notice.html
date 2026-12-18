@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LGTBot 机器人</title>
+  __FAVICON__
+  <script>
+    (function () {
+      try {
+        document.documentElement.setAttribute('data-theme', localStorage.getItem('__THEME_KEY__') === 'dark' ? 'dark' : 'light');
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+__MAIN_CSS__
+
+/* ───── 提示页 ───── */
+.notice-wrap { flex: 1 1 auto; overflow-y: auto; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+.notice-card {
+  width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 16px; padding: 26px 26px 24px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, .12);
+}
+.notice-title { display: flex; align-items: center; gap: 9px; font-size: 18px; font-weight: 600; color: var(--accent); }
+.notice-text { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; color: var(--text-muted); }
+.notice-text .ui-icon { flex: 0 0 auto; width: 16px; height: 16px; color: var(--warn); }
+  </style>
+</head>
+<body>
+__ICON_SPRITE__
+
+  <div class="notice-wrap">
+    <div class="notice-card">
+      <div class="notice-title"><img class="topbar-logo" src="__LOGO_DATA_URI__" alt="">LGTBot 机器人</div>
+      <p class="notice-text"><svg class="ui-icon"><use href="#i-alert-circle"/></svg><span>__TEXT__</span></p>
+    </div>
+  </div>
+</body>
+</html>

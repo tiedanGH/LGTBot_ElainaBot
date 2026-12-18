@@ -44,8 +44,8 @@ def _fragment(payload: dict) -> str:
     return f'<pre id="result">{_html.escape(body)}</pre>'
 
 
-def _payload() -> dict:
-    """首屏与统一刷新共用的完整 payload(三个区一次取齐)。"""
+def _payload(public: bool = False) -> dict:
+    """首屏与统一刷新共用的完整 payload(三个区一次取齐);``public`` 为真时不给服务器上的存储路径(公开页面用)。"""
     game = metrics.query_game_stats(ten_day=True)
     snap = metrics.snapshot()
     total = snap.get('upload_total') or 0
@@ -72,7 +72,7 @@ def _payload() -> dict:
             'upload_rate': None if total == 0 else round((total - fail) / total * 100, 4),
             # 图床可用性:仅查配置 + 主框架 status(),不做真实上传探测
             'hosting': uploader.hosting_availability(),
-            'metrics_path': metrics.METRICS_PATH,
+            'metrics_path': '' if public else metrics.METRICS_PATH,
         },
         # ③ 游戏数据(含 errors / available)+ 今日主动消息概况
         'game': game,
@@ -81,12 +81,12 @@ def _payload() -> dict:
     }
 
 
-def get_data() -> str:
+def get_data(public: bool = False) -> str:
     """返回可嵌入 ``<script id="metrics-data">`` 的 JSON。"""
-    data_json = json.dumps(_payload(), ensure_ascii=False, default=str)
+    data_json = json.dumps(_payload(public), ensure_ascii=False, default=str)
     return data_json.replace('</script>', '<\\/script>')
 
 
-def render_refresh() -> str:
+def render_refresh(public: bool = False) -> str:
     """统一刷新端点(「🔄 刷新」按钮用)—— 三个区的数据一次全量返回。"""
-    return _fragment({'success': True, **_payload()})
+    return _fragment({'success': True, **_payload(public)})

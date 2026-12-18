@@ -52,6 +52,8 @@
 
 .metrics-action-msg { font-size: 12px; display: block; margin-top: 8px; }
 .metrics-action-msg:empty { display: none; }
+/* 公开页面不给存储路径,连标签一起藏 */
+.public-view .dash-section-meta:has(#metrics-path) { display: none; }
 
 /* ── 游戏数据错误提示(lgtbot.db 缺失 / 表缺失) ── */
 .metrics-errors {

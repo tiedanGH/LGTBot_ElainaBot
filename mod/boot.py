@@ -208,6 +208,7 @@ _PERSIST_DEFAULTS: dict = {
     'nickname_review_flagged': set(),
     'games_applied_disabled':  None,
     'account_login_fails':     {},
+    'public_hits':             {},
 }
 
 

@@ -173,6 +173,8 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
   transition: background .15s, border-color .15s;
 }
 .icon-btn:hover { background: var(--hover); border-color: var(--border-2); }
+/* 公开页面的设置按钮带 hidden */
+.icon-btn[hidden] { display: none; }
 
 /* ───── 标签导航 ───── */
 /* 溢出时不显示滚动条:手机手指滑动,电脑按住拖动或用滚轮横向滚动(main.js) */

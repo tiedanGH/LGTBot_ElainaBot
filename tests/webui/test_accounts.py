@@ -1,12 +1,13 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""面板子账号测试 —— 账号与密码、登录会话与封禁、管理日志,``/sub/`` 入口逐接口的权限与审计归属,子账号视图的渲染与路由覆盖。
+"""面板子账号与公开页面测试 —— 账号与密码、登录会话与封禁、管理日志,``/sub/`` 入口逐接口的权限与审计归属,公开页面的开关、限流与缓存,子账号视图的渲染与路由覆盖。
 
 aiohttp 是 webui 的顶层 import,dev 机可能没装 → importorskip 守卫(同 test_webui_pages)。
 """
 
 from __future__ import annotations
 
+import html
 import json
 import re
 
@@ -98,15 +99,15 @@ def test_password_hash_is_salted_and_verifies(acc):
 
 
 def test_create_defaults_to_three_read_only_pages(acc):
-    """★ 不给页面时默认指标面板、操作审计、用户数据(按标签栏顺序),默认能自己改密码;密码随机生成,只存摘要;主管理员名下记一条创建日志,写明权限。"""
+    """★ 不给页面时默认指标面板、操作审计、用户数据(按标签栏顺序);密码随机生成,只存摘要;主管理员名下记一条创建日志,写明权限。"""
     password, err = acc.create('alice', ip='9.9.9.9')
     assert err == '' and len(password) >= 12
     stored = acc._accounts.load()['alice']
-    assert stored['pages'] == ['metrics', 'audit', 'users'] and stored['restart'] is False and stored['pw_change'] is True
+    assert stored['pages'] == ['metrics', 'audit', 'users'] and stored['restart'] is False
     assert password not in json.dumps(stored) and acc.check_password(password, stored['pw'])
     [entry] = _rows(acc)
     assert (entry['account'], entry['target'], entry['kind'], entry['ip']) == (acc.ADMIN, 'alice', 'create', '9.9.9.9')
-    assert entry['detail'] == '指标面板、操作审计、用户数据、修改密码'
+    assert entry['detail'] == '指标面板、操作审计、用户数据'
 
 
 @pytest.mark.parametrize('name', ['a', 'with space', 'x' * 17, '主管理员', 'bad/slash', '', None, 123])
@@ -134,13 +135,12 @@ def test_login_session_and_logout(acc):
     assert acc.login('alice', 'wrong-password', '1.1.1.1') == ('', 'wrong')
     token, err = acc.login(' alice ', password, '1.1.1.1')
     assert err == '' and token
-    assert acc.session(token) == {'name': 'alice', 'pages': ['metrics', 'audit', 'users'], 'restart': False, 'pw_change': True,
-                                  'created': acc._accounts.load()['alice']['created']}
+    assert acc.session(token) == {'name': 'alice', 'pages': ['metrics', 'audit', 'users'], 'restart': False, 'created': acc._accounts.load()['alice']['created']}
     assert token not in json.dumps(acc._sessions.load())
     acc.logout(token, '1.1.1.2')
     assert acc.session(token) is None
     kinds = [(e['kind'], e['ip'], e['detail']) for e in _rows(acc, 'alice')]
-    assert kinds == [('logout', '1.1.1.2', ''), ('login', '1.1.1.1', ''), ('login_fail', '1.1.1.1', '密码错误'), ('create', '', '指标面板、操作审计、用户数据、修改密码')]
+    assert kinds == [('logout', '1.1.1.2', ''), ('login', '1.1.1.1', ''), ('login_fail', '1.1.1.1', '密码错误'), ('create', '', '指标面板、操作审计、用户数据')]
 
 
 def test_unknown_account_and_bad_types_fail_without_logging(acc):
@@ -249,31 +249,13 @@ def test_password_change_keeps_this_session_only(acc):
     assert _rows(acc, 'alice', 'password')[0]['ip'] == '1.1.1.1'
 
 
-def test_password_change_permission(acc):
-    """★ 修改密码权限默认开着;关掉后子账号不能自己改密码(会话照常有效),主管理员重置不受影响;开关写进权限日志;没有这个键的旧账号算能改。"""
-    password, _ = acc.create('alice')
-    token = acc.login('alice', password, '1.1.1.1')[0]
-    assert acc.update('alice', ['metrics', 'audit', 'users'], False, pw_change=False) == ''
-    assert acc.session(token)['pw_change'] is False and acc._accounts.load()['alice']['pw_change'] is False
-    assert acc.change_password('alice', password, 'another-pass', keep=token) == '没有修改密码的权限'
-    assert acc.login('alice', password, '1.1.1.1')[0]                              # 密码没变
-    assert _rows(acc, kind='update')[0]['detail'] == '指标面板、操作审计、用户数据'
-    assert acc.update('alice', ['metrics', 'audit', 'users'], False) == '' and acc.session(token)['pw_change'] is False      # 不传时不变
-    assert acc.reset('alice', 'set-by-admin')[1] == ''
-    assert acc.create('bob', pw_change=False)[1] == '' and acc._accounts.load()['bob']['pw_change'] is False
-    accs = dict(acc._accounts.load())
-    accs['carol'] = {k: v for k, v in accs['bob'].items() if k != 'pw_change'}
-    acc._accounts.save(accs)
-    assert [a['pw_change'] for a in acc.list_accounts()] == [False, False, True]
-
-
 def test_admin_reset_update_and_delete(acc):
     """★ 重置密码(随机或主管理员填写)后旧会话全部作废;改权限立即生效、写明改后的权限(重启也算),没变化不记日志;删除后会话作废,它自己的日志随之删除,主管理员那边留着删除记录。"""
     password, _ = acc.create('alice')
     token = acc.login('alice', password, '1.1.1.1')[0]
     assert acc.update('alice', ['users', 'logs'], True) == ''
     assert acc.session(token)['pages'] == ['logs', 'users'] and acc.session(token)['restart'] is True
-    assert _rows(acc, kind='update')[0]['detail'] == '消息日志、用户数据、重启、修改密码'
+    assert _rows(acc, kind='update')[0]['detail'] == '消息日志、用户数据、重启'
     n = acc.logs()[1]
     assert acc.update('alice', ['logs', 'users'], True) == '' and acc.logs()[1] == n
     assert acc.update('alice', [], True) and acc.update('ghost', ['users'], False) == '账号不存在'
@@ -320,8 +302,15 @@ def test_own_logs_hide_ips_and_reasons(acc, monkeypatch):
     acc.reset('bob', ip='8.8.8.8')
     rows, total = acc.own_logs('bob', acc._accounts.load()['bob']['created'])
     assert total == 6 and {r['ip'] for r in rows} == {''}
-    assert [(r['kind'], r['detail']) for r in rows] == [('reset', ''), ('password', ''), ('update', '操作审计、用户数据、重启、修改密码'), ('login', ''),
-                                                        ('login_fail', ''), ('create', '用户数据、修改密码')]
+    assert [(r['kind'], r['detail']) for r in rows] == [('reset', ''), ('password', ''), ('update', '操作审计、用户数据、重启'), ('login', ''),
+                                                        ('login_fail', ''), ('create', '用户数据')]
+
+
+def test_removed_permissions_drop_out_of_own_logs(acc):
+    """日志里认不出的权限(已不存在的标签或权限)不再列出,其余照常。"""
+    acc.create('bob', ['users'])
+    acc._log(acc.ADMIN, 'update', '', '', 'bob', ['users', 'password', 'restart'])
+    assert acc.own_logs('bob')[0][0]['detail'] == '用户数据、重启'
 
 
 def test_log_filters_and_search(acc):
@@ -511,19 +500,6 @@ async def test_me_password_and_logout_endpoints(acc, routes):
     assert resp.status == 200 and acc.session(token) is None and resp.cookies[acc.COOKIE].value == ''
 
 
-async def test_password_endpoint_needs_the_permission(acc, routes):
-    """关掉修改密码权限后 /sub/password 直接 403;主管理员新建时可关掉,不传按开着算。"""
-    _a, wm = _mods()
-    handler = routes._routes[('POST', wm._ACCOUNTS_ROUTE)]['handler']
-    d = _body(await handler(_Req(wm._ACCOUNTS_ROUTE, 'POST', body={'op': 'create', 'name': 'alice', 'pw_change': False})))
-    assert d['accounts'][0]['pw_change'] is False
-    token = acc.login('alice', d['password'], '1.2.3.4')[0]
-    resp = await _hit(acc, 'password', token=token, method='POST', body={'old': d['password'], 'new': 'another-pass'})
-    assert resp.status == 403 and _body(resp)['message'] == '没有修改密码的权限'
-    d = _body(await handler(_Req(wm._ACCOUNTS_ROUTE, 'POST', body={'op': 'create', 'name': 'bob'})))
-    assert d['accounts'][1]['pw_change'] is True
-
-
 async def test_admin_handlers_manage_accounts(acc, routes):
     """主管理员接口:新建回包带一次性密码与高风险标签;未知操作与缺账号 400;日志接口给筛选项、总条数与保留天数,页码不对按第一页。"""
     _a, wm = _mods()
@@ -538,6 +514,98 @@ async def test_admin_handlers_manage_accounts(acc, routes):
     logs = _body(await routes._routes[('GET', wm._ACCOUNTS_LOGS_ROUTE)]['handler'](_Req(wm._ACCOUNTS_LOGS_ROUTE, query={'kind': 'reset', 'page': 'x'})))
     assert [e['kind'] for e in logs['logs']] == ['reset'] and logs['accounts'] == [acc.ADMIN, 'alice'] and logs['kinds']['reset'] == '重置密码'
     assert (logs['total'], logs['page'], logs['retention_days']) == (1, 1, acc.RETENTION_DAYS) and (d['critical'], d['risky'], d['readonly']) == (list(acc.CRITICAL_PAGES), list(acc.RISKY_PAGES), list(acc.READONLY_PAGES))
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 公开页面
+# ─────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def pub(acc, routes, tmp_path, monkeypatch):
+    """公开页面开关用临时 JSON,缓存每个用例清空。"""
+    monkeypatch.setattr(acc, '_public', acc._JsonFile(str(tmp_path / 'public.json'), dict))
+    acc._public_cache.clear()
+    return acc
+
+
+async def _visit(acc, rest, remote='5.5.5.5'):
+    return await acc.public_handler(_Req(acc.PUBLIC_PREFIX + rest, remote=remote))
+
+
+def _fragment(resp):
+    return json.loads(html.unescape(re.search(r'<pre id="result">(.*)</pre>', resp.text, re.S).group(1)))
+
+
+async def test_public_page_is_off_until_enabled(pub):
+    """★ 公开页面默认关闭,链接给「未开启」提示页;开启后只拼指标面板,没有设置与重启按钮,接口改到公开入口,运行指标不带服务器路径;开关各记一条管理日志,重复开关不记。"""
+    resp = await _visit(pub, 'panel')
+    assert resp.status == 404 and '公开页面未开启' in resp.text and 'id="panel-view"' not in resp.text
+    pub.set_public(True, '9.9.9.9')
+    pub.set_public(True, '9.9.9.9')
+    page = (await _visit(pub, 'panel')).text
+    assert re.findall(r'<button class="tab[^"]*" data-tab="(\w+)"', page) == ['metrics'] and 'class="sub-view public-view"' in page
+    assert json.loads(re.search(r'<script id="panel-view" type="application/json">(.*?)</script>', page).group(1)) == {'public': True}
+    assert re.search(r'<button id="settings-btn"[^>]*\shidden>', page) and len(re.findall(r'<button id="(?:planned-)?restart-btn"[^>]*\shidden>', page)) == 2
+    assert f"'{pub.PUBLIC_PREFIX}action/'" in page and "'/api/web-pages/'" not in page and "'/api/ext/lgtbot/accounts'" not in page
+    data = json.loads(re.search(r'<script id="metrics-data" type="application/json">(.*?)</script>', page).group(1))
+    assert data['runtime']['metrics_path'] == '' and (await _visit(pub, '')).status == 200
+    pub.set_public(False)
+    assert (await _visit(pub, 'panel')).status == 404
+    assert [(e['detail'], e['ip']) for e in _rows(pub, kind='public')] == [('关闭', ''), ('开启', '9.9.9.9')]
+
+
+async def test_public_requests_are_rate_limited_per_ip(pub, monkeypatch):
+    """★ 同一 IP 一分钟最多 20 次请求,超出给 429:页面是提示页,刷新动作是带原因的片段;别的 IP 不受影响;过一分钟恢复。"""
+    _a, wm = _mods()
+    now = [1_000_000.0]
+    monkeypatch.setattr(pub, '_now', lambda: now[0])
+    pub.set_public(True)
+    for _ in range(pub.PUBLIC_MAX):
+        assert (await _visit(pub, 'panel')).status == 200
+    resp = await _visit(pub, 'panel')
+    assert resp.status == 429 and '访问过于频繁，请稍后再试' in resp.text
+    resp = await _visit(pub, f'action/{wm._METRICS_REFRESH_KEY}')
+    assert resp.status == 429 and _fragment(resp)['message'] == '访问过于频繁，请稍后再试'
+    assert (await _visit(pub, 'panel', remote='6.6.6.6')).status == 200
+    now[0] += pub.PUBLIC_WINDOW
+    assert (await _visit(pub, 'panel')).status == 200
+
+
+async def test_public_serves_open_tab_actions_from_a_shared_cache(pub, routes, monkeypatch):
+    """★ 公开入口只给开放标签的隐藏动作(公开版,不带服务器路径),别的动作与面板路由 404,也不接写请求;结果缓存一分钟,不同访客共用一份。"""
+    _a, wm = _mods()
+    now = [1_000_000.0]
+    monkeypatch.setattr(pub, '_now', lambda: now[0])
+    pub.set_public(True)
+    d = _fragment(await _visit(pub, f'action/{wm._METRICS_REFRESH_KEY}'))
+    assert d['success'] and d['runtime']['metrics_path'] == ''
+    calls = []
+    monkeypatch.setitem(pub._wiring['public_actions'], wm._METRICS_REFRESH_KEY, lambda: calls.append(1) or '<pre id="result">{}</pre>')
+    pub._public_cache.clear()
+    for ip in ('1.1.1.1', '2.2.2.2'):
+        assert (await _visit(pub, f'action/{wm._METRICS_REFRESH_KEY}', remote=ip)).text == '<pre id="result">{}</pre>'
+    assert len(calls) == 1
+    now[0] += pub.PUBLIC_CACHE_S
+    await _visit(pub, f'action/{wm._METRICS_REFRESH_KEY}')
+    assert len(calls) == 2
+    for rest in (f'action/{wm._DASH_MATCHES_KEY}', 'action/__nope', 'audit/list', 'accounts/public', 'sub/panel'):
+        assert (await _visit(pub, rest)).status == 404, rest
+    assert routes.match_route('POST', pub.PUBLIC_PREFIX + 'panel') is None and routes.match_route('GET', pub.PUBLIC_PREFIX + 'panel')['handler'] is pub.public_handler
+
+
+async def test_admin_switches_the_public_page(pub, routes):
+    """主管理员接口给开关状态、链接与访问限制,POST 开关并记管理日志;格式不对 400;子账号经自己的入口碰不到这个接口。"""
+    _a, wm = _mods()
+    handler = routes._routes[('GET', wm._PUBLIC_SETTINGS_ROUTE)]['handler']
+    d = _body(await handler(_Req(wm._PUBLIC_SETTINGS_ROUTE)))
+    assert (d['enabled'], d['path'], d['pages'], d['limit'], d['cache']) == (False, pub.PUBLIC_PREFIX + 'panel', ['metrics'], pub.PUBLIC_MAX, pub.PUBLIC_CACHE_S)
+    handler = routes._routes[('POST', wm._PUBLIC_SETTINGS_ROUTE)]['handler']
+    d = _body(await handler(_Req(wm._PUBLIC_SETTINGS_ROUTE, 'POST', body={'enabled': True}, remote='7.7.7.7')))
+    assert d['enabled'] is True and pub.public_enabled() and _rows(pub, kind='public')[0]['ip'] == '7.7.7.7'
+    assert (await handler(_Req(wm._PUBLIC_SETTINGS_ROUTE, 'POST', body={'enabled': 'no'}))).status == 400
+    token = _login(pub, ['metrics', 'logs', 'audit', 'users', 'dashboard', 'config'])
+    assert (await _hit(pub, 'accounts/public', token=token, method='POST', body={'enabled': False})).status == 404
+    assert pub.public_enabled()
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -556,7 +624,7 @@ def test_sub_view_renders_only_allowed_tabs(acc, monkeypatch):
     assert f"'{accounts_prefix()}action/'" in html and "'/api/web-pages/'" not in html and '/sub/sub/' not in html
     assert len(re.findall(r'<button id="(?:planned-)?restart-btn"[^>]*\shidden>', html)) == 2
     view = json.loads(re.search(r'<script id="panel-view" type="application/json">(.*?)</script>', html).group(1))
-    assert view == {'name': 'alice', 'restart': False, 'pw_change': True} and 'class="sub-view"' in html
+    assert view == {'name': 'alice', 'restart': False} and 'class="sub-view"' in html and not re.search(r'<button id="settings-btn"[^>]*\shidden>', html)
     assert wm.page_dashboard.TAB_CSS in html and wm.page_config.TAB_CSS in html                # 样式不含数据,各标签互相借用,全部拼上
     assert "localStorage.getItem('lgtbot-sub-theme') || 'light'" in html
     html = wm._render_html({'name': 'bob', 'pages': ['users'], 'restart': True, 'created': 0})
@@ -588,12 +656,13 @@ def test_player_text_in_tab_data_is_not_replaced(acc, monkeypatch):
 
 
 def test_every_panel_route_and_action_belongs_to_a_tab_or_the_admin(routes):
-    """★ 新加的面板路由 / 隐藏动作必须归到某个标签(或明确只给主管理员),否则子账号用不了也没人发现;对照里的标签都真实存在。"""
+    """★ 新加的面板路由 / 隐藏动作必须归到某个标签(或明确只给主管理员),否则子账号用不了也没人发现;对照里的标签都真实存在;公开页面的隐藏动作都属于开放的标签。"""
     accounts, wm = _mods()
-    admin_routes = {wm._SETTINGS_ROUTE, wm._ACCOUNTS_ROUTE, wm._ACCOUNTS_LOGS_ROUTE, wm._MSG_API_SETTINGS_ROUTE, wm._MSG_API_SIMULATE_ROUTE}
+    admin_routes = {wm._SETTINGS_ROUTE, wm._ACCOUNTS_ROUTE, wm._ACCOUNTS_LOGS_ROUTE, wm._PUBLIC_SETTINGS_ROUTE, wm._MSG_API_SETTINGS_ROUTE, wm._MSG_API_SIMULATE_ROUTE}
     panel = {path for (method, path), info in routes._routes.items() if info['auth']}
     assert panel - admin_routes == set(wm._SUB_ROUTE_TABS)
     keys = set(routes._registry) - {wm.PAGE_KEY}
     assert keys - {wm._BUILD_API_TOKEN_KEY} == set(accounts._wiring['action_tabs'])
     tabs = set(wm._TAB_IDS) | {'restart'}
     assert set(wm._SUB_ROUTE_TABS.values()) <= tabs and set(accounts._wiring['action_tabs'].values()) <= tabs
+    assert {accounts._wiring['action_tabs'][k] for k in accounts._wiring['public_actions']} <= set(accounts.PUBLIC_PAGES)

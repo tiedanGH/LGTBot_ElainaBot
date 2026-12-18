@@ -196,14 +196,12 @@ function metricsLoadInline() {
   }
 }
 
-/* 调隐藏 action 端点,解 <pre id="result"> 里的 JSON(同 audit) */
+/* 调隐藏 action 端点,解 <pre id="result"> 里的 JSON(同 audit);出错的响应带着 #result 时照样解出原因(公开页面限流) */
 async function metricsCallAction(key) {
   const r = await fetch(apiUrl(key), { cache: 'no-store' });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  const text = await r.text();
-  const doc = new DOMParser().parseFromString(text, 'text/html');
+  const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
   const el = doc.getElementById('result');
-  if (!el) throw new Error('响应不含 #result');
+  if (!el) throw new Error(r.ok ? '响应不含 #result' : 'HTTP ' + r.status);
   return JSON.parse(el.textContent);
 }
 
@@ -224,7 +222,7 @@ async function metricsRefresh() {
       metricsApplyData(data);
       metricsShowMsg('');
     } else {
-      metricsShowMsg('刷新失败', 'err');
+      metricsShowMsg(data.message || '刷新失败', 'err');
     }
   } catch (e) {
     metricsShowMsg(e.message, 'err');

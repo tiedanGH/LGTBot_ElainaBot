@@ -103,7 +103,7 @@
 .acc-chip.risk { background: color-mix(in srgb, var(--caution) 20%, transparent); color: var(--caution); }
 .acc-chip.safe { background: color-mix(in srgb, var(--out) 14%, transparent); color: var(--out); }
 .acc-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.acc-extra-picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.acc-restart-pick { align-self: flex-start; }
 /* 刚创建 / 重置的账号密码 */
 .acc-cred {
   display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 8px;
@@ -143,6 +143,14 @@
 .me-grid { display: grid; grid-template-columns: auto 1fr; gap: 10px 18px; align-items: center; font-size: 13px; }
 .me-k { color: var(--text-muted); }
 .settings-pw { display: flex; flex-direction: column; gap: 10px; max-width: 460px; }
+
+/* ── 公开页面 ── */
+.pub-switch { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.pub-switch label { font-weight: 600; cursor: pointer; }
+.pub-state { font-size: 12px; color: var(--in); }
+.pub-state.off { color: var(--text-faint); }
+.pub-link { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pub-link .acc-cred-v { flex: 1 1 240px; }
 
 @media (max-width: 600px) {
   .settings-backdrop { padding: 10px; }

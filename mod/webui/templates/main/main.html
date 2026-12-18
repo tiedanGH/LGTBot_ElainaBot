@@ -31,7 +31,7 @@ __ICON_SPRITE__
     <div class="topbar">
       <h1><img class="topbar-logo" src="__LOGO_DATA_URI__" alt="">LGTBot 机器人</h1>
       <div class="topbar-actions">
-        <button id="settings-btn" class="icon-btn" title="设置"><svg class="ui-icon"><use href="#i-gear"/></svg></button>
+        <button id="settings-btn" class="icon-btn" title="设置"__SETTINGS_HIDDEN__><svg class="ui-icon"><use href="#i-gear"/></svg></button>
         <button id="theme-toggle" class="icon-btn" title="主题：自动（跟随主面板）"><svg class="ui-icon"><use href="#i-theme-auto"/></svg></button>
         <button id="planned-restart-btn" class="restart-btn planned-btn" title="切换维护模式：暂停创建新游戏"__RESTART_HIDDEN__><svg class="ui-icon"><use href="#i-maintenance"/></svg><span id="planned-restart-label">计划重启</span></button>
         <button id="restart-btn" class="restart-btn" title="重启 LGTBot 引擎 (整进程重载 C++)"__RESTART_HIDDEN__><svg class="ui-icon"><use href="#i-restart"/></svg><span>重启 LGTBot</span></button>
@@ -82,7 +82,7 @@ __TAB_PANES__
     </div>
   </div>
 
-  <!-- 子账号视图为 {name, restart, pw_change},主管理员为 null -->
+  <!-- 子账号视图为 {name, restart},公开页面为 {public: true},主管理员为 null -->
   <script id="panel-view" type="application/json">__PANEL_VIEW__</script>
 __TAB_DATA__
   <script>

@@ -16,13 +16,14 @@ LGTBot WebUI 入口 —— 注册「LGTBot 机器人」侧边栏页面并组装�
     用户数据(``page_users``)/ 头衔系统(``page_titles``)/ 胜点商店(``page_points``)/ 定时任务(``page_schedule``);各自的 HTML / JS / 数据生成都委托给对应模块,
     本文件只做组装
   · 子账号(``accounts``):每个面板路由与隐藏动作都在 ``_SUB_ROUTE_TABS`` / ``_actions()`` 里归到一个标签,子账号只能用有权限的标签的;不归任何标签的只有主管理员能用
+  · 公开页面(``accounts``):游客免登录只能看 ``accounts.PUBLIC_PAGES`` 里的标签,数据与隐藏动作换成 ``_PUBLIC_DATA`` / ``_PUBLIC_ACTIONS`` 里不带服务器路径的公开版
 
 HTML / CSS / JS 在 ``templates/main/`` 的 ``main.html`` / ``main.css`` /
 ``main.js`` / ``settings.*`` 中;模板在 import 时一次性读入并缓存，插件热重载会随之自动重新读盘。
 
 每次 HTTP 请求 ``_render_html()`` 跑一次，把所有标签的 HTML/JS 片段和数据
 JSON 都拼进同一份 HTML —— 这样无论用户当前在哪个标签上，刷新都能就地更新。
-子账号的面板只拼它有权限的标签,其余标签的数据不取,脚本里的接口路径改到 ``/sub/`` 入口下。
+子账号与公开页面只拼能看的标签,其余标签的数据不取,脚本里的接口路径改到 ``/sub/`` 或 ``/public/`` 入口下。
 
 设计注意点:
   · ``_LazyHtmlDict.get('html')`` 返回 truthy 占位而非真调 provider,避免框架
@@ -233,14 +234,17 @@ _POINTS_ROUTES = (
     ('POST', _POINTS_PRODUCTS_ROUTE, page_points.products_handler),
     ('POST', _POINTS_BACKPACK_ROUTE, page_points.backpack_handler),
 )
-# 设置弹窗(右上角齿轮):保存顶部隐藏的标签;子账号列表与增删改(GET / POST)、管理日志(GET)
+# 设置弹窗(右上角齿轮):保存顶部隐藏的标签;子账号列表与增删改(GET / POST)、管理日志(GET)、公开页面开关(GET / POST)
 _SETTINGS_ROUTE = '/api/ext/lgtbot/settings'
 _ACCOUNTS_ROUTE      = '/api/ext/lgtbot/accounts'
 _ACCOUNTS_LOGS_ROUTE = '/api/ext/lgtbot/accounts/logs'
+_PUBLIC_SETTINGS_ROUTE = '/api/ext/lgtbot/accounts/public'
 # 子账号的全部请求:登录页与面板、账号自身、隐藏动作与转发到面板路由(免框架登录,凭子账号会话)
 _SUB_ROUTE = accounts.SUB_PREFIX + '*'
+# 公开页面的全部请求:页面与开放标签的隐藏动作(免登录,按 IP 限流)
+_PUBLIC_ROUTE = accounts.PUBLIC_PREFIX + '*'
 
-# 子账号可用的面板路由,按所属标签;'restart' 归重启权限。不在这里的(页面设置、子账号管理、消息 API 的 Token 与模拟发送)只有主管理员能用
+# 子账号可用的面板路由,按所属标签;'restart' 归重启权限。不在这里的(页面设置、子账号与公开页面管理、消息 API 的 Token 与模拟发送)只有主管理员能用
 _SUB_ROUTE_TABS = {route: tab for tab, routes in (
     ('dashboard', (_BIND_BOT_ROUTE, _DASH_CHECK_UPDATE_ROUTE, _DASH_DO_UPDATE_ROUTE, _DASH_DO_UPDATE_FORCE_ROUTE, _DASH_UPDATE_SUBMODULE_ROUTE, _DASH_INIT_REPO_ROUTE, _DASH_DOWNLOAD_UPDATE_ROUTE)),
     ('config', (_CONFIG_SAVE_ROUTE, _GAMES_LIST_ROUTE, _GAMES_SAVE_ROUTE)),
@@ -322,6 +326,7 @@ _MAIN_JS = _load('main/main.js')
 _SETTINGS_CSS = _load('main/settings.css')
 _SETTINGS_JS = _load('main/settings.js')
 _LOGIN_HTML = _load('main/login.html')
+_NOTICE_HTML = _load('main/notice.html')
 # 图标 sprite —— 整页只内联一份,各处用 use 元素按 id 引用
 _ICON_SPRITE = _load('main/icons.svg')
 
@@ -389,6 +394,9 @@ _TAB_PARTS = {
                  lambda: _fill(page_schedule.TAB_JS, SCHEDULE_LIST_ROUTE=_SCHEDULE_LIST_ROUTE, SCHEDULE_SYSTEM_ROUTE=_SCHEDULE_SYSTEM_ROUTE,
                                SCHEDULE_RUN_ROUTE=_SCHEDULE_RUN_ROUTE, SCHEDULE_SUB_ROUTE=_SCHEDULE_SUB_ROUTE, SCHEDULE_AT_ALL_ROUTE=_SCHEDULE_AT_ALL_ROUTE)),
 }
+# 公开页面的数据与隐藏动作:只有开放的标签,换成不带服务器路径的公开版
+_PUBLIC_DATA = {'metrics': lambda: page_metrics.get_data(public=True)}
+_PUBLIC_ACTIONS = {_METRICS_REFRESH_KEY: lambda: page_metrics.render_refresh(public=True)}
 
 
 # ──────── 页面设置(右上角齿轮) ─────────────────────────────────────────────
@@ -451,7 +459,7 @@ def _favicon() -> str:
     return f'<link rel="icon" type="image/png" href="{_LOGO_DATA_URI}">' if _LOGO_DATA_URI else ''
 
 
-# 主题存在浏览器里:主管理员默认跟随主框架面板;子账号用不了主框架,只有浅色 / 深色,默认浅色,另存一个键免得同一浏览器里互相影响
+# 主题存在浏览器里:主管理员默认跟随主框架面板;子账号与公开页面用不了主框架,只有浅色 / 深色,默认浅色,另存一个键免得同一浏览器里互相影响
 _THEME_KEY, _SUB_THEME_KEY = 'lgtbot-page-theme', 'lgtbot-sub-theme'
 
 
@@ -460,13 +468,16 @@ def _json_script(value) -> str:
     return json.dumps(value, ensure_ascii=False).replace('</', '<\\/')
 
 
-def _render_html(acc: dict | None = None) -> str:
+def _render_html(acc: dict | None = None, public: bool = False) -> str:
     """每次访问页面调用，生成最新 HTML(含各标签的内容和数据)。框架在事件循环里同步调用这里,不能放慢查询:用户数据由标签自己经路由在线程池里取。
 
     ``acc`` 是子账号(``accounts.session`` 的返回)时只拼它有权限的标签,其余标签的数据不取;脚本里的接口路径改到子账号入口下,没有重启权限时藏起两个重启按钮。
+    ``public`` 为真时是公开页面:只拼开放的标签,数据用公开版,接口路径改到公开入口下,设置与重启按钮都藏起来。
     样式不含数据,各标签之间还互相借用(表单、徽标),所以总是全部拼上。
     """
-    tabs = [t for t in _TAB_IDS if acc is None or t in acc['pages']]
+    guest = public or acc is not None
+    shown = accounts.PUBLIC_PAGES if public else acc['pages'] if acc else _TAB_IDS
+    tabs = [t for t in _TAB_IDS if t in shown]
     first = tabs[0] if tabs else ''
     parts = [(t, p) for t, p in _TAB_PARTS.items() if t in tabs]
     buttons = '\n'.join(f'      <button class="tab{" active" if t == first else ""}" data-tab="{t}"><svg class="ui-icon tab-icon"><use href="#{icon}"/></svg>{name}{badge}</button>'
@@ -474,26 +485,34 @@ def _render_html(acc: dict | None = None) -> str:
     panes = '\n\n'.join(f'    <div id="tab-{t}" class="tab-pane{" active" if t == first else ""}">\n{_TAB_PARTS[t][1]()}\n    </div>' for t in tabs)
     js = '\n\n'.join([
         _fill(_MAIN_JS, PAGE_KEY=PAGE_KEY, RESTART_ROUTE=_RESTART_PANEL_ROUTE, PLANNED_ON='1' if _plugin_state.is_planned_restart() else '0',
-              THEME_KEY=_SUB_THEME_KEY if acc else _THEME_KEY),
-        _fill(_SETTINGS_JS, SETTINGS_ROUTE=_SETTINGS_ROUTE, ACCOUNTS_ROUTE=_ACCOUNTS_ROUTE, ACCOUNTS_LOGS_ROUTE=_ACCOUNTS_LOGS_ROUTE,
-              HIDDEN_TABS='' if acc else ','.join(_hidden_tabs())),
+              THEME_KEY=_SUB_THEME_KEY if guest else _THEME_KEY),
+        _fill(_SETTINGS_JS, SETTINGS_ROUTE=_SETTINGS_ROUTE, ACCOUNTS_ROUTE=_ACCOUNTS_ROUTE, ACCOUNTS_LOGS_ROUTE=_ACCOUNTS_LOGS_ROUTE, PUBLIC_SETTINGS_ROUTE=_PUBLIC_SETTINGS_ROUTE,
+              HIDDEN_TABS='' if guest else ','.join(_hidden_tabs())),
     ] + [p[4]() for _t, p in parts])
     view = None
-    if acc is not None:
+    if guest:
+        base = accounts.PUBLIC_PREFIX if public else accounts.SUB_PREFIX
         # 模板里的接口路径都写成单引号字符串
-        js = js.replace("'/api/ext/lgtbot/", "'" + accounts.SUB_PREFIX).replace("'/api/web-pages/'", f"'{accounts.SUB_PREFIX}action/'")
-        view = {'name': acc['name'], 'restart': acc['restart'], 'pw_change': acc.get('pw_change', True)}
+        js = js.replace("'/api/ext/lgtbot/", "'" + base).replace("'/api/web-pages/'", f"'{base}action/'")
+        view = {'public': True} if public else {'name': acc['name'], 'restart': acc['restart']}
+    data = _PUBLIC_DATA if public else {}
     # 内容与数据放最后换:里面可能有玩家写的文字,不能再被后面的占位替换动到
-    return _fill(_MAIN_HTML, THEME_KEY=_SUB_THEME_KEY if acc else _THEME_KEY, THEME_DEFAULT='light' if acc else 'auto', FAVICON=_favicon(), ICON_SPRITE=_ICON_SPRITE,
+    return _fill(_MAIN_HTML, THEME_KEY=_SUB_THEME_KEY if guest else _THEME_KEY, THEME_DEFAULT='light' if guest else 'auto', FAVICON=_favicon(), ICON_SPRITE=_ICON_SPRITE,
                  LOGO_DATA_URI=_LOGO_DATA_URI, MAIN_CSS=_MAIN_CSS, SETTINGS_CSS=_SETTINGS_CSS, TAB_CSS='\n\n'.join(p[0]() for p in _TAB_PARTS.values()),
-                 BODY_CLASS='sub-view' if acc else '', RESTART_HIDDEN=' hidden' if acc and not acc['restart'] else '',
+                 BODY_CLASS='sub-view public-view' if public else 'sub-view' if acc else '', SETTINGS_HIDDEN=' hidden' if public else '',
+                 RESTART_HIDDEN=' hidden' if public or (acc and not acc['restart']) else '',
                  TAB_BUTTONS=buttons, PAGE_JS=_fill(js, SUB_BASE=accounts.SUB_PREFIX), TAB_PANES=panes, PANEL_VIEW=_json_script(view),
-                 TAB_DATA='\n'.join(f'  <script id="{p[2]}" type="application/json">{p[3]()}</script>' for _t, p in parts if p[2]))
+                 TAB_DATA='\n'.join(f'  <script id="{p[2]}" type="application/json">{data.get(t, p[3])()}</script>' for t, p in parts if p[2]))
 
 
 def _render_login() -> str:
     """子账号登录页;链接的 ``?u=`` 预填账号。"""
     return _fill(_LOGIN_HTML, THEME_KEY=_SUB_THEME_KEY, FAVICON=_favicon(), ICON_SPRITE=_ICON_SPRITE, LOGO_DATA_URI=_LOGO_DATA_URI, MAIN_CSS=_MAIN_CSS, SUB_BASE=accounts.SUB_PREFIX)
+
+
+def _render_notice(text: str) -> str:
+    """公开页面未开启、访问过于频繁时给的提示页。"""
+    return _fill(_NOTICE_HTML, THEME_KEY=_SUB_THEME_KEY, FAVICON=_favicon(), ICON_SPRITE=_ICON_SPRITE, LOGO_DATA_URI=_LOGO_DATA_URI, MAIN_CSS=_MAIN_CSS, TEXT=html.escape(text))
 
 
 # ──────── 重启 / 计划重启端点(面板按钮 GET) ───────────────────────────────
@@ -769,10 +788,14 @@ def register():
     web_pages.register_route('GET', _ACCOUNTS_ROUTE, accounts.admin_list_handler, auth=True)
     web_pages.register_route('POST', _ACCOUNTS_ROUTE, accounts.admin_post_handler, auth=True)
     web_pages.register_route('GET', _ACCOUNTS_LOGS_ROUTE, accounts.admin_logs_handler, auth=True)
+    web_pages.register_route('GET', _PUBLIC_SETTINGS_ROUTE, accounts.admin_public_handler, auth=True)
+    web_pages.register_route('POST', _PUBLIC_SETTINGS_ROUTE, accounts.admin_public_handler, auth=True)
     # 子账号入口免框架登录:handler 自验子账号会话,再按标签权限分发
     web_pages.register_route('*', _SUB_ROUTE, accounts.sub_handler, auth=False)
-    accounts.setup(render=_render_html, login=_render_login, route_tabs=_SUB_ROUTE_TABS, action_tabs={k: t for k, _p, t in acts if t},
-                   actions={k: p for k, p, t in acts if t}, tabs=_TAB_NAMES)
+    # 公开页面免登录、只读:只注册 GET,handler 只给开放标签的页面与隐藏动作并按 IP 限流
+    web_pages.register_route('GET', _PUBLIC_ROUTE, accounts.public_handler, auth=False)
+    accounts.setup(render=_render_html, login=_render_login, public=lambda: _render_html(public=True), notice=_render_notice, route_tabs=_SUB_ROUTE_TABS,
+                   action_tabs={k: t for k, _p, t in acts if t}, actions={k: p for k, p, t in acts if t}, public_actions=_PUBLIC_ACTIONS, tabs=_TAB_NAMES)
 
     _ensure_get_pages_filters_hidden()
 
@@ -835,4 +858,7 @@ def unregister():
     web_pages.unregister_route('GET', _ACCOUNTS_ROUTE)
     web_pages.unregister_route('POST', _ACCOUNTS_ROUTE)
     web_pages.unregister_route('GET', _ACCOUNTS_LOGS_ROUTE)
+    web_pages.unregister_route('GET', _PUBLIC_SETTINGS_ROUTE)
+    web_pages.unregister_route('POST', _PUBLIC_SETTINGS_ROUTE)
     web_pages.unregister_route('*', _SUB_ROUTE)
+    web_pages.unregister_route('GET', _PUBLIC_ROUTE)
