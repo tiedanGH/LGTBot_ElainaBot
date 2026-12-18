@@ -1056,6 +1056,7 @@ def push_env(monkeypatch):
 
 
 def test_send_result_reads_only_an_explicit_failure():
+    assert callbacks._send_result((False, {'code': 11255, 'err_code': '40034100'}, {})) == (False, 40034100)
     assert callbacks._send_result(_err(40034100)) == (False, 40034100)
     assert callbacks._send_result((False, {'err_code': '40034128'}, {})) == (False, 40034128)
     assert callbacks._send_result((False, 'boom', {})) == (False, None)

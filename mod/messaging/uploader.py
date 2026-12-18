@@ -6,7 +6,7 @@
 ``status()`` 报告可用性、按 ``upload_<name>``(或 ``upload_<name>_url``)
 动态派发。本模块不硬编码图床名单:config.yaml 的 `image_hosting`
 字段指定**唯一**目标图床(以模块 status() 的键为准,如 cos / bilibili /
-chatglm / xingye / nature / qq_file),或填 ``any`` 交给模块的
+cnb / self_hosted / qq_channel / qq_file),或填 ``any`` 交给模块的
 ``upload_any`` 按优先级自动依次尝试。上传成功 → 返回 URL;上传失败 /
 未配置 / image_hosting 模块未启用 → 返回 None,由上层回退到 msg_type=7。
 
@@ -18,7 +18,7 @@ qq_file(QQ 分片文件)返回的是 QQ 官方 COS **预签名直链,带 ttl 过
 当前消息的目标群 / 用户(callbacks 透传)。菜单 logo 等长缓存场景对
 qq_file / any 自动收紧缓存时长(见 upload_image_cached)。
 
-COS bucket CDN 与 Nature 的 download.nature.qq.com 是推荐图床。
+请在 QQ 开放平台配置所选图床的消息 URL 域名。
 """
 
 from __future__ import annotations

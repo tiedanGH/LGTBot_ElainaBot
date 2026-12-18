@@ -1384,7 +1384,7 @@ def _send_result(ret) -> tuple[bool, object]:
     try:
         if ret[0] is False:
             data = ret[1]
-            code = (data.get('code') or data.get('err_code')) if isinstance(data, dict) else None
+            code = (data.get('err_code', data.get('code'))) if isinstance(data, dict) else None
             try:
                 return False, int(code)
             except (TypeError, ValueError):
