@@ -1367,7 +1367,7 @@ _DEAD_REF_CODES = frozenset({
 _DEAD_REF_RETRIES = 3
 
 # 借来的群引用被拒:非好友只停这个玩家,越权全局暂停;两种都没算这次回复
-_NOT_FRIEND_CODES = frozenset({40054004, 40054006})       # 无好友关系 / 验证好友关系失败
+_NOT_FRIEND_CODES = frozenset({40054004, 40054006, 40054013})  # 无好友关系 / 验证失败 / 用户拒收
 _BORROW_REFUSED_CODES = _NOT_FRIEND_CODES | {40034024}    # + msg_id 无效或越权
 
 # 40034100 = 主动消息超过频控(官方:单群 / 单个好友 20 条/分钟,bot 群消息总量 60 条/分钟)。
@@ -1384,7 +1384,7 @@ def _send_result(ret) -> tuple[bool, object]:
     try:
         if ret[0] is False:
             data = ret[1]
-            code = (data.get('code') or data.get('err_code')) if isinstance(data, dict) else None
+            code = (data.get('err_code', data.get('code'))) if isinstance(data, dict) else None
             try:
                 return False, int(code)
             except (TypeError, ValueError):

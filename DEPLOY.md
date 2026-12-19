@@ -217,7 +217,7 @@ menu_game_buttons:
 | 字段                        | 类型          | 默认      | 说明                                                                                                                                    |
 |---------------------------|-------------|---------|---------------------------------------------------------------------------------------------------------------------------------------|
 | `bind_bot_appid`          | `str`       | `''`    | 绑定机器人 appid（仪表盘可视化选择）。留空自动使用第一个 bot。绑定后所有功能均走该 bot，**其他 bot 的事件被静默忽略**。appid 为纯数字，手工填写可不加引号                                           |
-| `image_hosting`           | `str`       | `'any'` | Markdown 图片内嵌使用的图床。`any`（默认）按主框架优先级自动依次尝试；也可指定单个（`cos` / `nature` / `bilibili` / `chatglm` / `ukaka` / `xingye`）省去逐个重试；失败走 msg_type=7 |
+| `image_hosting`           | `str`       | `'any'` | Markdown 图片内嵌使用的图床。`any`（默认）按主框架优先级自动依次尝试；也可指定单个（`cos` / `cnb` / `bilibili` / `qq_channel` / `qq_file` / `self_hosted`）省去逐个重试；失败走 msg_type=7 |
 | `refresh_wait_timeout`    | `float`     | `15.0`  | 配额耗尽时阻塞等待用户点击刷新按钮的秒数；超时改走主动消息（不再用过期 msg_id 强发）                                                                                        |
 | `button_cooldown`         | `float`     | `3.0`   | 回调按钮的用户级冷却秒数，从上一次放行的点击算起：期间再点同一按钮回官方状态「重复操作」、点其他按钮回「操作频繁」，机器人不回复也不转发引擎；「刷新会话」不受限。`0` 关闭，负数自动归 0                                       |
 | `image_upload_dedup_ttl`  | `float`     | `60.0`  | 同份图片上传去重 TTL（秒）。`>0` 启用 content-hash URL 缓存 + in-flight Future 共享（多并发上传只打图床一次）；`0` 关闭去重每次重传；filename 唯一化始终启用                          |
@@ -233,7 +233,7 @@ menu_game_buttons:
 
 > 💡 **图床（可选）**：启用 ElainaBot 主框架的 `image_hosting` 模块并配置目标图床后，本插件就会用 markdown `![](url)` 内嵌发送游戏图片（保留原生 `<@>` 提及和按钮）
 > 本插件 `config.yaml` 的 `image_hosting` 默认 `any`，按主框架优先级依次尝试可用图床；填单个图床名则**只尝试这一个**（省去逐个重试的耗时）。两种方式全部失败都立即回退 `msg_type=7` 媒体
-> 注意：图床域名需先在 QQ 开放平台「消息 URL 配置」里报备，否则消息不显示（COS 自有 CDN 与 Nature 的 download.nature.qq.com 最易过审）。
+> 注意：图床域名需先在 QQ 开放平台「消息 URL 配置」里报备，否则消息不显示。若旧配置指定了已下线的 `nature`、`xingye` 或 `chatglm`，请改选框架中可用的图床，或设为 `any` 使用框架优先级。
 
 > 💡 **全量群（可选）**：主框架 `config/bot.yaml` 里 `non_at_message.enabled` 或 `non_at_message.group_whitelist` 配的群，本插件会自动适配——
 > 监听 `GROUP_MESSAGE_CREATE`（仍强制 `is_at_self` 检查，日常对话不会触发引擎，但其消息 ID 会用来被动回复），且这些群里 bot 不再追加「刷新会话」按钮，被动配额耗尽时直接走主动消息。

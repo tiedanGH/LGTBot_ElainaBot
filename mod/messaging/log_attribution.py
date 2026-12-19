@@ -78,7 +78,7 @@ def _note_push_result(ret) -> None:
             return
         code = None
         if isinstance(data, dict):
-            code = data.get('code') or data.get('err_code')
+            code = data.get('err_code', data.get('code'))
         import sys
         m = sys.modules.get('plugins.LGTBot_ElainaBot.mod.stats.metrics')
         if m is not None:

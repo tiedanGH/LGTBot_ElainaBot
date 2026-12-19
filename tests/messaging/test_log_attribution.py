@@ -27,9 +27,10 @@ def _capture(monkeypatch):
 def test_note_push_result_records_only_definite_failure(monkeypatch):
     seen = _capture(monkeypatch)
     log_attribution._note_push_result((False, {'message': 'x', 'code': 40034102}, {}))
-    log_attribution._note_push_result((False, {'err_code': 22009}, {}))   # code 缺失退 err_code
+    log_attribution._note_push_result((False, {'err_code': 22009}, {}))
+    log_attribution._note_push_result((False, {'code': 11255, 'err_code': 40034105}, {}))
     log_attribution._note_push_result((False, 'not-a-dict', {}))          # 无错误体 → code None
-    assert seen == [40034102, 22009, None]
+    assert seen == [40034102, 22009, 40034105, None]
 
 
 def test_note_push_result_ignores_success_and_mocks(monkeypatch):
