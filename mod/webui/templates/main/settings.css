@@ -61,7 +61,7 @@
 /* 权限分级:最高风险红底,高风险黄底,只读页面蓝底 */
 .settings-tab.crit { background: color-mix(in srgb, #dc3545 9%, var(--panel)); border-color: color-mix(in srgb, #dc3545 40%, var(--border)); }
 .settings-tab.crit .ui-icon { color: #dc3545; }
-.settings-tab.risk { background: color-mix(in srgb, var(--caution) 13%, var(--panel)); border-color: color-mix(in srgb, var(--caution) 40%, var(--border)); }
+.settings-tab.risk { background: color-mix(in srgb, var(--caution-fill) 14%, var(--panel)); border-color: color-mix(in srgb, var(--caution-fill) 55%, var(--border)); }
 .settings-tab.risk .ui-icon { color: var(--caution); }
 .settings-tab.safe { background: color-mix(in srgb, var(--out) 10%, var(--panel)); border-color: color-mix(in srgb, var(--out) 35%, var(--border)); }
 .settings-tab.safe .ui-icon { color: var(--out); }
@@ -100,7 +100,7 @@
 }
 .acc-chip .ui-icon { width: 13px; height: 13px; }
 .acc-chip.crit { background: color-mix(in srgb, #dc3545 14%, transparent); color: #dc3545; }
-.acc-chip.risk { background: color-mix(in srgb, var(--caution) 20%, transparent); color: var(--caution); }
+.acc-chip.risk { background: color-mix(in srgb, var(--caution-fill) 24%, transparent); color: var(--caution); }
 .acc-chip.safe { background: color-mix(in srgb, var(--out) 14%, transparent); color: var(--out); }
 .acc-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .acc-restart-pick { align-self: flex-start; }

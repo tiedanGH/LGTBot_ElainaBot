@@ -117,7 +117,7 @@ function dashRoomRow(m, waiting) {
     : (since ? '<span class="dash-match-since" title="已进行时长">' +
                  '<svg class="ui-icon"><use href="#i-clock"/></svg>' + since + '</span>' : '');
   return '<div class="dash-match-row' + (waiting ? ' waiting' : '') + '">' +
-    '<span class="dash-match-type ' + (isUid ? 'dm' : 'grp') + '">' +
+    '<span class="chat-tag ' + (isUid ? 'dm' : 'grp') + '">' +
       (isUid ? '私信' : '群聊') + '</span>' +
     '<span class="dash-match-game" title="游戏">' + game + '</span>' +
     '<span class="dash-match-loc" title="' + (isUid ? '用户' : '群') + '">' + loc + '</span>' +
@@ -359,7 +359,7 @@ function dashRenderCheckItems(id, items, isCompile) {
   if (!box) return;
   if (!items || !items.length) { box.innerHTML = '<div class="dash-check-empty">无</div>'; return; }
   box.innerHTML = items.map(it => {
-    /* 编译依赖缺失但可用预编译规避 → 灰点 +「预编译无需」标,不算错误(红); 运行时 warn 项缺失 → 黄点,计警告不计严重异常 */
+    /* 编译依赖缺失但可用预编译规避 → 灰点 +「预编译无需」标,不算错误(红); 运行时 warn 项缺失 → 橙点,计警告不计严重异常 */
     let dotCls, skipTag = '';
     if (it.ok) dotCls = 'dot-ok';
     else if (isCompile) { dotCls = 'dot-skip'; skipTag = '<span class="dash-check-skip">预编译无需</span>'; }
@@ -379,7 +379,7 @@ function dashSetSelfcheckCollapsed(collapsed) {
   if (section) section.classList.toggle('is-collapsed', collapsed);
 }
 
-/* 折叠态只在首屏自动决定一次(全绿才折叠);之后任何刷新只更新检查项与红黄计数,
+/* 折叠态只在首屏自动决定一次(全绿才折叠);之后任何刷新只更新检查项与红橙计数,
    不改变折叠态 —— 此后折叠与否只由用户点标题控制。 */
 let dashSelfcheckInited = false;
 
@@ -803,7 +803,7 @@ async function dashInitRepo() {
     if (data.success) {
       parts.push('<div class="dash-msg-ok">' + statusIcon('ok') + escapeHtml(data.message) + '</div>');
       if (data.fallback_to_main) {
-        parts.push('<div class="dash-msg-warn">' + statusIcon('warn') + '当前版本 tag 在远端不存在，' +
+        parts.push('<div class="dash-msg-caution">' + statusIcon('caution') + '当前版本 tag 在远端不存在，' +
                    '已 fallback 到 origin/main</div>');
       }
     } else {
@@ -943,7 +943,7 @@ async function dashDoUpdateSubmodule() {
  */
 const DASH_CLEAR_PROMPTS = {
   avatar: [
-    '清理「头像缓存」(engine/images/avatar)？\n所有用户头像图片将被删除，引擎下次需要时会自动重新下载。',
+    '清理「头像缓存」(engine/images/avatar)？\n\n所有用户头像图片将被删除，引擎下次需要时会自动重新下载。',
     '再次确认：删除头像缓存，无法恢复？',
   ],
   avatar_7d: [
@@ -951,7 +951,7 @@ const DASH_CLEAR_PROMPTS = {
     '再次确认：删除 7 天前的头像缓存，无法恢复？',
   ],
   gen: [
-    '清理「图片缓存」(engine/images/gen)？\n所有已发送过的渲染图片缓存将被删除，不影响已发出的消息。',
+    '清理「图片缓存」(engine/images/gen)？\n\n所有已发送过的渲染图片缓存将被删除，不影响已发出的消息。',
     '再次确认：删除全部图片缓存，无法恢复？',
   ],
   gen_7d: [
@@ -959,7 +959,7 @@ const DASH_CLEAR_PROMPTS = {
     '再次确认：删除 7 天前的图片缓存，无法恢复？',
   ],
   match_all: [
-    '清理「赛况缓存」全部 (engine/images/matches)？\n保存在 matches 的对局的记录将被删除，不会影响玩家战绩数据库。',
+    '清理「赛况缓存」全部 (engine/images/matches)？\n\n保存在 matches 的对局的记录将被删除，不会影响玩家战绩数据库。',
     '再次确认：删除全部赛况图，无法恢复？',
   ],
   match_7d: [

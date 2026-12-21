@@ -51,13 +51,6 @@
 .crash-copy { cursor: pointer; color: var(--text-muted); }
 .crash-copy:hover { color: var(--accent); text-decoration: underline; }
 .crash-copied { color: var(--accent) !important; }
-/* 私信触发徽章(列表「群」列 + 弹窗「群」项:无群号,标记为私信) */
-.crash-dm {
-  display: inline-block; padding: 2px 8px; border-radius: 10px;
-  font-size: 11px; font-weight: 600; white-space: nowrap;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: color-mix(in srgb, var(--accent) 80%, var(--text));
-}
 
 /* 信号徽章:SIGABRT 橙、SIGSEGV/SIGBUS 红、其余灰 */
 .crash-sig {

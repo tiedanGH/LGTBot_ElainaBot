@@ -159,7 +159,7 @@ async function cfgSave(key) {
       const warn = (data.warnings && data.warnings.length)
         ? '（提醒：' + data.warnings.join('；') + '）' : '';
       const okText = state.format === 'text' ? '已保存' : '校验通过并已保存';
-      cfgShowMsg(key, okText + state.saveHint + warn, warn ? 'warn' : 'ok');
+      cfgShowMsg(key, okText + state.saveHint + warn, warn ? 'caution' : 'ok');
       state.original = text;
       delete editor.dataset.dirty;
     } else {
@@ -428,7 +428,7 @@ async function pcfgSave() {
       if (data.reordered) notes.push('已按代码中的字段顺序整理');
       if (data.warnings && data.warnings.length) notes.push('提醒：' + data.warnings.join('；'));
       cfgShowMsg('yaml', '校验通过并已保存' + state.saveHint + (notes.length ? '（' + notes.join('；') + '）' : ''),
-                 data.warnings && data.warnings.length ? 'warn' : 'ok');
+                 data.warnings && data.warnings.length ? 'caution' : 'ok');
       pcfg.dirtyShown = false;
     } else {
       pcfgShowErr('未保存 —— ' + ((data.errors && data.errors.length) ? data.errors.join('；') : '保存失败'));
@@ -471,7 +471,7 @@ async function cfgUrgentToggle() {
   const ok = await dashConfirm(
     isOn
       ? '确认关闭紧急公告？\n\n欢迎菜单将不再展示公告，新群建房也不再额外通知。\n已通知群记录会保留（重新启用时这些群不会被重复通知）。'
-      : '确认启用紧急公告？\n\n欢迎菜单会展示当前公告文案；启用后每个群首次新建游戏房间时，会额外收到一条紧急公告。\n状态写入数据文件，重启后依然生效，直到手动关闭。',
+      : '确认启用紧急公告？\n\n欢迎菜单将展示公告文案；启用后每个群首次新建游戏时，会额外收到紧急公告提示。\n状态写入数据文件，重启后依然生效，直到手动关闭。',
     {level: isOn ? 'info' : 'warn', okText: isOn ? '关闭' : '启用'}
   );
   if (!ok) return;
@@ -533,7 +533,7 @@ async function cfgReloadConfig() {
                  (data.admin_count || 0) + ' 人</div>');
     }
     if (data.note) {
-      parts.push('<div class="dash-msg-warn">' + statusIcon('warn') + escapeHtml(data.note) + '</div>');
+      parts.push('<div class="dash-msg-caution">' + statusIcon('caution') + escapeHtml(data.note) + '</div>');
     }
     resEl.innerHTML = parts.join('');
   } catch (e) {

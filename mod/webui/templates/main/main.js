@@ -37,9 +37,9 @@ function escapeHtml(s) {
     ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
-/* ──── 状态提示图标 ──── 成功 / 失败 / 警告等提示在文字前放 SVG 图标;日志与发往 QQ 的文案仍用 emoji */
+/* ──── 状态提示图标 ──── 成功 / 失败 / 警告等提示在文字前放 SVG 图标;warn 是尚未执行的警告(橙),caution 是执行成功但带警告(黄);日志与发往 QQ 的文案仍用 emoji */
 const STATUS_ICONS = {
-  ok: '#i-check-circle', err: '#i-x-circle', warn: '#i-alert-circle', partial: '#i-circle-half',
+  ok: '#i-check-circle', err: '#i-x-circle', warn: '#i-alert-circle', caution: '#i-alert-circle', partial: '#i-circle-half',
   busy: '#i-hourglass', pause: '#i-pause', stop: '#i-stop', new: '#i-sparkle', tip: '#i-bulb',
 };
 function statusIcon(kind) {

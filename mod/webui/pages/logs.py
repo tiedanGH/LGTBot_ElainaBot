@@ -15,7 +15,7 @@
 HTML / JS 片段在 ``templates/logs/`` 子目录，``TAB_HTML`` / ``TAB_JS`` 在
 import 时一次性读入。``get_data()`` 序列化当前 deque 为 JSON,由
 ``webui/main.py`` 的 ``_render_html()`` 内嵌到 ``<script id="log-data">``。
-功能:筛选(全部/收到/发出/群聊/私聊)+ 自动刷新切换 + 主题切换。
+功能:筛选(全部/收到/发出/群聊/私信)+ 自动刷新切换 + 主题切换。
 """
 
 from __future__ import annotations

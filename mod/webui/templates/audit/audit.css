@@ -82,18 +82,19 @@ html[data-theme="dark"] [data-cat="message"] { --cat: #f283a8; }
   transition: background .15s, color .15s, border-color .15s;
 }
 /* 结果与来源 chip 的颜色 */
-.audit-chip[data-src="指令"] { --cat: var(--img); --cat-solid: var(--img); }
+.audit-chip[data-src="指令"] { --cat: var(--img); --cat-solid: #c26a00; }
 .audit-chip[data-src="API"] { --cat: var(--accent); --cat-solid: var(--accent); }
-.audit-chip[data-src="自动"] { --cat: var(--in); --cat-solid: var(--in); }
+.audit-chip[data-src="自动"] { --cat: var(--in); --cat-solid: #1f9d55; }
 /* 子账号来源单独一色,「子」字加粗加深(深色主题提亮) */
 .audit { --sub-src: #a33ea1; --sub-src-strong: #5f1c5d; }
 html[data-theme="dark"] .audit { --sub-src: #df8ddd; --sub-src-strong: #f8dcf7; }
 .audit-chip[data-dim="actor"] { --cat: var(--sub-src); --cat-solid: #a33ea1; }
 .audit-chip[data-dim="actor"]:not(.active) b, .audit-badge-sub b { color: var(--sub-src-strong); font-weight: 700; }
-.audit-chip[data-result="ok"] { --cat: var(--in); --cat-solid: var(--in); }
+.audit-chip[data-result="ok"] { --cat: var(--in); --cat-solid: #1f9d55; }
 .audit-chip[data-result="err"] { --cat: #dc3545; --cat-solid: #dc3545; }
-.audit-chip[data-result="partial"] { --cat: var(--img); --cat-solid: var(--img); }
-.audit-chip[data-result="warn"] { --cat: var(--caution); --cat-solid: var(--caution); }
+.audit-chip[data-result="partial"] { --cat: var(--partial); --cat-solid: #d35400; }
+.audit-chip[data-result="warn"] { --cat: var(--caution); --cat-solid: #a07000; }
+.audit-chip[data-result="warn"]:not(.active) { background: color-mix(in srgb, var(--caution-fill) 20%, var(--panel)); }
 .audit-chip .ui-icon, .audit-cat .ui-icon { width: 14px; height: 14px; }
 /* 「全部」没选中时用更深的灰,与灰色的「面板」区分 */
 .audit-chip[data-value=""]:not(.active) { --cat: var(--text); background: color-mix(in srgb, var(--text) 20%, var(--panel)); }
@@ -147,7 +148,7 @@ html[data-theme="dark"] .audit { --sub-src: #df8ddd; --sub-src-strong: #f8dcf7; 
 .audit-result-ok { color: var(--in); }
 .audit-result-err { color: #dc3545; }
 .audit-result-pending { color: var(--text-muted); }
-.audit-result-partial { color: var(--img); }
+.audit-result-partial { color: var(--partial); }
 .audit-result-warn { color: var(--caution); }
 /* 详情列:width:100% 吃掉全部剩余;max-width:0 是 auto 布局下让内部 ellipsis 生效的关键,没有它 td 会被长内容撑开 */
 .audit-col-detail { width: 100%; max-width: 0; }

@@ -251,7 +251,8 @@ select.titles-level-select option { font-weight: 400; }
 .titles-head-note { font-size: 11px; color: var(--warn); margin-top: 2px; }
 .titles-ops { display: flex; gap: 6px; flex: 0 0 auto; }
 .titles-ops .dash-btn { white-space: nowrap; }
-.titles-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 最多显示 4 行,多的滚动;底部留 3px 给套装胶囊的叠层描边 */
+.titles-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 125px; overflow-y: auto; padding-bottom: 3px; }
 .titles-hint { font-size: 12px; color: var(--text-faint); }
 .titles-empty {
   grid-column: 1 / -1;
@@ -329,11 +330,11 @@ select.titles-level-select option { font-weight: 400; }
 .titles-eq input { accent-color: var(--accent); width: 14px; height: 14px; cursor: pointer; }
 .titles-edit-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .titles-edit-msg { flex: 1 1 160px; font-size: 12px; }
-/* 编辑状态:新增绿、修改黄、删除红;黄色混入文字色,浅色主题压暗、深色主题提亮 */
+/* 编辑状态:新增绿、修改黄、删除红 */
 .titles-edit-stat { flex: 0 0 auto; font-size: 12px; color: var(--text-faint); white-space: nowrap; }
 .titles-edit-stat span { font-weight: 600; }
 .titles-edit-stat .add { color: var(--in); }
-.titles-edit-stat .mod { color: color-mix(in srgb, #f1c40f 75%, var(--text)); }
+.titles-edit-stat .mod { color: var(--caution); }
 .titles-edit-stat .del { color: #dc3545; }
 .titles-edit-stat .sep { color: var(--text); margin: 0 6px; }
 .titles-edit-msg:empty { display: none; }

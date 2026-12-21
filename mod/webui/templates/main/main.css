@@ -14,7 +14,9 @@
   --out: #1d6fdc;
   --img: #e08600;
   --warn: #d97706;
-  --caution: #ca8a04;
+  --caution: #a07000;
+  --caution-fill: #f5b800;
+  --partial: #d35400;
   --perm-full: #2b7fc9;
   --perm-push: #7d5bd0;
   --tag-bg: #eef0f7;
@@ -40,6 +42,8 @@
   --img: #ff9800;
   --warn: #ffa726;
   --caution: #fbc02d;
+  --caution-fill: #fbc02d;
+  --partial: #ff7a3d;
   --perm-full: #74c0f4;
   --perm-push: #b49bf5;
   --tag-bg: #2a2a3e;
@@ -156,7 +160,7 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
 /* 子账号视图里只有主管理员能用的入口(API Token、模拟发送等) */
 .sub-view .admin-only { display: none !important; }
 /* 计划重启按钮激活(维护模式开启)时橙色高亮,提醒管理员当前挡着新游戏 */
-.planned-btn.active { border-color: #e6a23c; color: #e6a23c; }
+.planned-btn.active { border-color: var(--warn); color: var(--warn); }
 
 .topbar-actions {
   display: flex; align-items: center; gap: 8px;
@@ -308,11 +312,17 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
 }
 .dash-btn-small { padding: 4px 10px; font-size: 11px; }
 
+/* ── 群聊 / 私信标签(仪表盘、消息日志、崩溃转储共用) ── */
+.chat-tag { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 500; white-space: nowrap; }
+.chat-tag.grp { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.chat-tag.dm { background: color-mix(in srgb, var(--in) 18%, transparent); color: var(--in); }
+
 /* ── 消息色彩(检查更新/保存配置/缓存清理 共用) ── */
 .dash-msg-ok { color: var(--in); }
 .dash-msg-warn { color: var(--img); }
+.dash-msg-caution { color: var(--caution); }
 .dash-msg-err { color: #dc3545; }
-.dash-msg-partial { color: var(--img); }
+.dash-msg-partial { color: var(--partial); }
 .dash-msg-info { color: var(--text-muted); }
 
 .dash-pre {

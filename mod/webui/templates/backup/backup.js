@@ -172,8 +172,9 @@ async function backupCreate() {
   try {
     const data = await backupFetchFragment(BACKUP_CREATE_ROUTE + TOKEN_QS);
     if (data.success) {
-      backupShowMsg((data.message || '已生成备份') + (data.zip_name ? ' (' + data.zip_name + ')' : ''), 'ok');
-      if (data.skipped && data.skipped.length > 0) {
+      const skipped = (data.skipped || []).length;
+      backupShowMsg((data.message || '已生成备份') + (data.zip_name ? ' (' + data.zip_name + ')' : '') + (skipped ? '，跳过 ' + skipped + ' 个文件' : ''), skipped ? 'caution' : 'ok');
+      if (skipped) {
         console.warn('[backup] 跳过的文件:', data.skipped);
       }
       await backupRefresh();

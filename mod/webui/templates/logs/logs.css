@@ -11,13 +11,10 @@
 .filters button.active {
   background: var(--accent); color: var(--accent-text); border-color: var(--accent);
 }
-/* 群聊 / 私聊各一色 */
-#tab-logs { --kind-group: #0f8f84; --kind-group-solid: #0d7a71; --kind-private: #7d5bd0; --kind-private-solid: #6a4bbd; }
-html[data-theme="dark"] #tab-logs { --kind-group: #3cc9b9; --kind-private: #b49bf5; }
-.filters button[data-f="group"] { color: var(--kind-group); }
-.filters button[data-f="private"] { color: var(--kind-private); }
-.filters button[data-f="group"].active { background: var(--kind-group-solid); border-color: var(--kind-group-solid); color: #fff; }
-.filters button[data-f="private"].active { background: var(--kind-private-solid); border-color: var(--kind-private-solid); color: #fff; }
+/* 群聊 / 私信与 .chat-tag 同色 */
+.filters button[data-f="group"]:not(.active) { color: var(--accent); }
+.filters button[data-f="private"]:not(.active) { color: var(--in); }
+.filters button[data-f="private"].active { background: #1f9d55; border-color: #1f9d55; color: #fff; }
 .filters .spacer { flex: 1; }
 .filters .stats { font-size: 12px; color: var(--text-muted); font-family: monospace; }
 /* 自动刷新 / 模拟发送 / API 管理成组换行,窄屏不拆散 */
@@ -56,12 +53,8 @@ html[data-theme="dark"] #tab-logs { --kind-group: #3cc9b9; --kind-private: #b49b
   white-space: pre-wrap; line-height: 1.5;
 }
 .log-row .img-mark { color: var(--img); font-weight: 600; }
-.log-row .kind-tag {
-  display: inline-block; padding: 1px 5px; border-radius: 3px; font-size: 9px; line-height: 12px; vertical-align: 1px;
-  background: var(--tag-bg); color: var(--tag-text); margin-right: 4px;
-}
-.log-row .kind-tag.group { background: color-mix(in srgb, var(--kind-group) 16%, transparent); color: var(--kind-group); font-weight: 600; }
-.log-row .kind-tag.private { background: color-mix(in srgb, var(--kind-private) 16%, transparent); color: var(--kind-private); font-weight: 600; }
+/* 上下留白收窄,行高不变 */
+.log-row .chat-tag { padding: 0 7px; margin-right: 6px; line-height: 17px; }
 .log-list .empty {
   padding: 48px; text-align: center; color: var(--text-faint); font-size: 13px;
 }

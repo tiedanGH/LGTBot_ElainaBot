@@ -166,7 +166,7 @@ def self_check() -> dict:
     ldd 还会额外揪出清单外的缺失外部库。产物 / ldd 不可用时回退 ldconfig/lib 目录静态判定。
     Boost.System(header-only)、glog(默认 OFF)、gflags(被 --as-needed 丢弃)都**不是**运行时依赖,不列。
 
-    warn 级(``warn: True``,前端黄点、计入警告计数、不算严重异常):Qt 图片渲染 ——
+    warn 级(``warn: True``,前端橙点、计入警告计数、不算严重异常):Qt 图片渲染 ——
     markdown2image 需要 Qt5 WebKit 或 Qt6 WebEngine **其一**(二选一,detail 注明当前后端),
     缺失引擎仍可启动、只是图片渲染不可用。
 
@@ -226,7 +226,7 @@ def self_check() -> dict:
                 runtime.append({'name': f'系统库 {so}', 'ok': False,
                                 'detail': f'缺 {so}，需安装运行时库(见 DEPLOY)'})
 
-    # ── Qt 图片渲染(warn 级:二选一,缺失黄点计警告,引擎仍可启动) ─────────────
+    # ── Qt 图片渲染(warn 级:二选一,缺失橙点计警告,引擎仍可启动) ─────────────
     # markdown2image 出图后端:Qt5 走 WebKit、Qt6 走 WebEngine,**二选一**即可。
     # 用 _lib_present 区分并命名当前后端;缺失只影响图片渲染。
     qt5 = _lib_present('libQt5WebKit')          # 匹配 libQt5WebKit{,Widgets}*.so

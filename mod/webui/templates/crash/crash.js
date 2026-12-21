@@ -53,7 +53,7 @@ function crashIdCell(v) {
 function crashUidCell(d) { return crashIdCell(d.uid); }
 /* 群聊列:群聊显示完整 gid(可复制);私信(is_uid=1,无 gid)标「私信触发」;无则 — */
 function crashGidCell(d) {
-  if (d.is_uid === 1) return '<span class="crash-dm">私信触发</span>';
+  if (d.is_uid === 1) return '<span class="chat-tag dm">私信触发</span>';
   return crashIdCell(d.gid);
 }
 
@@ -323,7 +323,7 @@ function crashRenderMeta(meta) {
   // 触发源分「用户」「群」两项独立展示;私信在群项标「私信触发」
   rows.push(crashMetaItem('用户', meta.uid ? escapeHtml(meta.uid) : '—'));
   let gidVal;
-  if (meta.is_uid === 1) gidVal = '<span class="crash-dm">私信触发</span>';
+  if (meta.is_uid === 1) gidVal = '<span class="chat-tag dm">私信触发</span>';
   else if (meta.gid) gidVal = escapeHtml(meta.gid);
   else gidVal = '—';
   rows.push(crashMetaItem('群聊', gidVal));

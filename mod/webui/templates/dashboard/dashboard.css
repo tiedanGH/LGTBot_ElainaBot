@@ -132,16 +132,6 @@
   padding: 8px 12px; font-size: 13px;
   background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
 }
-.dash-match-type {
-  display: inline-block; padding: 2px 8px; border-radius: 10px;
-  font-size: 11px; font-weight: 500; white-space: nowrap;
-}
-.dash-match-type.grp {
-  background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent);
-}
-.dash-match-type.dm {
-  background: color-mix(in srgb, var(--in) 18%, transparent); color: var(--in);
-}
 .dash-match-game { font-weight: 600; color: var(--text); white-space: nowrap; }
 .dash-match-loc {
   color: var(--text-muted); display: inline-flex; align-items: center; gap: 6px;
@@ -234,7 +224,7 @@
 .dash-selfcheck-badge { font-size: 13px; font-weight: 700; margin-left: 4px; }
 .dash-selfcheck-badge.bad  { color: #dc3545; }    /* 有红色异常:红字计数 */
 .dash-selfcheck-badge.ok   { color: var(--in); }  /* 无异常且无警告:绿字「环境正常」 */
-.dash-selfcheck-badge.warn { color: #e6a23c; }    /* 警告计数:黄字(与红字计数可并存) */
+.dash-selfcheck-badge.warn { color: var(--warn); } /* 警告计数:橙字(与红字计数可并存) */
 .dash-selfcheck-badge:empty { display: none; }
 .dash-selfcheck-body.collapsed { display: none; }
 #dash-selfcheck-section.is-collapsed .dash-section-header { margin-bottom: 0; }
@@ -252,7 +242,7 @@
 .dash-check-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; }
 .dash-check-dot.dot-ok   { background: var(--in); }
 .dash-check-dot.dot-bad  { background: #dc3545; }
-.dash-check-dot.dot-warn { background: #e6a23c; }
+.dash-check-dot.dot-warn { background: var(--warn); }
 .dash-check-dot.dot-skip { background: var(--text-faint); }
 .dash-check-name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dash-check-skip { font-size: 10px; color: var(--text-faint); border: 1px solid var(--border);

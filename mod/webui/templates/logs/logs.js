@@ -43,7 +43,7 @@ function logsRender() {
     const dir = '<svg class="ui-icon"><use href="' +
       (l.direction === 'in' ? '#i-arrow-down' : '#i-arrow-up') + '"/></svg>' +
       (l.direction === 'in' ? '收' : '发');
-    const kindTag = l.kind === 'group' ? '<span class="kind-tag group">群</span>' : '<span class="kind-tag private">私</span>';
+    const kindTag = l.kind === 'group' ? '<span class="chat-tag grp">群聊</span>' : '<span class="chat-tag dm">私信</span>';
     const who = l.gid
       ? kindTag + 'g:' + escapeHtml(l.gid.slice(0, 16))
       : kindTag + 'u:' + escapeHtml((l.uid || '').slice(0, 16));
