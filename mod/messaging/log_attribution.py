@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""对主框架 ``MessageSender`` 的两处类级补丁:push 日志归类 + 发送失败计数。
+"""对主框架 ``MessageSender`` 的两处类级补丁(push 日志归类 + 发送失败计数),以及拦下本插件报错模板的 ``send_failed`` 钩子。
 
 ① 日志归类:框架 ``_log_push`` 把每条 push 日志记成 ``log_type='proactive'`` +
 空 ``plugin_name``。本插件的 C++ 回调没有 event 上下文,只能走 push API,
@@ -9,6 +9,9 @@
 ② 失败计数:``_send_push`` 被 QQ 拒绝时**不抛异常**,只返回 ``(ok=False, 错误体,
 payload)``。计数放在类级补丁而非 callbacks 各调用点:引擎复用时 C++ 持有的是
 旧 callbacks 模块的函数,只有常驻 ``core.message.sender`` 的补丁新旧出站都会经过。
+
+③ 报错模板:push 被拒后框架会往同一目标再发一条 ``api_error`` 模板,频控时会和退避重发抢名额;
+本插件自己处理失败,用框架的 ``send_failed`` 钩子拦下,其他插件的消息照旧。
 
 CLAUDE.md §1 禁改 ``core/``,所以补丁从插件侧落:
 
@@ -22,7 +25,7 @@ CLAUDE.md §1 禁改 ``core/``,所以补丁从插件侧落:
      永远用第一次加载的旧 metrics。
 
 用法:
-  · ``@on_load`` 里调 ``install_once()`` —— 幂等,第二次直接跳过。
+  · ``@on_load`` 里调 ``install_once()`` —— 补丁幂等,钩子每次加载重新注册。
   · 本插件每次 ``sender.send_to_*`` 调用前用 ``with mark_outbound():`` 包住。
 """
 
@@ -31,11 +34,16 @@ from __future__ import annotations
 import contextvars
 import json
 
+from core.base.logger import get_logger, PLUGIN
+
 from .. import boot
+
+log = get_logger(PLUGIN, 'LGTBot')
 
 _PERSIST_KEY = 'log_attribution_ctxvar'
 _PATCHED_FLAG = '_lgtbot_log_push_patched'
 _SEND_PUSH_FLAG = '_lgtbot_send_push_patched'
+_HOOK_OWNER = 'LGTBot_ElainaBot'
 _PLUGIN_NAME = 'LGTBot 消息派发'   # 与 dispatcher.lgtbot_dispatch 的 @handler name 对齐
 
 
@@ -87,12 +95,30 @@ def _note_push_result(ret) -> None:
         pass
 
 
+async def _skip_failure_template(data):
+    """``send_failed`` 钩子:本插件出站返回 None(视为已处理,框架不发报错模板),其他插件原样放行。"""
+    return None if _get_ctxvar().get() else data
+
+
+def register_failure_hook() -> None:
+    """注册 ``send_failed`` 钩子;先按 owner 注销,热重载不叠加。"""
+    try:
+        from core.module.hook import get_hook_manager
+        hooks = get_hook_manager()
+        hooks.unregister_owner(_HOOK_OWNER)
+        # 返回 None 会中断后面的回调,排到最后让其他插件先收到
+        hooks.register('send_failed', _skip_failure_template, owner=_HOOK_OWNER, priority=10000)
+    except Exception as e:
+        log.warning(f'注册 send_failed 钩子失败,发送被拒时框架会多发一条报错模板: {e}')
+
+
 def install_once() -> None:
-    """对 ``MessageSender`` 做类级补丁(``_log_push`` 归类 + ``_send_push`` 计失败),幂等。
+    """对 ``MessageSender`` 做类级补丁(``_log_push`` 归类 + ``_send_push`` 计失败),幂等;并注册 ``send_failed`` 钩子。
 
     在 ``@on_load`` 内调用。两个补丁各自独立 flag,都已 patched 则 no-op
     (``core.message.sender`` 模块跨重载不卸载,补丁常驻进程内)。
     """
+    register_failure_hook()
     try:
         from core.message.sender import MessageSender
     except Exception:
