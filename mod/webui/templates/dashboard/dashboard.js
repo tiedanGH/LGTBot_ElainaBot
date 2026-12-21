@@ -18,6 +18,7 @@ const DASH_ROUTES = {
   do_update:          '/api/ext/lgtbot/update/pull',
   do_update_force:    '/api/ext/lgtbot/update/force',
   update_submodule:   '/api/ext/lgtbot/update/submodule',
+  reset_submodule:    '/api/ext/lgtbot/update/submodule-reset',
   init_repo:          '/api/ext/lgtbot/update/init-repo',
   download_update:    '/api/ext/lgtbot/update/download',
 };
@@ -30,9 +31,21 @@ const BIND_BOT_ROUTE = '/api/ext/lgtbot/bind-bot';
  *   'no_git' = 市场下载场景,按钮文案切「初始化为 git 仓库」,走 dashInitRepo */
 let dashRepoStatus = 'ok';
 
-/* 缓存最近一次拿到的 submodule info —— 给「更新子模块」按钮的 confirm
-   弹窗决定文案(初始化 vs 更新),也用来拼完整 git 命令展示。 */
+/* 缓存最近一次拿到的 submodule info —— 给子模块按钮的 confirm 弹窗拼文案与 git 命令 */
 let dashLastSubmoduleInfo = {};
+
+/* 子模块按钮当前的动作:init 初始化 / update 拉取 / reset 重置(红色) */
+let dashSubmoduleAction = 'update';
+
+function dashSetSubmoduleBtn(action) {
+  dashSubmoduleAction = action;
+  const btn = document.getElementById('dash-update-submodule');
+  btn.classList.toggle('dash-btn-danger', action === 'reset');
+  btn.classList.toggle('dash-btn-warn', action !== 'reset');
+  setBtnIcon(btn, action === 'reset' ? '#i-rotate-ccw' : '#i-download',
+             {init: '初始化子模块', update: '更新子模块', reset: '重置子模块'}[action]);
+  btn.style.display = '';
+}
 
 /* 桥接层(本插件)自身仓库跳转链接信息 {repo_url, repo_owner, repo_name},首屏 get_data 与「检查更新」结果都会填。 */
 let dashBridgeRepo = {};
@@ -621,8 +634,7 @@ function dashRenderSubmoduleStatus(sub) {
     }
     const reason = sub.status === 'missing' ? '文件夹不存在' : '文件夹为空或缺少 .git';
     detail.innerHTML = '<span class="dash-msg-err">' + statusIcon('err') + '子模块未初始化 (' + reason + ')</span>' + link;
-    setBtnIcon(btn, '#i-download', '初始化子模块');
-    btn.style.display = '';
+    dashSetSubmoduleBtn('init');
     return;
   }
 
@@ -655,16 +667,31 @@ function dashRenderSubmoduleStatus(sub) {
   /* 远端查询成功:对比 */
   const remote = sub.remote_commit || '—';
   if (sub.has_update) {
-    detail.innerHTML = '<span class="dash-msg-warn">' + statusIcon('new') + '本地 <b class="dash-mono">' +
+    /* 分叉时没法直接拉取,按钮换成红色的「重置子模块」 */
+    const diverged = sub.relation === 'diverged';
+    detail.innerHTML = '<span class="dash-msg-warn">' + statusIcon(diverged ? 'warn' : 'new') + '本地 <b class="dash-mono">' +
       escapeHtml(local) + '</b> → 远端 <b class="dash-mono">' +
-      escapeHtml(remote) + '</b></span>' + upstreamLink;
-    setBtnIcon(btn, '#i-download', '更新子模块');
-    btn.style.display = '';
+      escapeHtml(remote) + '</b>' + (diverged ? '，提交已分叉，无法直接拉取' : '') + '</span>' + upstreamLink;
+    dashSetSubmoduleBtn(diverged ? 'reset' : 'update');
+  } else if (sub.relation === 'ahead') {
+    detail.innerHTML = '<span class="dash-msg-ok">' + statusIcon('ok') + '本地 ' + escapeHtml(local) +
+      ' 已包含远端 ' + escapeHtml(remote) + '，无需更新</span>' + upstreamLink;
+    btn.style.display = 'none';
   } else {
     detail.innerHTML = '<span class="dash-msg-ok">' + statusIcon('ok') + '已是最新 (本地 ' +
       escapeHtml(local) + ' = 远端 ' + escapeHtml(remote) + ')</span>' + upstreamLink;
     btn.style.display = 'none';
   }
+}
+
+/* 后端逐步执行的 git 命令:(命令, 返回码, stdout, stderr) 列表 */
+function dashStagesHtml(stages) {
+  if (!Array.isArray(stages) || !stages.length) return '';
+  return '<ul class="dash-pluginconf-changes">' + stages.map(([label, rc, stdout, stderr]) => {
+    const out = [stdout, stderr].filter(Boolean).join('\n');
+    return '<li><code class="dash-mono">' + escapeHtml(label || '') + '</code> (rc=' + escapeHtml(String(rc)) + ')' +
+      (out ? '<pre class="dash-pre">' + escapeHtml(out) + '</pre>' : '') + '</li>';
+  }).join('') + '</ul>';
 }
 
 /* ──── 更新桥接层(git pull --ff-only origin main) ──── */
@@ -753,19 +780,7 @@ async function dashDoUpdateForce() {
     } else {
       html += '<div class="dash-msg-err">' + statusIcon('err') + escapeHtml(data.message || '强制更新失败') + '</div>';
     }
-    /* 后端返回的 stages 是 (label, rc, stdout, stderr) 元组列表 —— 同 init-repo */
-    if (Array.isArray(data.stages) && data.stages.length) {
-      const items = data.stages.map(s => {
-        const label = escapeHtml(s[0] || '');
-        const rc = s[1];
-        const out = (s[2] || '') + (s[3] ? (s[2] ? '\n' : '') + s[3] : '');
-        return '<li><code class="dash-mono">' + label + '</code> (rc=' +
-               escapeHtml(String(rc)) + ')' +
-               (out ? '<pre class="dash-pre">' + escapeHtml(out) + '</pre>' : '') +
-               '</li>';
-      });
-      html += '<ul class="dash-pluginconf-changes">' + items.join('') + '</ul>';
-    }
+    html += dashStagesHtml(data.stages);
     resEl.innerHTML = html;
     if (data.success) dashMarkBridgeUpdated();
   } catch (e) {
@@ -816,18 +831,7 @@ async function dashInitRepo() {
                    '可直接下载覆盖更新；或从插件市场重新安装最新版。</div>');
       }
     }
-    if (Array.isArray(data.stages) && data.stages.length) {
-      const items = data.stages.map(s => {
-        const label = escapeHtml(s[0] || '');
-        const rc = s[1];
-        const out = (s[2] || '') + (s[3] ? (s[2] ? '\n' : '') + s[3] : '');
-        return '<li><code class="dash-mono">' + label + '</code> (rc=' +
-               escapeHtml(String(rc)) + ')' +
-               (out ? '<pre class="dash-pre">' + escapeHtml(out) + '</pre>' : '') +
-               '</li>';
-      });
-      parts.push('<ul class="dash-pluginconf-changes">' + items.join('') + '</ul>');
-    }
+    parts.push(dashStagesHtml(data.stages));
     resEl.innerHTML = parts.join('');
     /* 成功 → 整页刷新,dashRepoStatus 会回到 'ok',按钮自动切回「检查更新」流程 */
     if (data.success) dashRefreshAll();
@@ -878,61 +882,46 @@ async function dashDoDownloadUpdate() {
   }
 }
 
-/* ──── 更新 / 初始化 lgtbot 子模块 ──── */
+/* ──── 初始化 / 更新 / 重置 lgtbot 子模块 ──── */
+async function dashConfirmSubmodule(action, path, branch) {
+  if (action === 'update') {
+    return dashConfirm('确认更新子模块「' + path + '」？\n\n将在子模块目录下执行命令：\n  git pull --ff-only origin ' + branch +
+      '\n\n只快进到远端最新提交，不会丢弃本地改动。更新后需要重新编译引擎。', {level: 'warn', okText: '更新'});
+  }
+  if (action === 'reset') {
+    return dashConfirm('⚠️ 确认重置子模块「' + path + '」？\n\n将在子模块目录下执行命令：\n  git fetch origin ' + branch + ' && git reset --hard FETCH_HEAD' +
+      '\n\n以下内容会永久丢失，无法恢复：\n· 本地独有、没有推送到远端的提交\n· 已跟踪文件的全部本地修改（包括嵌套子模块）' +
+      '\n\n未跟踪的文件会保留。需要留存改动时，请先自行备份。', {level: 'danger', okText: '重置'});
+  }
+  return await dashConfirm('确认初始化子模块「' + path + '」？\n\n将在插件目录下执行命令：\n  git submodule update --init --recursive --force ' + path +
+      '\n\n首次初始化会克隆完整的 lgtbot 仓库 (含 60+ 游戏插件)，通常需要 30 秒至几分钟。', {level: 'warn'}) &&
+    await dashConfirm('再次确认：初始化子模块「' + path + '」?\n\n将从远端克隆完整 lgtbot 仓库 (含 60+ 游戏插件) 到本地。\n' +
+      '若网络中断，需手动删除半残的 lgtbot/ 目录后重试。', {level: 'danger'});
+}
+
 async function dashDoUpdateSubmodule() {
+  const action = dashSubmoduleAction;
   const sub = dashLastSubmoduleInfo || {};
-  const path = sub.path || 'lgtbot';
-  const isInit = (sub.status === 'missing' || sub.status === 'empty');
-  const verb = isInit ? '初始化' : '更新';
-  const cmd = 'git submodule update --init --recursive --force ' + path;
-  const tail = isInit
-    ? '\n\n首次初始化会克隆完整的 lgtbot 仓库 (含 60+ 游戏插件)，通常需要 30 秒至几分钟。'
-    : '\n\n该命令会强制把本地子模块对齐到父仓库 gitlink，清除子模块内的本地修改。';
-
-  const ok1 = await dashConfirm(
-    '确认' + verb + '子模块「' + path + '」？\n\n将在插件目录下执行命令：\n  ' + cmd + tail,
-    {level: 'warn'}
-  );
-  if (!ok1) return;
-
-  const dangerText = isInit
-    ? '再次确认：初始化子模块「' + path + '」?\n\n' +
-      '将从远端克隆完整 lgtbot 仓库 (含 60+ 游戏插件) 到本地。\n' +
-      '若网络中断，需手动删除半残的 lgtbot/ 目录后重试。'
-    : '再次确认：更新子模块「' + path + '」?\n\n' +
-      '此操作会强制清除 lgtbot/ 内所有未提交的本地修改，无法恢复！\n' +
-      '请确认你不需要保留 lgtbot 子模块内的任何工作区改动。';
-  const ok2 = await dashConfirm(dangerText, {level: 'danger'});
-  if (!ok2) return;
+  if (!await dashConfirmSubmodule(action, sub.path || 'lgtbot', sub.branch || 'master')) return;
 
   const btn = document.getElementById('dash-update-submodule');
   const resEl = document.getElementById('dash-update-result');
-  const originalLabel = btnLabel(btn);
+  let next = action;
   btn.disabled = true;
-  setBtnIcon(btn, '#i-hourglass', isInit ? '初始化中……' : '更新中……');
+  setBtnIcon(btn, '#i-hourglass', {init: '初始化中……', update: '更新中……', reset: '重置中……'}[action]);
   try {
-    const data = await dashCallRoute(DASH_ROUTES.update_submodule);
-    let html = '';
-    if (data.command) {
-      html += '<div class="dash-msg-info">执行命令：<code class="dash-mono">' +
-              escapeHtml(data.command) + '</code></div>';
-    }
-    if (data.success) {
-      html += '<div class="dash-msg-ok">' + statusIcon('ok') + escapeHtml(data.message) + '</div>';
-    } else {
-      html += '<div class="dash-msg-err">' + statusIcon('err') +
-              escapeHtml(data.message || (verb + '失败')) + '</div>';
-    }
-    if (data.stdout) html += '<pre class="dash-pre">stdout:\n' + escapeHtml(data.stdout) + '</pre>';
-    if (data.stderr) html += '<pre class="dash-pre">stderr:\n' + escapeHtml(data.stderr) + '</pre>';
-    resEl.innerHTML = html;
+    const data = await dashCallRoute(action === 'reset' ? DASH_ROUTES.reset_submodule : DASH_ROUTES.update_submodule);
+    const kind = data.success ? 'ok' : data.partial ? 'partial' : 'err';
+    resEl.innerHTML = '<div class="dash-msg-' + kind + '">' + statusHtml(data.message || '操作失败', kind) + '</div>' + dashStagesHtml(data.stages);
+    /* 拉取时才发现分叉或冲突:按钮换成「重置子模块」 */
+    if (data.can_reset) next = 'reset';
     /* 成功后刷新整页 —— 本地 commit / 子模块 status 会跟着变 */
     if (data.success) dashRefreshAll();
   } catch (e) {
     resEl.innerHTML = '<span class="dash-msg-err">' + statusIcon('err') + escapeHtml(e.message) + '</span>';
   } finally {
     btn.disabled = false;
-    setBtnIcon(btn, '#i-download', originalLabel);
+    dashSetSubmoduleBtn(next);
   }
 }
 

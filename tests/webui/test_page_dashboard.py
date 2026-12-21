@@ -158,7 +158,7 @@ def test_submodule_status_without_git_is_empty_either_way(monkeypatch, tmp_path)
     """子模块目录缺 .git 都算未初始化(``empty``),不管里面有没有文件;目录不存在是 ``missing``。"""
     pd = _pd()
     monkeypatch.setattr(boot, 'PLUGIN_DIR', str(tmp_path))
-    monkeypatch.setattr(pd, '_local_submodule_commit', lambda p: pytest.fail('未 init 时不该读 HEAD'))
+    monkeypatch.setattr(pd, '_head_commit', lambda p: pytest.fail('未 init 时不该读 HEAD'))
     assert pd._get_submodule_info()['status'] == 'missing'
     sub = tmp_path / 'lgtbot'
     sub.mkdir()
@@ -239,6 +239,151 @@ def test_bridge_update_notes_reload_reason_before_git_changes_files(monkeypatch,
     assert _fragment_json(pd.render_do_update())['success'] is True
     assert _fragment_json(pd.render_do_update_force(''))['success'] is True
     assert seen == [('pull', '修复若干问题'), ('pull', '框架功能更新'), ('fetch', '框架功能更新'), ('reset', '')]
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# lgtbot 子模块:线性提交直接拉取,分叉时重置(用真实的 git 仓库跑)
+# ─────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def subm(monkeypatch, tmp_path, no_update_lock):
+    """上游仓库 ``up`` 与插件目录 ``plugin/lgtbot``(停在上游第一个提交的分离 HEAD);审计收进 ``records``。"""
+    import shutil
+    import subprocess
+    if not shutil.which('git'):
+        pytest.skip('没有 git')
+    pd = _pd()
+    for k, v in {'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}.items():
+        monkeypatch.setenv(k, v)
+    up, plugin = tmp_path / 'up', tmp_path / 'plugin'
+    sub = plugin / 'lgtbot'
+
+    def git(repo, *args):
+        return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(repo, name, text):
+        (repo / name).write_text(text, encoding='utf-8')
+        git(repo, 'add', name)
+        git(repo, 'commit', '-qm', text)
+        return git(repo, 'rev-parse', 'HEAD')
+
+    up.mkdir()
+    plugin.mkdir()
+    git(up, 'init', '-q')
+    git(up, 'checkout', '-q', '-b', 'master')
+    first = commit(up, 'a.txt', 'one')
+    git(plugin, 'clone', '-q', str(up), 'lgtbot')
+    git(sub, 'checkout', '-q', '--detach')
+    monkeypatch.setattr(boot, 'PLUGIN_DIR', str(plugin))
+    records = []
+    monkeypatch.setattr(pd.audit, 'record', lambda cat, action, detail='', **k: records.append((action, detail, k.get('ok', True), k.get('result', ''))))
+    return SimpleNamespace(pd=pd, up=up, sub=sub, git=git, commit=commit, first=first, records=records, head=lambda: git(sub, 'rev-parse', 'HEAD'))
+
+
+def test_linear_submodule_update_pulls_to_upstream(subm):
+    """★ 提交是线性的:在子模块里拉取到上游最新提交(分离 HEAD 也行),不碰没有冲突的本地改动;审计写明前后提交。"""
+    new = subm.commit(subm.up, 'a.txt', 'two')
+    (subm.sub / 'mine.txt').write_text('keep')
+    d = _fragment_json(subm.pd.render_update_submodule())
+    assert d['success'] is True and subm.head() == new and (subm.sub / 'mine.txt').read_text() == 'keep'
+    assert subm.records == [('更新 lgtbot 子模块', f'{subm.first[:7]} → {new[:7]}', True, '')]
+
+
+def test_diverged_submodule_is_left_alone_until_reset(subm):
+    """★ 提交分叉:更新不动子模块,回包让前端换成重置;重置后对齐上游,本地独有的提交与已跟踪文件的改动丢弃,未跟踪的文件保留。"""
+    new = subm.commit(subm.up, 'a.txt', 'two')
+    mine = subm.commit(subm.sub, 'b.txt', 'local')
+    d = _fragment_json(subm.pd.render_update_submodule())
+    assert (d['success'], d['relation'], d['can_reset']) == (False, 'diverged', True) and '分叉' in d['message'] and subm.head() == mine
+    (subm.sub / 'a.txt').write_text('dirty')
+    (subm.sub / 'mine.txt').write_text('keep')
+    d = _fragment_json(subm.pd.render_reset_submodule())
+    assert d['success'] is True and subm.head() == new
+    assert (subm.sub / 'a.txt').read_text() == 'two' and not (subm.sub / 'b.txt').exists() and (subm.sub / 'mine.txt').read_text() == 'keep'
+    assert [(r[0], r[2]) for r in subm.records] == [('更新 lgtbot 子模块', False), ('重置 lgtbot 子模块', True)]
+
+
+def test_conflicting_local_changes_offer_a_reset(subm):
+    """提交是线性的、但未提交的改动与更新冲突:不动工作区,同样让前端给出重置。"""
+    subm.commit(subm.up, 'a.txt', 'two')
+    (subm.sub / 'a.txt').write_text('dirty')
+    d = _fragment_json(subm.pd.render_update_submodule())
+    assert (d['success'], d['relation'], d['can_reset']) == (False, 'linear', True)
+    assert subm.head() == subm.first and (subm.sub / 'a.txt').read_text() == 'dirty'
+
+
+def test_unreachable_remote_never_suggests_a_reset(subm):
+    """★ 连不上远端:更新只报拉取失败、不给重置(哪怕上次取到过分叉的提交);重置在取到远端之前什么都不改。"""
+    subm.commit(subm.up, 'a.txt', 'two')
+    mine = subm.commit(subm.sub, 'b.txt', 'local')
+    assert _fragment_json(subm.pd.render_update_submodule())['can_reset'] is True
+    subm.git(subm.sub, 'remote', 'set-url', 'origin', str(subm.up) + '-gone')
+    d = _fragment_json(subm.pd.render_update_submodule())
+    assert d['success'] is False and 'can_reset' not in d and '网络' in d['message']
+    (subm.sub / 'a.txt').write_text('dirty')
+    assert _fragment_json(subm.pd.render_reset_submodule())['success'] is False
+    assert subm.head() == mine and (subm.sub / 'a.txt').read_text() == 'dirty'
+
+
+def test_nested_submodule_failure_counts_as_partial(subm):
+    """lgtbot 自身拉到最新、嵌套子模块同步失败:算部分成功,审计同样记「部分」。"""
+    (subm.up / '.gitmodules').write_text(f'[submodule "dep"]\n\tpath = dep\n\turl = {subm.up.as_posix()}-gone\n')
+    subm.git(subm.up, 'add', '.gitmodules')
+    subm.git(subm.up, 'update-index', '--add', '--cacheinfo', f'160000,{subm.first},dep')
+    subm.git(subm.up, 'commit', '-qm', 'nested')
+    d = _fragment_json(subm.pd.render_update_submodule())
+    assert (d['success'], d['partial'], d['can_reset']) == (False, True, True) and subm.head() == subm.git(subm.up, 'rev-parse', 'HEAD')
+    assert subm.records[-1][2:] == (False, subm.pd.audit.PARTIAL)
+
+
+def test_submodule_info_tells_linear_ahead_and_diverged(subm, monkeypatch):
+    """★ 检查更新:远端提交在本地时直接比对;不在本地时问 GitHub;本地已包含远端时不算有更新;浅克隆误判的分叉以 GitHub 为准。"""
+    pd = subm.pd
+    asked, answer, remote = [], [''], [subm.commit(subm.up, 'a.txt', 'two')]
+    monkeypatch.setattr(pd, '_query_upstream_commit', lambda *a: (remote[0][:7], remote[0], ''))
+    monkeypatch.setattr(pd, '_query_relation', lambda *a: asked.append(a[2:]) or answer[0])
+    look = lambda: (lambda i: (i['relation'], i['has_update']))(pd._get_submodule_info(query_remote=True))
+    answer[0] = 'linear'
+    assert look() == ('linear', True) and asked == [(subm.first, remote[0])]
+    subm.git(subm.sub, 'fetch', '-q', 'origin', 'master')
+    asked.clear()
+    assert look() == ('linear', True) and asked == []
+    mine = subm.commit(subm.sub, 'b.txt', 'local')
+    answer[0] = ''                                                              # GitHub 查不到时用本地判断
+    assert look() == ('diverged', True) and asked == [(mine, remote[0])]
+    answer[0] = 'linear'
+    assert look() == ('linear', True)
+    remote[0] = subm.first
+    assert look() == ('ahead', False)
+    remote[0] = mine
+    assert look() == ('', False)
+
+
+@pytest.mark.parametrize('reply, expected', [('ahead', 'linear'), ('behind', 'ahead'), ('diverged', 'diverged'), (404, 'diverged'), (403, ''), (OSError('断网'), '')])
+def test_github_compare_maps_to_relation(monkeypatch, reply, expected):
+    """GitHub 的比较结果换算成关系:上游没有本地提交(404)就是分叉;限流与断网时不下结论。"""
+    import io
+    import json
+    pd = _pd()
+
+    def urlopen(req, timeout):
+        if isinstance(reply, int):
+            raise pd.urllib.error.HTTPError(req.full_url, reply, 'x', {}, None)
+        if isinstance(reply, Exception):
+            raise reply
+        return io.BytesIO(json.dumps({'status': reply}).encode())
+
+    monkeypatch.setattr(pd.urllib.request, 'urlopen', urlopen)
+    assert pd._query_relation('o', 'r', 'a' * 40, 'b' * 40) == expected
+
+
+def test_uninitialized_submodule_still_goes_through_init(git_plugin_dir, monkeypatch):
+    """未初始化时「更新」走 submodule update --init;这时不能重置。"""
+    pd = git_plugin_dir
+    seen = []
+    monkeypatch.setattr(pd, '_git', lambda repo, args, timeout: seen.append(args[:3]) or (0, 'ok', ''))
+    assert _fragment_json(pd.render_reset_submodule())['success'] is False and seen == []
+    assert _fragment_json(pd.render_update_submodule())['success'] is True and seen == [['submodule', 'update', '--init']]
 
 
 def test_download_update_notes_reload_reason_before_overwriting(monkeypatch, git_plugin_dir):

@@ -372,24 +372,37 @@ def _parse_gitmodules() -> dict:
     return info
 
 
-def _local_submodule_commit(sub_path: str) -> tuple[str, str]:
-    """``git -C <plugin_dir>/<sub_path> rev-parse HEAD`` 取本地 commit。
-
-    返回 ``(short_sha, full_sha)``;失败返回 ``('', '')``。
-    """
-    sub_abs = os.path.join(boot.PLUGIN_DIR, sub_path)
+def _git(repo: str, args: list, timeout: float) -> tuple[int, str, str]:
+    """在 ``repo`` 里跑 git(带 SSH→HTTPS 改写),返回 ``(returncode, stdout, stderr)``;超时、没装 git 等记 -1 并把原因写进 stderr。"""
     try:
-        proc = subprocess.run(
-            ['git', '-C', sub_abs, 'rev-parse', 'HEAD'],
-            capture_output=True, text=True, timeout=5.0,
-        )
-        if proc.returncode != 0:
-            return '', ''
-        full = (proc.stdout or '').strip()
-        return (full[:7], full) if full else ('', '')
+        p = subprocess.run(['git', '-C', repo, *_GITHUB_SSH_TO_HTTPS_ARGS, *args], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return -1, '', f'超时（{timeout:.0f} 秒），可能是网络问题'
+    except FileNotFoundError:
+        return -1, '', '未找到 git 命令，请确认系统已安装 git'
     except Exception as e:
-        log.debug(f'rev-parse {sub_path} HEAD 失败：{e}')
-        return '', ''
+        return -1, '', f'执行异常：{e}'
+    return p.returncode, (p.stdout or '').strip(), (p.stderr or '').strip()
+
+
+def _head_commit(repo: str) -> tuple[str, str]:
+    """``repo`` 当前提交 ``(短 sha, 完整 sha)``;取不到返回 ``('', '')``。"""
+    rc, full, _err = _git(repo, ['rev-parse', 'HEAD'], 5.0)
+    return (full[:7], full) if rc == 0 and full else ('', '')
+
+
+def _local_relation(repo: str, local: str, remote: str) -> str:
+    """只用本地已有的对象判断 ``local`` 与 ``remote`` 的关系:
+
+    ``linear``(能快进到 remote)/ ``ahead``(已包含 remote)/ ``diverged``(分叉);远端提交不在本地时返回 ``''``。
+    """
+    if not local or not remote or _git(repo, ['cat-file', '-e', remote + '^{commit}'], 5.0)[0] != 0:
+        return ''
+    forward = _git(repo, ['merge-base', '--is-ancestor', local, remote], 15.0)[0]
+    if forward == 0:
+        return 'linear'
+    backward = _git(repo, ['merge-base', '--is-ancestor', remote, local], 15.0)[0]
+    return 'ahead' if backward == 0 else 'diverged' if (forward, backward) == (1, 1) else ''
 
 
 def _query_upstream_commit(owner: str, repo: str, branch: str) -> tuple[str, str, str]:
@@ -420,6 +433,23 @@ def _query_upstream_commit(owner: str, repo: str, branch: str) -> tuple[str, str
     return full[:7], full, ''
 
 
+def _query_relation(owner: str, repo: str, local: str, remote: str) -> str:
+    """用 GitHub compare API 判断关系,取值同 ``_local_relation``;查询失败返回 ``''``。"""
+    # 第 2 页不带文件差异,回包只有十几 KB
+    api_url = f'https://api.github.com/repos/{owner}/{repo}/compare/{local}...{remote}?per_page=1&page=2'
+    req = urllib.request.Request(api_url, headers={'User-Agent': 'LGTBot-Dashboard', 'Accept': 'application/vnd.github+json'})
+    try:
+        with urllib.request.urlopen(req, timeout=8.0) as r:
+            status = json.loads(r.read().decode('utf-8') or '{}').get('status')
+    except urllib.error.HTTPError as e:
+        # 上游没有这个本地提交,它不可能是远端提交的祖先
+        return 'diverged' if e.code == 404 else ''
+    except Exception as e:
+        log.debug(f'compare 查询失败：{e}')
+        return ''
+    return {'ahead': 'linear', 'identical': 'linear', 'behind': 'ahead', 'diverged': 'diverged'}.get(status, '')
+
+
 def _get_submodule_info(query_remote: bool = False) -> dict:
     """汇总子模块状态。``query_remote=True`` 会调用 GitHub API 取远端 commit;
     ``False`` 只取本地状态，适合 ``get_data()`` 首次渲染(避免拖慢页面)。
@@ -433,6 +463,8 @@ def _get_submodule_info(query_remote: bool = False) -> dict:
       · ``ok``     —— ``<plugin_dir>/.git`` 存在，可正常 git pull / submodule update
       · ``no_git`` —— 插件市场 zip 下载场景，根目录无 .git;前端据此把桥接层
                      行的「更新桥接层」按钮文案换成「初始化为 git 仓库」
+
+    relation(本地与远端提交不同时才查,取值见 ``_local_relation``):``diverged`` 时前端把更新按钮换成「重置子模块」,``ahead`` 不算有更新。
     """
     cfg = _parse_gitmodules()
     sub_path = cfg['path']
@@ -455,6 +487,7 @@ def _get_submodule_info(query_remote: bool = False) -> dict:
         'remote_commit': '',
         'remote_commit_full': '',
         'has_update': False,
+        'relation': '',
         'error': '',
         'prebuilt': prebuilt.using_prebuilt(),
     }
@@ -469,7 +502,7 @@ def _get_submodule_info(query_remote: bool = False) -> dict:
             # 空目录(如 git submodule deinit 后的空架子)与有内容但缺 .git 的目录都算未 init
             info['status'] = 'empty'
         else:
-            short, full = _local_submodule_commit(sub_path)
+            short, full = _head_commit(sub_abs)
             info['local_commit'] = short
             info['local_commit_full'] = full
 
@@ -481,7 +514,14 @@ def _get_submodule_info(query_remote: bool = False) -> dict:
         if err:
             info['error'] = err
         elif info['status'] == 'ok' and full and info['local_commit_full']:
-            info['has_update'] = (full != info['local_commit_full'])
+            local = info['local_commit_full']
+            if full != local:
+                relation = _local_relation(sub_abs, local, full)
+                # 本地历史不全(浅克隆)时会误判成分叉,以 GitHub 的结果为准
+                if relation not in ('linear', 'ahead'):
+                    relation = _query_relation(owner, repo, local, full) or relation
+                info['relation'] = relation
+                info['has_update'] = relation != 'ahead'
         elif info['status'] != 'ok':
             # 未 init / missing 都视为「有更新」—— UI 会把按钮文案切成「初始化子模块」
             info['has_update'] = True
@@ -943,6 +983,13 @@ def render_check_update() -> str:
     })
 
 
+def _stage_summary(stage: tuple) -> str:
+    """取一步 git 命令输出的首行作审计详情:成功优先 stdout,失败优先 stderr。"""
+    _label, rc, out, err = stage
+    text = (out or err) if rc == 0 else (err or out)
+    return text.splitlines()[0][:120] if text else f'returncode={rc}'
+
+
 def _git_output_summary(proc, success: bool) -> str:
     """取 git 输出首行作审计详情:成功优先 stdout,失败优先 stderr。"""
     text = ((proc.stdout if success else proc.stderr) or
@@ -1071,23 +1118,20 @@ def render_do_update_force(reason: str | None = None) -> str:
     })
 
 
-@_exclusive_update
-def render_update_submodule() -> str:
-    """更新或初始化 lgtbot 子模块 ——
-    ``git -C <plugin_dir> submodule update --init --recursive --force <path>``。
+def _submodule_result(success: bool, message: str, stages: list, **extra) -> str:
+    return _fragment({'success': success, 'message': message, 'stages': stages, **extra})
 
-    同一条命令兼任「初始化」(子模块文件夹不存在 / 空)和「更新」(把本地子模块
-    HEAD 强制对齐到父仓库 gitlink 记录的 commit)。``--force`` 抹掉子模块内
-    任何本地修改，这正是用户需要的「彻底回到上游版本」语义。
 
-    注意:本命令把子模块对齐到**父仓库 gitlink**,不会拉「上游 main 最新
-    commit」。要真正吃到上游最新代码，需要桥接层先 git pull(父仓库 gitlink
-    更新),再跑本命令。该工作流由 UI 引导。
-    """
+def _run_stage(stages: list, repo: str, args: list, timeout: float) -> bool:
+    """在 ``repo`` 里跑一条 git 命令(带 SSH→HTTPS 改写),结果记进 ``stages``,返回是否成功。"""
+    rc, out, err = _git(repo, args, timeout)
+    stages.append(('git ' + ' '.join(args), rc, out, err))
+    return rc == 0
+
+
+def _init_submodule(sub_path: str) -> str:
+    """初始化:在插件目录执行 ``git submodule update --init --recursive --force``,检出父仓库记录的提交。"""
     plugin_dir = boot.PLUGIN_DIR
-    sub_cfg = _parse_gitmodules()
-    sub_path = sub_cfg['path']
-
     if not os.path.isdir(os.path.join(plugin_dir, '.git')):
         return _fragment({
             'success': False,
@@ -1095,53 +1139,72 @@ def render_update_submodule() -> str:
                         '若是从插件市场下载安装，请先点击「初始化为 git 仓库」'
                         '把当前目录建成 git 工作树，再初始化子模块。'),
         })
+    stages: list = []
+    # 要克隆整个 lgtbot 仓库(含全部游戏插件子目录),网络慢时很久
+    ok = _run_stage(stages, plugin_dir, ['submodule', 'update', '--init', '--recursive', '--force', sub_path], 300.0)
+    audit.record('update', '初始化 lgtbot 子模块', _stage_summary(stages[-1]), ok=ok)
+    return _submodule_result(ok, '子模块已初始化，请重新编译引擎' if ok else '子模块初始化失败，详见下方输出', stages)
 
-    # ``_GITHUB_SSH_TO_HTTPS_ARGS`` 必须在子命令(``submodule``)之前传给 git ——
-    # ``git -c <k>=<v> <subcmd>`` 是 git 的标准用法,会递归到嵌套子模块。
-    cmd = ['git', '-C', plugin_dir, *_GITHUB_SSH_TO_HTTPS_ARGS,
-           'submodule', 'update',
-           '--init', '--recursive', '--force', sub_path]
-    try:
-        # git submodule update 第一次 init 时要克隆整个 lgtbot 仓库(含全部游戏插件子目录),
-        # 网络慢时很久 —— timeout 给 300s
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=300.0,
-        )
-    except subprocess.TimeoutExpired:
-        # 超时时克隆可能已进行到一半 —— 真变更,记 ok=False
-        audit.record('update', '更新 lgtbot 子模块',
-                     '超时 (300s)，可能留下半克隆', ok=False)
-        return _fragment({
-            'success': False,
-            'command': ' '.join(cmd),
-            'message': 'git submodule update 超时 (超过 5 分钟)，可能是网络问题',
-        })
-    except FileNotFoundError:
-        return _fragment({
-            'success': False,
-            'command': ' '.join(cmd),
-            'message': '未找到 git 命令，请确认系统已安装 git',
-        })
-    except Exception as e:
-        return _fragment({
-            'success': False,
-            'command': ' '.join(cmd),
-            'message': f'git submodule update 异常：{e}',
-        })
 
-    success = proc.returncode == 0
-    audit.record('update', '更新 lgtbot 子模块',
-                 _git_output_summary(proc, success), ok=success)
-    msg = ('子模块已更新，如桥接层 C++ 部分有变化需要重新 bash build.sh'
-           if success else 'git submodule update 失败，详见 stderr')
-    return _fragment({
-        'success': success,
-        'command': ' '.join(cmd),
-        'returncode': proc.returncode,
-        'stdout': (proc.stdout or '').strip(),
-        'stderr': (proc.stderr or '').strip(),
-        'message': msg,
-    })
+def _sync_nested(sub_abs: str, stages: list, action: str, before: str, force: bool = False) -> str:
+    """lgtbot 自身已到位后同步它的嵌套子模块,记审计并给出结果;嵌套子模块没同步上算部分成功。"""
+    after = _head_commit(sub_abs)[0]
+    ok = _run_stage(stages, sub_abs, ['submodule', 'update', '--init', '--recursive'] + (['--force'] if force else []), 300.0)
+    detail = f'{before or "?"} → {after or "?"}'
+    if not ok:
+        audit.record('update', action, f'{detail}，嵌套子模块同步失败：{_stage_summary(stages[-1])}', ok=False, result=audit.PARTIAL)
+        return _submodule_result(False, 'lgtbot 已到最新提交，但它的嵌套子模块同步失败，详见下方输出；可点「重置子模块」重试', stages, partial=True, can_reset=True)
+    audit.record('update', action, detail)
+    return _submodule_result(True, f'子模块已{"重置" if force else "更新"}到 {after}，请重新编译引擎', stages)
+
+
+@_exclusive_update
+def render_update_submodule() -> str:
+    """初始化或更新 lgtbot 子模块。未初始化时见 ``_init_submodule``,否则在子模块里 ``git pull --ff-only`` 上游分支,再同步嵌套子模块。
+
+    ``--ff-only`` 只快进:提交分叉或本地改动冲突时不动工作区,回包带 ``can_reset``,由前端换成「重置子模块」。
+    """
+    cfg = _parse_gitmodules()
+    sub_abs = os.path.join(boot.PLUGIN_DIR, cfg['path'])
+    if not os.path.exists(os.path.join(sub_abs, '.git')):
+        return _init_submodule(cfg['path'])
+    stages: list = []
+    before, before_full = _head_commit(sub_abs)
+    # --no-rebase:用户的 git 配置里开着 pull.rebase 时也只快进;嵌套子模块由后一步同步
+    if _run_stage(stages, sub_abs, ['pull', '--ff-only', '--no-rebase', '--no-recurse-submodules', 'origin', cfg['branch']], 120.0):
+        return _sync_nested(sub_abs, stages, '更新 lgtbot 子模块', before)
+    # 单独再取一次:取得到远端才是分叉或冲突,否则是网络问题;pull 断网时 FETCH_HEAD 可能还是旧的
+    relation = ''
+    if _git(sub_abs, ['fetch', '--no-recurse-submodules', 'origin', cfg['branch']], 60.0)[0] == 0:
+        relation = _local_relation(sub_abs, before_full, _git(sub_abs, ['rev-parse', 'FETCH_HEAD'], 5.0)[1])
+    audit.record('update', '更新 lgtbot 子模块', '本地与远端提交分叉' if relation == 'diverged' else _stage_summary(stages[-1]), ok=False)
+    if relation == 'diverged':
+        return _submodule_result(False, '本地与远端的提交已分叉，无法直接拉取', stages, relation=relation, can_reset=True)
+    if relation:
+        return _submodule_result(False, '拉取失败，通常是子模块内未提交的改动与更新冲突，详见下方输出', stages, relation=relation, can_reset=True)
+    return _submodule_result(False, 'git pull 失败，通常是网络问题，详见下方输出', stages)
+
+
+@_exclusive_update
+def render_reset_submodule() -> str:
+    """重置 lgtbot 子模块:``git fetch`` 后 ``git reset --hard`` 到上游分支,并强制同步嵌套子模块。
+
+    本地独有的提交与已跟踪文件的改动都会丢弃,未跟踪的文件保留;取不到远端时什么都不改。
+    """
+    cfg = _parse_gitmodules()
+    sub_abs = os.path.join(boot.PLUGIN_DIR, cfg['path'])
+    if not os.path.exists(os.path.join(sub_abs, '.git')):
+        return _submodule_result(False, '子模块未初始化，请先点击「初始化子模块」', [])
+    stages: list = []
+    before = _head_commit(sub_abs)[0]
+    if not _run_stage(stages, sub_abs, ['fetch', '--no-recurse-submodules', 'origin', cfg['branch']], 120.0):
+        audit.record('update', '重置 lgtbot 子模块', _stage_summary(stages[-1]), ok=False)
+        return _submodule_result(False, 'git fetch 失败，子模块未改动，详见下方输出', stages, can_reset=True)
+    if not _run_stage(stages, sub_abs, ['reset', '--hard', 'FETCH_HEAD'], 60.0):
+        audit.record('update', '重置 lgtbot 子模块', _stage_summary(stages[-1]), ok=False)
+        return _submodule_result(False, 'git reset --hard 失败，详见下方输出', stages, can_reset=True)
+    log.warning(f'[reset-submodule] {cfg["path"]} 已重置到远端 {cfg["branch"]},重置前为 {before}')
+    return _sync_nested(sub_abs, stages, '重置 lgtbot 子模块', before, force=True)
 
 
 # ─────────────────────────────────────────────────────────────────────────

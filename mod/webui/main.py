@@ -122,7 +122,8 @@ _BIND_BOT_ROUTE       = '/api/ext/lgtbot/bind-bot'
 _DASH_CHECK_UPDATE_ROUTE     = '/api/ext/lgtbot/update/check'
 _DASH_DO_UPDATE_ROUTE        = '/api/ext/lgtbot/update/pull'        # 更新桥接层 (git pull --ff-only origin main)
 _DASH_DO_UPDATE_FORCE_ROUTE  = '/api/ext/lgtbot/update/force'       # 强制更新桥接层 (git reset --hard origin/main)
-_DASH_UPDATE_SUBMODULE_ROUTE = '/api/ext/lgtbot/update/submodule'   # 更新 / 初始化 lgtbot 子模块
+_DASH_UPDATE_SUBMODULE_ROUTE = '/api/ext/lgtbot/update/submodule'   # 更新 (git pull --ff-only) / 初始化 lgtbot 子模块
+_DASH_RESET_SUBMODULE_ROUTE  = '/api/ext/lgtbot/update/submodule-reset'   # 重置 lgtbot 子模块 (git reset --hard 到上游)
 _DASH_INIT_REPO_ROUTE        = '/api/ext/lgtbot/update/init-repo'   # 市场用户:把插件目录初始化为 git 仓库
 _DASH_DOWNLOAD_UPDATE_ROUTE  = '/api/ext/lgtbot/update/download'    # 免 git:下载源码 zip 覆盖更新
 # 预编译包远程列表 / 手动备份 / 删除 build/ 目录(同样在工作线程里跑;JS 侧各自的 *_ROUTE)
@@ -141,6 +142,7 @@ _THREADED_ROUTES = (
     (_DASH_DO_UPDATE_ROUTE, page_dashboard.render_do_update),
     (_DASH_DO_UPDATE_FORCE_ROUTE, page_dashboard.render_do_update_force),
     (_DASH_UPDATE_SUBMODULE_ROUTE, page_dashboard.render_update_submodule),
+    (_DASH_RESET_SUBMODULE_ROUTE, page_dashboard.render_reset_submodule),
     (_DASH_INIT_REPO_ROUTE, page_dashboard.render_init_repo),
     (_DASH_DOWNLOAD_UPDATE_ROUTE, page_dashboard.render_download_update),
     (_PREBUILT_LIST_ROUTE, page_prebuilt.render_list),
@@ -246,7 +248,8 @@ _PUBLIC_ROUTE = accounts.PUBLIC_PREFIX + '*'
 
 # 子账号可用的面板路由,按所属标签;'restart' 归重启权限。不在这里的(页面设置、子账号与公开页面管理、消息 API 的 Token 与模拟发送)只有主管理员能用
 _SUB_ROUTE_TABS = {route: tab for tab, routes in (
-    ('dashboard', (_BIND_BOT_ROUTE, _DASH_CHECK_UPDATE_ROUTE, _DASH_DO_UPDATE_ROUTE, _DASH_DO_UPDATE_FORCE_ROUTE, _DASH_UPDATE_SUBMODULE_ROUTE, _DASH_INIT_REPO_ROUTE, _DASH_DOWNLOAD_UPDATE_ROUTE)),
+    ('dashboard', (_BIND_BOT_ROUTE, _DASH_CHECK_UPDATE_ROUTE, _DASH_DO_UPDATE_ROUTE, _DASH_DO_UPDATE_FORCE_ROUTE, _DASH_UPDATE_SUBMODULE_ROUTE, _DASH_RESET_SUBMODULE_ROUTE, _DASH_INIT_REPO_ROUTE,
+                   _DASH_DOWNLOAD_UPDATE_ROUTE)),
     ('config', (_CONFIG_SAVE_ROUTE, _GAMES_LIST_ROUTE, _GAMES_SAVE_ROUTE)),
     ('prebuilt', (_PREBUILT_LIST_ROUTE, _PREBUILT_DOWNLOAD_ROUTE, _PREBUILT_TESTMIRRORS_ROUTE, _PREBUILT_MIRROR_ROUTE, _PREBUILT_UPLOAD_ROUTE)),
     ('build', (_BUILD_REMOVE_ROUTE, _BUILD_TARGET_ROUTE)),
