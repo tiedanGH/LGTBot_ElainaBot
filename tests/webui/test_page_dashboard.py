@@ -386,6 +386,39 @@ def test_uninitialized_submodule_still_goes_through_init(git_plugin_dir, monkeyp
     assert _fragment_json(pd.render_update_submodule())['success'] is True and seen == [['submodule', 'update', '--init']]
 
 
+def test_bridge_update_audit_leads_with_the_version_change(monkeypatch, git_plugin_dir, tmp_path):
+    """★ 更新桥接层的审计:详情先写版本号变化再写提交;版本没变、更新失败时只写 git 的输出;强制更新与下载更新同样带版本号变化。"""
+    pd, records = git_plugin_dir, []
+    monkeypatch.setattr(pd.audit, 'record', lambda cat, action, detail='', **k: records.append((action, detail)))
+    main_py = tmp_path / 'main.py'
+    write = lambda v: main_py.write_text(f"__plugin_meta__ = {{'name': 'LGTBot 机器人', 'version': '{v}'}}\n", encoding='utf-8')
+    new, rc = [''], [0]
+
+    def fake_run(cmd, **kw):
+        if ('pull' in cmd or 'reset' in cmd) and rc[0] == 0:
+            write(new[0])
+        return SimpleNamespace(returncode=rc[0], stdout='' if rc[0] else 'Updating aaaaaaa..bbbbbbb\nFast-forward', stderr='fatal: boom' if rc[0] else '')
+
+    monkeypatch.setattr(pd.subprocess, 'run', fake_run)
+    write('1.0.0')
+    new[0] = '1.0.2'
+    pd.render_do_update()
+    pd.render_do_update()
+    rc[0] = 1
+    pd.render_do_update()
+    rc[0], new[0] = 0, '1.1.0'
+    pd.render_do_update_force()
+    assert records == [('更新桥接层', 'v1.0.0 → v1.0.2，Updating aaaaaaa..bbbbbbb'), ('更新桥接层', 'Updating aaaaaaa..bbbbbbb'), ('更新桥接层', 'fatal: boom'),
+                       ('强制更新桥接层', 'v1.0.2 → v1.1.0，已对齐 origin/main，本地未提交修改已丢弃')]
+    monkeypatch.setattr(pd, '_bridge_check_payload', lambda: {'success': True, 'has_update': True, 'remote_version': '1.2.0'})
+    monkeypatch.setattr(pd.prebuilt, '_download_mirror_order', lambda m: [''])
+    monkeypatch.setattr(pd.prebuilt, '_build_mirror_url', lambda mirror, url: 'https://example.test/x.zip')
+    monkeypatch.setattr(pd.urllib.request, 'urlopen', lambda req, timeout: __import__('io').BytesIO(b'zip'))
+    monkeypatch.setattr(pd, '_apply_source_zip', lambda content: write('1.2.0') and {'files': 3})
+    pd.render_download_update()
+    assert records[-1] == ('下载更新', 'v1.1.0 → v1.2.0，覆盖 3 个文件')
+
+
 def test_download_update_notes_reload_reason_before_overwriting(monkeypatch, git_plugin_dir):
     """★ 免 git 下载更新:下载完、覆盖插件文件之前记下面板填的更新内容。"""
     pd = git_plugin_dir

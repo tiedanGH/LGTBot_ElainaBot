@@ -288,7 +288,12 @@ def _get_plugin_meta() -> dict:
         meta = getattr(mod, '__plugin_meta__', None)
         if isinstance(meta, dict) and meta.get('name') == 'LGTBot 机器人':
             return meta
-    # 路径 3:AST 直接读文件取字面量
+    # 路径 3:直接读文件
+    return _file_plugin_meta()
+
+
+def _file_plugin_meta() -> dict:
+    """用 AST 读磁盘上 ``main.py`` 里 ``__plugin_meta__`` 的字面量,读不到返回空 dict。"""
     try:
         import ast
         main_py = os.path.join(boot.PLUGIN_DIR, 'main.py')
@@ -304,6 +309,17 @@ def _get_plugin_meta() -> dict:
     except Exception as e:
         log.debug(f'AST 解析 main.py 失败: {e}')
     return {}
+
+
+def _file_version() -> str:
+    """磁盘上 ``main.py`` 的版本号;更新完文件、还没热重载时已经是新版。"""
+    return str(_file_plugin_meta().get('version') or '').lstrip('vV')
+
+
+def _version_change(before: str) -> str:
+    """更新桥接层后审计详情开头的版本号变化;版本没变或读不到时为空。"""
+    after = _file_version()
+    return f'v{before} → v{after}，' if before and after and before != after else ''
 
 
 def _parse_github_owner_repo(url: str) -> tuple[str, str]:
@@ -1012,6 +1028,7 @@ def render_do_update(reason: str | None = None) -> str:
                         '把当前目录建成 git 工作树，再进行更新。'),
         })
     _note_reload_reason(reason)
+    before = _file_version()
     try:
         # 显式带 ``origin main`` 而非裸 ``git pull --ff-only``:
         # 裸 pull 会报「There is no tracking information for the current branch」。
@@ -1023,7 +1040,7 @@ def render_do_update(reason: str | None = None) -> str:
             timeout=60.0,
         )
     except subprocess.TimeoutExpired:
-        audit.record('update', '更新桥接层 (git pull)', 'git pull 超时 (60s)', ok=False)
+        audit.record('update', '更新桥接层', 'git pull 超时 (60s)', ok=False)
         return _fragment({'success': False, 'message': 'git pull 超时 (超过 60 秒)'})
     except FileNotFoundError:
         return _fragment({
@@ -1031,12 +1048,12 @@ def render_do_update(reason: str | None = None) -> str:
             'message': '未找到 git 命令，请确认系统已安装 git',
         })
     except Exception as e:
-        audit.record('update', '更新桥接层 (git pull)', f'异常: {e}', ok=False)
+        audit.record('update', '更新桥接层', f'异常: {e}', ok=False)
         return _fragment({'success': False, 'message': f'git pull 异常：{e}'})
 
     success = proc.returncode == 0
-    audit.record('update', '更新桥接层 (git pull)',
-                 _git_output_summary(proc, success), ok=success)
+    audit.record('update', '更新桥接层',
+                 _version_change(before) + _git_output_summary(proc, success), ok=success)
     msg = ('桥接层已更新，请重启 LGTBot 引擎或重启整个进程以加载新版本'
            if success else 'git pull 失败，请尝试手动更新。详见 stderr')
     return _fragment({
@@ -1095,10 +1112,11 @@ def render_do_update_force(reason: str | None = None) -> str:
 
     # 2. reset --hard 覆盖工作区到 origin/main(丢弃所有本地修改)
     _note_reload_reason(reason)
+    before = _file_version()
     if not run_stage('git reset --hard origin/main',
                      ['git', '-C', plugin_dir, 'reset', '--hard', 'origin/main'],
                      timeout=30.0):
-        audit.record('update', '强制更新桥接层 (reset --hard)',
+        audit.record('update', '强制更新桥接层',
                      'git reset --hard 失败', ok=False)
         return _fragment({
             'success': False,
@@ -1108,8 +1126,8 @@ def render_do_update_force(reason: str | None = None) -> str:
 
     log.warning(f'[do-update-force] 强制更新完成 plugin_dir={plugin_dir} '
                 f'(本地未提交修改已丢弃)')
-    audit.record('update', '强制更新桥接层 (reset --hard)',
-                 '已对齐 origin/main，本地未提交修改已丢弃')
+    audit.record('update', '强制更新桥接层',
+                 _version_change(before) + '已对齐 origin/main，本地未提交修改已丢弃')
     return _fragment({
         'success': True,
         'stages': stages,
@@ -1444,18 +1462,19 @@ def render_download_update(reason: str | None = None) -> str:
         except Exception as e:
             last_err = e
     if content is None:
-        audit.record('update', '下载更新 (源码 zip)', f'{tag} 下载失败: {last_err}', ok=False)
+        audit.record('update', '下载更新', f'{tag} 下载失败: {last_err}', ok=False)
         return _fragment({'success': False, 'message': f'下载失败(所有镜像均不可用): {last_err}'})
 
     _note_reload_reason(reason)
+    before = _file_version()
     try:
         result = _apply_source_zip(content)
     except Exception as e:
-        audit.record('update', '下载更新 (源码 zip)', f'{tag} 解压覆盖失败: {e}', ok=False)
+        audit.record('update', '下载更新', f'{tag} 解压覆盖失败: {e}', ok=False)
         return _fragment({'success': False, 'message': f'解压覆盖失败: {e}'})
 
     log.info(f'[download-update] 已覆盖更新到 {tag}({result["files"]} 个文件)')
-    audit.record('update', '下载更新 (源码 zip)', f'{tag}，覆盖 {result["files"]} 个文件')
+    audit.record('update', '下载更新', (_version_change(before) or f'{tag}，') + f'覆盖 {result["files"]} 个文件')
     return _fragment({
         'success': True,
         'version': remote,
