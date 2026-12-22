@@ -221,7 +221,7 @@ def test_configs_saved_without_switches_keep_their_state():
 
 
 def test_pack_config_needs_a_pack_that_can_be_opened_and_follows_renames():
-    """★ 开启头衔包获取时要选一种按这次保存的颜色概率开得出头衔的头衔包,关闭时可以不选;分类改名跟着换;读到坏的字段用默认值。"""
+    """★ 开启头衔包获取时要选一种按这次保存的颜色概率开得出头衔的头衔包,关闭时可以不选;分类改名跟着换,自己起的名称不变;读到坏的字段用默认值。"""
     _setup_library()                                                # 活动里只有蓝色,长期里有蓝、紫
     good = dict(titles.draw_config(), groups=[G1])
     purple = [{'color': '紫', 'percent': 100}]
@@ -235,7 +235,10 @@ def test_pack_config_needs_a_pack_that_can_be_opened_and_follows_renames():
     assert titles.set_draw_config(dict(good, pack=_pack(daily_limit=None, name=' 礼包 '))) is None
     assert titles.draw_config()['pack'] == _pack(daily_limit=None, name='礼包') and titles.pack_draw_enabled(G1) and not titles.pack_draw_enabled(G2)
     assert titles.set_categories([{'name': '长期', 'orig': '长期'}, {'name': '圣诞节', 'orig': '活动'}]) is None
-    assert titles.draw_config()['pack']['value'] == '圣诞节'
+    assert titles.draw_config()['pack'] == _pack(daily_limit=None, value='圣诞节', name='礼包')
+    assert titles.set_draw_config(dict(good, pack=_pack(value='圣诞节', name='圣诞节头衔包'))) is None
+    assert titles.set_categories([{'name': '长期', 'orig': '长期'}, {'name': '活动', 'orig': '圣诞节'}]) is None
+    assert titles.draw_config()['pack'] == _pack(name='活动头衔包')                                   # 填的就是默认名时一起换
     titles._draw.save(dict(titles._draw.load(), pack={'enabled': 'x', 'daily_limit': 0, 'chance': 200, 'kind': 'mystery', 'value': '圣诞节', 'name': 5}))
     assert titles.draw_config()['pack'] == dict(titles.PACK_DRAW_DEFAULTS)
 
@@ -373,12 +376,12 @@ def test_draw_rules_describe_the_pack_before_the_shared_groups():
     _config(pack=_pack(daily_limit=2, chance=12.5))
     lines = titles.draw_rules(G1, U1).split('\n')
     assert lines[0] == '今日剩余：3 / 3（计分第一名）' and lines[5].startswith('颜色概率：')
-    assert lines[6:] == ['', '🎁 头衔包：「活动头衔包」', '今日剩余：2 / 2（计分第一名，每局 1 次）', '获取概率：12.5%', '', '开放群聊：1 个（包括本群）']
+    assert lines[6:] == ['', '🎁 头衔包：「活动头衔包」', '今日剩余：2 / 2（计分第一名）', '获取概率：12.5%', '', '开放群聊：1 个（包括本群）']
     titles.draw_pack(U1, _Rng(0.9))
     lines = titles.draw_rules(G1, U1).split('\n')
-    assert (lines[0], lines[8]) == ('今日剩余：3 / 3（计分第一名）', '今日剩余：1 / 2（计分第一名，每局 1 次）') and titles.draw_rules(G1).split('\n')[8] == '每日上限：2（计分第一名，每局 1 次）'
+    assert (lines[0], lines[8]) == ('今日剩余：3 / 3（计分第一名）', '今日剩余：1 / 2（计分第一名）') and titles.draw_rules(G1).split('\n')[8] == '每日上限：2（计分第一名）'
     _config(enabled=False, pack=_pack(daily_limit=None, name='节日礼包'))
-    assert titles.draw_rules(G1, U1) == '当前未开启头衔获取\n\n🎁 头衔包：「节日礼包」\n每日次数：不限（计分第一名，每局 1 次）\n获取概率：10%\n\n开放群聊：1 个（包括本群）'
+    assert titles.draw_rules(G1, U1) == '当前未开启头衔获取\n\n🎁 头衔包：「节日礼包」\n每日次数：不限（计分第一名）\n获取概率：10%\n\n开放群聊：1 个（包括本群）'
     assert titles.set_library([dict(t, orig=t['name']) for t in titles.library() if t['category'] != '活动']) is None
     assert titles.draw_rules(G1, U1) == '当前未开启头衔获取'
 

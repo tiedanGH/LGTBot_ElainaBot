@@ -7,7 +7,7 @@ Python 侧职责:
   · ``get_data()`` 首屏 payload(颜色 + 分类 + 头衔库 + 限定库 + 全部玩家记录,昵称 / 头像经 userinfo 门面查)
   · ``list`` / ``lookup`` / ``search`` / ``save`` / ``delete`` / ``colors`` / ``categories`` / ``title`` / ``title_delete`` / ``grant`` / ``sets`` / ``draw`` 十二条真路由(``*_handler``);改动类接口都回完整 payload,前端整页重绘
 
-数据读写与校验都在 ``users.titles``,这里只做请求解析、审计与组装。
+数据读写与校验都在 ``users.titles``,颜色 / 分类改名时商店与背包由 ``users.shop`` 跟着换;这里只做请求解析、审计与组装。
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import time
 from aiohttp import web
 
 from ...ops import audit
-from ...users import titles, userinfo
+from ...users import shop, titles, userinfo
 
 _TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'templates')
 
@@ -232,7 +232,7 @@ async def delete_handler(request) -> 'web.Response':
     return web.json_response({'success': True, 'message': '已删除', **_payload()})
 
 
-async def _presets_handler(request, key: str, label: str, read, write) -> 'web.Response':
+async def _presets_handler(request, key: str, kind: str, label: str, read, write) -> 'web.Response':
     body = await _json_body(request)
     if body is None:
         return _fail('请求体不是 JSON 对象')
@@ -241,6 +241,7 @@ async def _presets_handler(request, key: str, label: str, read, write) -> 'web.R
     err = write(rows)
     if err:
         return _fail(err)
+    shop.rename_packs(kind, {r['orig']: r['name'].strip() for r in rows if r.get('orig')})
     after = read()
     if after != before:
         audit.record('title', f'编辑头衔{label}', _presets_diff(before, after, [r.get('orig') or '' for r in rows]))
@@ -248,13 +249,13 @@ async def _presets_handler(request, key: str, label: str, read, write) -> 'web.R
 
 
 async def colors_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/titles/colors`` body ``{colors: [{orig?, name, hex}]}`` —— 按行序整份覆盖颜色表,不带 orig 的行是新增;内容没变不记审计。"""
-    return await _presets_handler(request, 'colors', '颜色', titles.colors, titles.set_colors)
+    """``POST /api/ext/lgtbot/titles/colors`` body ``{colors: [{orig?, name, hex}]}`` —— 按行序整份覆盖颜色表,不带 orig 的行是新增,改名的连同商店与背包里的头衔包一起换;内容没变不记审计。"""
+    return await _presets_handler(request, 'colors', 'color', '颜色', titles.colors, titles.set_colors)
 
 
 async def categories_handler(request) -> 'web.Response':
     """``POST /api/ext/lgtbot/titles/categories`` body ``{categories: [{orig?, name}]}`` —— 同颜色表。"""
-    return await _presets_handler(request, 'categories', '分类', titles.categories, titles.set_categories)
+    return await _presets_handler(request, 'categories', 'category', '分类', titles.categories, titles.set_categories)
 
 
 def _where(t: dict) -> str:

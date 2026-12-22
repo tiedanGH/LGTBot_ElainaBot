@@ -7,7 +7,7 @@
   · ``backpacks.json`` 玩家背包 ``{openid: [{kind, value, name, count}]}``,背包空了不留
 
 ``kind``:``category`` 分类头衔包(``value`` 是分类)、``color`` 颜色头衔包(``value`` 是颜色),是哪一种头衔包、能不能使用都按头衔库与限定库实时判断(见 ``titles.pack_state``)。
-背包里另有面板发的 ``custom`` 自定义物品,它和认不出的物品一样不能使用。商品下架、改名、改价都不影响已经放进背包的物品。
+背包里另有面板发的 ``custom`` 自定义物品,它和认不出的物品一样不能使用。商品下架、改名、改价都不影响已经放进背包的物品;颜色 / 分类改名时商品与背包里的头衔包一起换名。
 """
 
 from __future__ import annotations
@@ -171,7 +171,10 @@ def all_backpacks() -> dict:
 
 
 def set_backpack(openid, items) -> str | None:
-    """面板保存一位玩家的背包:整份覆盖,行序即序号;可以放头衔包与不能使用的自定义物品,已有的认不出的物品原样保留。不合法时返回原因(不写盘)。"""
+    """面板保存一位玩家的背包:整份覆盖,行序即序号;可以放头衔包与不能使用的自定义物品,已有的认不出的物品原样保留。不合法时返回原因(不写盘)。
+
+    分类 / 颜色已不存在、背包里也没有的头衔包不放行,免得旧页面把改掉的名字写回来。
+    """
     if not valid_openid(openid):
         return 'OpenID 应为 32 位字母或数字'
     if not isinstance(items, list):
@@ -194,8 +197,49 @@ def set_backpack(openid, items) -> str | None:
             return f'物品「{item["name"]}」重复'
         out.append(item)
     with _lock:
+        known = {('category', c['name']) for c in titles.categories()} | {('color', c['name']) for c in titles.colors()}
+        known |= {(x['kind'], x['value']) for x in _bag_unlocked(openid)}
+        for i, it in enumerate(out, 1):
+            if it['kind'] in PACK_KINDS and (it['kind'], it['value']) not in known:
+                return f'第 {i} 个物品的{titles.PACK_KINDS[it["kind"]]}已改名或删除，请刷新后再编辑'
         _save_bag_unlocked(openid, out)
     return None
+
+
+# ──────── 跟随改名 ────────────────────────────────────────────────────────
+
+def _renamed_bag(items: list, kind: str, moved: dict[str, str]) -> list[dict]:
+    out: list[dict] = []
+    for it in items:
+        new = dict(titles.renamed_pack(it, kind, moved))
+        same = next((x for x in out if _same(x, new)), None)
+        if same is None:
+            out.append(new)
+        else:
+            same['count'] = min(same['count'] + new['count'], COUNT_MAX)
+    return out
+
+
+def rename_packs(kind: str, moved: dict[str, str]) -> None:
+    """颜色 / 分类改名(``moved``:旧名 → 新名)后,商品与全部背包里的头衔包一起换名。
+
+    商品换完会重名时都保留原来的名称;背包里成了同一种的合并数量,超过上限按上限算。
+    """
+    with _lock:
+        old = _products_unlocked()
+        new = [titles.renamed_pack(p, kind, moved) for p in old]
+        if len({p['name'] for p in new}) < len(new):
+            new = [dict(p, name=o['name']) for p, o in zip(new, old)]
+        if new != old:
+            _products.save(new)
+        data, changed = {}, False
+        for uid, raw in _backpacks.load().items():
+            items = _clean_items(raw)
+            bag = _renamed_bag(items, kind, moved)
+            data[uid] = raw if bag == items else bag
+            changed = changed or bag != items
+        if changed:
+            _backpacks.save(data)
 
 
 # ──────── 购买与使用 ──────────────────────────────────────────────────────

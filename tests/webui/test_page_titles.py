@@ -12,7 +12,7 @@ import os
 
 import pytest
 
-from plugins.LGTBot_ElainaBot.mod.users import titles
+from plugins.LGTBot_ElainaBot.mod.users import shop, titles
 
 U1 = '0123456789ABCDEF0123456789ABCDEF'
 U2 = 'FEDCBA9876543210FEDCBA9876543210'
@@ -31,6 +31,8 @@ def pt(tmp_path, monkeypatch, audits):
     for attr, name, kind in (('_players', 'titles.json', dict), ('_colors', 'colors.json', list), ('_categories', 'categories.json', list),
                              ('_library', 'library.json', list), ('_limited', 'limited.json', list), ('_sets', 'sets.json', list), ('_draw', 'draw.json', dict)):
         monkeypatch.setattr(titles, attr, titles._JsonFile(str(tmp_path / name), kind))
+    for attr, name, kind in (('_products', 'products.json', list), ('_backpacks', 'backpacks.json', dict)):
+        monkeypatch.setattr(shop, attr, titles._JsonFile(str(tmp_path / name), kind))
     monkeypatch.setattr(page_titles.userinfo, 'get_name', lambda uid: {U1: '铁蛋'}.get(uid, ''))
     monkeypatch.setattr(page_titles.userinfo, 'avatar_url', lambda uid: f'https://a/{uid}')
     monkeypatch.setattr(page_titles.audit, 'record', lambda *a, **k: audits.append(a))
@@ -161,6 +163,20 @@ async def test_color_and_category_handlers_save_audit_and_refuse_deleting_used_o
     assert audits[-1] == ('title', '编辑头衔分类', '新增 「活动」')
     resp = await pt.categories_handler(_Req({'categories': [{'name': '活动', 'orig': '活动'}]}))
     assert resp.status == 400 and '在用' in _body(resp)['message']
+
+
+async def test_renaming_colours_and_categories_carries_the_shop_and_backpacks_along(pt):
+    """★ 改分类、颜色的名字时,商店商品与背包里的头衔包跟着换,旧名同时给了新的一行也跟着原来那行走;没存上就都不动。"""
+    assert titles.set_categories([{'name': '长期', 'orig': '长期'}, {'name': '活动'}]) is None
+    assert titles.set_library([_t('A'), _t('E', category='活动')]) is None
+    assert shop.set_products([{'kind': 'category', 'value': '活动', 'price': 5}, {'kind': 'color', 'value': '蓝', 'price': 8}]) is None
+    assert shop.set_backpack(U1, [{'kind': 'category', 'value': '活动', 'name': '活动头衔包', 'count': 2}, {'kind': 'color', 'value': '蓝', 'name': '蓝色头衔包', 'count': 1}]) is None
+    seen = lambda: ([(p['value'], p['name']) for p in shop.products()], [(x['value'], x['name'], x['count']) for x in shop.backpack(U1)])
+    before = seen()
+    assert (await pt.categories_handler(_Req({'categories': [{'orig': '活动', 'name': '圣诞节'}]}))).status == 400 and seen() == before      # 长期还有头衔在用
+    assert (await pt.categories_handler(_Req({'categories': [{'orig': '长期', 'name': '长期'}, {'orig': '活动', 'name': ' 圣诞节 '}, {'name': '活动'}]}))).status == 200
+    assert (await pt.colors_handler(_Req({'colors': [dict(r, name='天蓝') if r['name'] == '蓝' else r for r in _rows(titles.colors())]}))).status == 200
+    assert seen() == ([('圣诞节', '圣诞节头衔包'), ('天蓝', '天蓝色头衔包')], [('圣诞节', '圣诞节头衔包', 2), ('天蓝', '天蓝色头衔包', 1)])
 
 
 async def test_title_handlers_save_move_delete_and_audit(pt, audits):

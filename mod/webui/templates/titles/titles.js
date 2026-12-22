@@ -368,7 +368,7 @@ function titlesRenderPresetEditor() {
     '<div class="titles-modal-head titles-grant-head"><span class="titles-grant-heading">编辑' + P.label + '</span>' +
       '<button class="titles-modal-close" type="button" data-act="preset-cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button></div>' +
     '<div class="titles-modal-body">' +
-      '<p class="titles-hint">拖动左侧把手排序；在用的' + P.label + '不能删除，改名同步到头衔与玩家</p>' +
+      '<p class="titles-hint">拖动左侧把手排序；在用的' + P.label + '不能删除，改名同步到头衔、玩家与头衔包</p>' +
       '<div class="sort-list">' + rows + '</div>' +
       '<div><button class="dash-btn dash-btn-small" type="button" data-act="preset-add"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增' + P.label + '</span></button></div>' +
     '</div>' +
@@ -418,6 +418,8 @@ async function titlesSavePreset(btn) {
       titlesPresetEdit = null;
       titlesApplyData(data);
       titlesShowMsg(data.message, 'ok');
+      /* 胜点商店的商品与背包跟着改名 */
+      if (typeof pointsRefresh === 'function') pointsRefresh();
     } else {
       titlesEditMsg('#titles-preset', e, data.message || '保存失败', 'err');
     }

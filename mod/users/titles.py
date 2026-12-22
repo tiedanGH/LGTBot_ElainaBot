@@ -11,7 +11,7 @@
   · ``sets.json``:``[{"name": 名称, "kind": "set" | "series", "titles": [头衔名, ...]}, ...]``,套装 / 系列,成员都是库内头衔且同色同分类
   · ``draw.json``:获取配置,头衔获取(开关、每日次数、是否可重复、获取概率、活动头衔概率、各颜色概率)、``pack`` 头衔包获取(开关、每日次数、获取概率、哪一种头衔包)与共用的开放群聊及其注释;``draw_counts.json`` 记当天每人已获取头衔与头衔包的次数
 
-名字都唯一并直接按名引用(头衔库、限定库与套装 / 系列之间也不重复):颜色 / 分类改名连同两个库与玩家头衔一起换名,还有头衔在用的不能删除;两个库里改名、改颜色分类同步到持有者。
+名字都唯一并直接按名引用(头衔库、限定库与套装 / 系列之间也不重复):颜色 / 分类改名连同两个库、玩家头衔与获取配置一起换名,还有头衔在用的不能删除;两个库里改名、改颜色分类同步到持有者。
 玩家头衔与头衔库同名即库内头衔,与限定库同名即限定头衔,颜色分类都跟随所在的库;限定头衔不会通过胜利直接获得,只在持有者的头衔列表里出现。
 排序一律先分类、再颜色;序号按展示顺序(限定在前、库内在后)计。展示时用 KaTeX 行内上色。
 套装按整套持有:持有全部成员就算持有这套,套数取成员里最小的数量;系列的成员各自持有。
@@ -280,9 +280,8 @@ def _rename_draw_unlocked(kind: str, moved: dict[str, str]) -> None:
     new = dict(raw)
     if kind == 'color' and isinstance(raw.get('colors'), list):
         new['colors'] = [dict(c, color=moved[c['color']]) if isinstance(c, dict) and c.get('color') in moved else c for c in raw['colors']]
-    pack = raw.get('pack')
-    if isinstance(pack, dict) and pack.get('kind') == kind and pack.get('value') in moved:
-        new['pack'] = dict(pack, value=moved[pack['value']])
+    if isinstance(raw.get('pack'), dict):
+        new['pack'] = renamed_pack(raw['pack'], kind, moved)
     if new != raw:
         _draw.save(new)
 
@@ -1314,6 +1313,17 @@ def pack_name(kind: str, value: str) -> str:
     return f'{value}色头衔包' if kind == 'color' else f'{value}头衔包'
 
 
+def renamed_pack(pack: dict, kind: str, moved: dict[str, str]) -> dict:
+    """颜色 / 分类改名(``moved``:旧名 → 新名)后的头衔包:换成新名,用默认名的连名称一起换;不相关的原样返回。"""
+    old = pack.get('value')
+    if pack.get('kind') != kind or old not in moved:
+        return pack
+    out = dict(pack, value=moved[old])
+    if pack.get('name') == pack_name(kind, old):
+        out['name'] = pack_name(kind, moved[old])
+    return out
+
+
 def _unit(t: dict) -> dict:
     return {'kind': 'title', 'name': t['name'], 'titles': [t['name']], 'color': t['color'], 'category': t['category']}
 
@@ -1505,7 +1515,7 @@ def draw_rules(gid: str, openid: str = '') -> str:
     group = f'开放群聊：{groups}' + (('（包括本群）' if gid in cfg['groups'] else '（不包括本群）') if gid else '（私信不能获取）')
     lines = [f'{times("counts", cfg["daily_limit"])}（计分第一名）', PER_WIN_RULE, mode, f'获取概率：{cfg["chance"]:g}%', f'活动头衔概率：{cfg["event_chance"]:g}%', f'颜色概率：{shades}'] if cfg['enabled'] else [_DRAW_OFF]
     if pack:
-        lines += ['', f'🎁 头衔包：「{pack["name"] or pack_name(pack["kind"], pack["value"])}」', f'{times("packs", pack["daily_limit"])}（计分第一名，每局 1 次）', f'获取概率：{pack["chance"]:g}%', '']
+        lines += ['', f'🎁 头衔包：「{pack["name"] or pack_name(pack["kind"], pack["value"])}」', f'{times("packs", pack["daily_limit"])}（计分第一名）', f'获取概率：{pack["chance"]:g}%', '']
     return '\n'.join(lines + [group])
 
 

@@ -9,6 +9,7 @@
   · 胜利获得的头衔包:与买到的同一种就叠加,没获得或今日次数用完时背包不变,放不下时标 full
   · 上限:商店最多 100 件商品;背包最多 100 种物品,每种最多 99 个,买不下时不扣胜点;读到超过 99 个的按 99 算
   · 限定包:只有限定头衔的分类是限定包,只开这个分类的限定头衔;分类里加了库内头衔立刻变成活动包;类型与能否使用都实时判断
+  · 改名:颜色 / 分类改名后商品与背包里的头衔包一起换,默认名称跟着换、自己起的不变;背包里成了同一种的合并数量,商品会重名时保留原名称;改名前打开的页面写不回旧名
   · 指令:按钮一律回填;购买成功挂「立即使用」与「我的背包」并记审计;找不到不复述输入;使用的提示同胜利获取,还有剩下的挂「继续使用」与「我的头衔」,不能使用的带 ❌,找不到物品只挂「我的背包」;「商店」「背包」把胜点与带类型的物品交给图片渲染,走图床时买得起才挂「购买物品」,背包图始终挂「查看商店」、有能使用的物品时左边再挂「使用物品」
 """
 
@@ -49,6 +50,17 @@ def _t(name, color='蓝', category='长期'):
 
 def _p(kind='category', value='长期', price=10, name=''):
     return {'kind': kind, 'value': value, 'name': name, 'price': price}
+
+
+def _item(kind='category', value='长期', name='', count=1):
+    return {'kind': kind, 'value': value, 'name': name or titles.pack_name(kind, value), 'count': count}
+
+
+def _rename(kind, **moved):
+    """按面板保存的方式改颜色 / 分类的名字:其余照旧。"""
+    presets, save = (titles.colors(), titles.set_colors) if kind == 'color' else (titles.categories(), titles.set_categories)
+    assert save([dict(p, orig=p['name'], name=moved.get(p['name'], p['name'])) for p in presets]) is None
+    shop.rename_packs(kind, {p['name']: moved.get(p['name'], p['name']) for p in presets})
 
 
 def _give(uid, n):
@@ -171,6 +183,50 @@ def test_limited_only_category_is_a_limited_pack_until_it_gets_library_titles(mo
     assert titles.set_library(titles.library() + [_t('X', '蓝', '圣诞节')]) is None
     assert shop.describe(item) == dict(item, flavor='event', usable=True)
     assert {titles.open_pack(U1, 'category', '圣诞节')['titles'][0]['name'] for _ in range(10)} == {'X'}
+
+
+def test_packs_follow_category_and_colour_renames():
+    """★ 分类 / 颜色改名后商品与每位玩家背包里的头衔包一起换,照样能用、买到的照样叠加;默认名称跟着换,自己起的名称不变;互换名字不串;自定义物品与不相关的不动。"""
+    assert titles.set_draw_config(titles.draw_config()) is None
+    assert shop.set_products([_p('category', '活动', 50), _p('category', '活动', 60, '节日礼包'), _p('color', '蓝', 80), _p()]) is None
+    badge = {'kind': 'custom', 'value': '', 'name': '活动头衔包', 'count': 1}
+    assert shop.set_backpack(U1, [_item(value='活动', count=2), _item(value='活动', name='节日礼包'), badge, _item('color', '蓝')]) is None
+    assert shop.set_backpack(U2, [_item(), _item('color', '蓝', '蓝蓝礼包', 3)]) is None
+    _rename('category', 活动='圣诞节')
+    _rename('color', 蓝='天蓝')
+    assert shop.products() == [_p('category', '圣诞节', 50, '圣诞节头衔包'), _p('category', '圣诞节', 60, '节日礼包'), _p('color', '天蓝', 80, '天蓝色头衔包'), _p(name='长期头衔包')]
+    assert shop.backpack(U1) == [_item(value='圣诞节', count=2), _item(value='圣诞节', name='节日礼包'), badge, _item('color', '天蓝')]
+    assert shop.backpack(U2) == [_item(), _item('color', '天蓝', '蓝蓝礼包', 3)]
+    assert all(shop.describe(x)['usable'] for x in shop.products() + shop.backpack(U2))
+    _give(U1, 50)
+    assert shop.buy(U1, '圣诞节头衔包')[0]['count'] == 3 and shop.use(U1, '圣诞节头衔包')[1] == ''
+    _rename('category', 圣诞节='长期', 长期='圣诞节')
+    assert [(p['value'], p['name']) for p in shop.products()] == [('长期', '长期头衔包'), ('长期', '节日礼包'), ('天蓝', '天蓝色头衔包'), ('圣诞节', '圣诞节头衔包')]
+    assert shop.backpack(U2)[0] == _item(value='圣诞节')
+
+
+def test_renames_never_lose_packs_or_products_that_end_up_alike():
+    """★ 换完成了同一种的合并数量,超过上限按上限算;商品换完会重名时名称都不变,一件也不少;分类改名不动同名颜色的头衔包;没有要换的就不写盘。"""
+    assert shop.set_products([_p('category', '活动', 50), _p(name='圣诞头衔包')]) is None
+    shop._backpacks.save({U1: [_item(value='圣诞', count=2), _item('color', '活动'), _item(value='活动', count=3)], U2: [_item(value='活动', count=98), _item(value='圣诞', count=9)], 'X': '坏数据'})     # 圣诞是早先删掉的分类
+    _rename('category', 活动='圣诞')
+    assert shop.products() == [_p('category', '圣诞', 50, '活动头衔包'), _p(name='圣诞头衔包')]
+    assert shop._backpacks.load() == {U1: [_item(value='圣诞', count=5), _item('color', '活动')], U2: [_item(value='圣诞', count=99)], 'X': '坏数据'}
+    saved = [shop._products.load(), shop._backpacks.load()]
+    _rename('category')
+    assert shop._products.load() is saved[0] and shop._backpacks.load() is saved[1]
+
+
+def test_pages_opened_before_a_rename_cannot_put_the_old_name_back():
+    """★ 改名前打开的编辑背包页面保存时要求刷新,背包不变;背包里原本就有的、分类已经不在的照常能保存。"""
+    stale = [_item(), _item(value='活动', count=2)]
+    assert shop.set_backpack(U1, stale) is None
+    _rename('category', 活动='圣诞节')
+    assert shop.set_backpack(U1, stale) == '第 2 个物品的分类已改名或删除，请刷新后再编辑'
+    assert shop.set_backpack(U1, [_item('color', '金')]) == '第 1 个物品的颜色已改名或删除，请刷新后再编辑'
+    assert shop.backpack(U1) == [_item(), _item(value='圣诞节', count=2)]
+    shop._backpacks.save({U1: [_item(value='赛季', count=2)]})
+    assert shop.set_backpack(U1, [_item(value='赛季')]) is None and shop.backpack(U1) == [_item(value='赛季')]
 
 
 def test_set_backpack_validates_and_keeps_unknown_items_unusable():
