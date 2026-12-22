@@ -14,7 +14,11 @@
   border-color: color-mix(in srgb, var(--accent) 88%, #000);
   color: color-mix(in srgb, var(--accent) 88%, #000);
 }
-.titles-draw-summary { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.titles-draw-summary { display: inline-flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--text-muted); }
+/* 头衔与头衔包各带一个圆点:开启绿、关闭灰 */
+.titles-draw-sum { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.titles-draw-sum.on::before, .titles-draw-sum.off::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--in); }
+.titles-draw-sum.off::before { background: var(--text-faint); }
 .titles-level-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 300px; min-width: 0; }
 .titles-level-actions { display: flex; gap: 6px; flex: 0 0 auto; margin-left: auto; }
 .titles-level-actions .dash-btn { white-space: nowrap; }
@@ -418,6 +422,31 @@ select.titles-level-select option { font-weight: 400; }
 
 /* ── 获取配置弹窗:表单沿用配置管理面板的 pcfg 样式 ── */
 .titles-draw { max-width: 720px; }
+/* 三个栏目贴在标题下方,名称旁边是开关状态或群数 */
+.titles-draw-head { padding-bottom: 0; }
+.titles-draw-tabs { display: flex; gap: 2px; margin-top: 8px; }
+.titles-draw-tab {
+  flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 6px; margin-bottom: -1px; cursor: pointer;
+  background: transparent; border: none; border-bottom: 2px solid transparent; color: var(--text-muted); font: inherit; font-size: 13px; white-space: nowrap;
+  transition: color .15s, border-color .15s;
+}
+.titles-draw-tab:hover { color: var(--text); }
+.titles-draw-tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.titles-draw-badge { padding: 1px 8px; border-radius: 10px; font-size: 11px; font-weight: 500; background: var(--tag-bg); color: var(--tag-text); }
+.titles-draw-badge.on { background: color-mix(in srgb, var(--in) 18%, transparent); color: var(--in); }
+/* 三栏叠在同一格里,弹窗高度取最高的一栏,切换时不跳动 */
+.titles-draw-panes { display: grid; }
+.titles-draw-pane { grid-area: 1 / 1; align-content: start; min-width: 0; }
+.titles-draw-pane.off { visibility: hidden; }
+/* 只有一项的通用配置占满整栏 */
+.titles-draw-pane[data-pane="common"] { align-content: stretch; }
+.titles-draw-groups { flex: 1 1 auto; }
+.titles-draw-limit { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.titles-draw-num:disabled { opacity: .5; cursor: not-allowed; }
+.titles-draw-packrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.titles-draw-packrow select { flex: 0 1 240px; }
+.titles-draw-packrow .pcfg-input { flex: 1 1 180px; width: auto; height: 30px; }
+.titles-draw-pack-msg { font-size: 12px; }
 .titles-draw-wide { grid-column: 1 / -1; }
 /* 是否可重复:切换按钮,放在标题下方 */
 .titles-draw-mode { align-self: flex-start; }
@@ -480,6 +509,9 @@ select.titles-level-select option { font-weight: 400; }
   .titles-modal-backdrop { padding: 10px; }
   .titles-modal { max-height: 94vh; }
   .titles-modal-head, .titles-modal-body, .titles-modal-foot { padding-left: 12px; padding-right: 12px; }
+  /* 获取配置:状态换到栏目名称下方,各栏按自己的高度显示 */
+  .titles-draw-tab { flex-direction: column; gap: 3px; }
+  .titles-draw-pane.off { display: none; }
   /* 颜色概率改成一列,一行放下颜色、百分比与删除 */
   .titles-draw-colors { grid-template-columns: 1fr; }
   .titles-draw-color select { width: 108px; }

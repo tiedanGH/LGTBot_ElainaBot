@@ -6,6 +6,7 @@
   · 商品:分类下要有头衔、颜色要在头衔库里有头衔(只有限定头衔不算)才能上架,名称留空用默认名且不能重名,价格为正整数,行序即序号
   · 购买:按序号或名称买,胜点不够不扣、不放;买到的放进背包,同一种叠加数量
   · 使用:头衔包按范围开出头衔并扣掉一个,不重复模式下已集齐也照样开出重复的;不能使用、没有可获得的头衔都不扣;分类包只开该分类,颜色包只开该颜色,都开不出限定头衔
+  · 胜利获得的头衔包:与买到的同一种就叠加,没获得或今日次数用完时背包不变,放不下时标 full
   · 上限:商店最多 100 件商品;背包最多 100 种物品,每种最多 99 个,买不下时不扣胜点;读到超过 99 个的按 99 算
   · 限定包:只有限定头衔的分类是限定包,只开这个分类的限定头衔;分类里加了库内头衔立刻变成活动包;类型与能否使用都实时判断
   · 指令:按钮一律回填;购买成功挂「立即使用」与「我的背包」并记审计;找不到不复述输入;使用的提示同胜利获取,还有剩下的挂「继续使用」与「我的头衔」,不能使用的带 ❌,找不到物品只挂「我的背包」;「商店」「背包」把胜点与带类型的物品交给图片渲染,走图床时买得起才挂「购买物品」,背包图始终挂「查看商店」、有能使用的物品时左边再挂「使用物品」
@@ -104,6 +105,25 @@ def test_shop_holds_100_products_and_backpacks_100_kinds_of_99_each():
     assert shop.buy(U1, '商品1')[1] == 'full' and points.balance(U1) == 1000                                      # 已有 100 种
     shop._backpacks.save({U1: [{'kind': 'custom', 'value': '', 'name': '旧物品', 'count': 500}]})
     assert shop.backpack(U1) == [{'kind': 'custom', 'value': '', 'name': '旧物品', 'count': 99}]                     # 超过上限的按上限读
+
+
+def test_packs_won_land_in_the_backpack_and_stack_with_bought_ones():
+    """★ 胜利获得的头衔包放进背包,和买到的同一种就叠加;没获得、今日次数用完时背包不变;种类或数量到上限时标 full、不放进去。"""
+    rng = lambda v: type('R', (), {'random': staticmethod(lambda: v)})
+    pack = {'enabled': True, 'daily_limit': 3, 'chance': 50, 'kind': 'category', 'value': '长期', 'name': ''}
+    assert titles.set_draw_config(dict(titles.draw_config(), pack=pack)) is None
+    assert shop.set_products([_p(price=30)]) is None
+    _give(U1, 30)
+    shop.buy(U1, '1')
+    item = {'kind': 'category', 'value': '长期', 'name': '长期头衔包'}
+    assert shop.win_pack(U1, rng(0.9)) == {'remaining': 2, 'hit': False, 'item': None} and shop.backpack(U1) == [dict(item, count=1)]
+    assert shop.win_pack(U1, rng(0.0)) == {'remaining': 1, 'hit': True, 'item': item, 'full': False} and shop.backpack(U1) == [dict(item, count=2)]
+    assert shop.set_backpack(U1, [dict(item, count=99)]) is None
+    assert shop.win_pack(U1, rng(0.0))['full'] is True and shop.backpack(U1) == [dict(item, count=99)]
+    assert shop.win_pack(U1, rng(0.0)) is None
+    full = [{'kind': 'custom', 'value': '', 'name': f'物品{i}', 'count': 1} for i in range(100)]
+    assert shop.set_backpack(U2, full) is None
+    assert shop.win_pack(U2, rng(0.0))['full'] is True and shop.backpack(U2) == full
 
 
 def test_use_opens_packs_within_their_scope_and_never_gives_limited_titles(monkeypatch):

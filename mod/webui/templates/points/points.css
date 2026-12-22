@@ -3,7 +3,7 @@
 .points-msg:empty { display: none; }
 .points-head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
-/* 标题栏:标题与持有人数 + 获取配置 / 批量调整按钮 + 配置摘要 */
+/* 标题栏:标题与持有人数 + 胜点配置 / 批量调整按钮 + 配置摘要 */
 .points-head-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .points-config-open { padding: 4px 12px; border: 2px solid var(--accent); color: var(--accent); }
 .points-config-open:hover:not(:disabled) {

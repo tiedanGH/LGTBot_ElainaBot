@@ -9,15 +9,16 @@
   · ``limited.json``:形状同头衔库,限定库
   · ``titles.json``:``{"<openid>": {"titles": [{"name", "color", "category", "count"?}, ...], "equipped": [头衔名, ...]}}``,``count`` 是重复的数量,为 1 时不写;``equipped`` 按装备先后,旧版本单个头衔名或 null 也识别,引擎重新启动时转成列表
   · ``sets.json``:``[{"name": 名称, "kind": "set" | "series", "titles": [头衔名, ...]}, ...]``,套装 / 系列,成员都是库内头衔且同色同分类
-  · ``draw.json``:头衔获取配置(每日次数、是否可重复、获取概率、活动头衔概率、各颜色概率、开放群聊及其注释);``draw_counts.json`` 记当天每人已获取次数
+  · ``draw.json``:获取配置,头衔获取(开关、每日次数、是否可重复、获取概率、活动头衔概率、各颜色概率)、``pack`` 头衔包获取(开关、每日次数、获取概率、哪一种头衔包)与共用的开放群聊及其注释;``draw_counts.json`` 记当天每人已获取头衔与头衔包的次数
 
 名字都唯一并直接按名引用(头衔库、限定库与套装 / 系列之间也不重复):颜色 / 分类改名连同两个库与玩家头衔一起换名,还有头衔在用的不能删除;两个库里改名、改颜色分类同步到持有者。
-玩家头衔与头衔库同名即库内头衔,与限定库同名即限定头衔,颜色分类都跟随所在的库;限定头衔不会通过胜利获得,只在持有者的头衔列表里出现。
+玩家头衔与头衔库同名即库内头衔,与限定库同名即限定头衔,颜色分类都跟随所在的库;限定头衔不会通过胜利直接获得,只在持有者的头衔列表里出现。
 排序一律先分类、再颜色;序号按展示顺序(限定在前、库内在后)计。展示时用 KaTeX 行内上色。
 套装按整套持有:持有全部成员就算持有这套,套数取成员里最小的数量;系列的成员各自持有。
 获取:开放群聊里计分对局的第一名按人数获取,2~3 人 1 次、4~6 人 2 次、7 人及以上 3 次,多人局并列第一各 1 次,全员同分的平局不获取;每人每天前几次计分胜利才获取,一局只算一次。
 每次按获取概率决定能否获得头衔,获得时先在活动头衔 / 长期头衔中选、再按颜色概率选稀有度;套装 / 系列整体算一个头衔。
 可重复模式下已获得的也会再次获得并加数量,不重复模式只给还没获得的。
+头衔包获取:同样的群与第一名每局另获取一次配置的头衔包,开关、概率与每日次数都和头衔获取分开,互不影响。
 """
 
 from __future__ import annotations
@@ -115,6 +116,7 @@ SET_KINDS = {'set': '套装', 'series': '系列'}
 # 这个分类的头衔组成长期池,其余分类都是活动池
 LONG_CATEGORY = '长期'
 DRAW_DEFAULTS = {
+    'enabled': True,
     'daily_limit': 3,
     'repeat': True,
     'chance': 2.5,
@@ -122,6 +124,8 @@ DRAW_DEFAULTS = {
     'colors': [{'color': '蓝', 'percent': 60.0}, {'color': '紫', 'percent': 30.0}, {'color': '粉', 'percent': 7.0}, {'color': '红', 'percent': 3.0}],
     'groups': [],
 }
+# 头衔包获取,存在获取配置的 pack 里;name 留空时用默认名
+PACK_DRAW_DEFAULTS = {'enabled': False, 'daily_limit': 3, 'chance': 4.0, 'kind': 'category', 'value': '', 'name': ''}
 DRAW_LIMIT_MAX = 100
 
 # 两套预设:字段名 = 头衔里引用它的键;file 存模块属性名,测试替换文件后照样生效
@@ -270,6 +274,19 @@ def _rename_unlocked(field: str, moved: dict[str, str]) -> None:
             f.save(remap(items))
 
 
+def _rename_draw_unlocked(kind: str, moved: dict[str, str]) -> None:
+    """颜色 / 分类改名后换掉获取配置里的旧名:颜色概率与头衔包。"""
+    raw = _draw.load()
+    new = dict(raw)
+    if kind == 'color' and isinstance(raw.get('colors'), list):
+        new['colors'] = [dict(c, color=moved[c['color']]) if isinstance(c, dict) and c.get('color') in moved else c for c in raw['colors']]
+    pack = raw.get('pack')
+    if isinstance(pack, dict) and pack.get('kind') == kind and pack.get('value') in moved:
+        new['pack'] = dict(pack, value=moved[pack['value']])
+    if new != raw:
+        _draw.save(new)
+
+
 def _set_presets(kind: str, rows) -> str | None:
     cfg = _KINDS[kind]
     label = cfg['label']
@@ -311,10 +328,7 @@ def _set_presets(kind: str, rows) -> str | None:
         moved = {o: n for o, n in renames.items() if o != n}
         if moved:
             _rename_unlocked(kind, moved)
-            if kind == 'color':
-                raw = _draw.load()
-                if isinstance(raw.get('colors'), list):
-                    _draw.save(dict(raw, colors=[dict(c, color=moved[c['color']]) if isinstance(c, dict) and c.get('color') in moved else c for c in raw['colors']]))
+            _rename_draw_unlocked(kind, moved)
         globals()[cfg['file']].save(out)
     return None
 
@@ -1035,6 +1049,15 @@ def _percent(v) -> float | None:
     return float(v)
 
 
+def _limit_ok(v) -> bool:
+    """每日次数上限:None 是不限,否则为 1–DRAW_LIMIT_MAX 的整数。"""
+    return v is None or (isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= DRAW_LIMIT_MAX)
+
+
+def _chance_ok(v) -> bool:
+    return (_percent(v) or 0) > 0
+
+
 def _draw_colors(items, color_names: set) -> list[dict]:
     """颜色概率规整:只留现有的、概率为正的颜色,重复的取第一个。"""
     out, seen = [], set()
@@ -1049,38 +1072,73 @@ def _draw_config_unlocked() -> dict:
     """读到的获取配置规整成合法形状:坏的字段用默认值;颜色概率一个可用的都没有时用默认的(其中已删除的颜色去掉)。"""
     raw = _draw.load()
     color_names = {c['name'] for c in _presets_unlocked('color')}
-    limit, groups, notes = raw.get('daily_limit'), raw.get('groups'), raw.get('group_notes')
+    groups, notes, event = raw.get('groups'), raw.get('group_notes'), _percent(raw.get('event_chance'))
     groups = list(dict.fromkeys(g for g in groups if valid_openid(g))) if isinstance(groups, list) else []
     notes = notes if isinstance(notes, dict) else {}
-    pct = {k: _percent(raw.get(k)) for k in ('chance', 'event_chance')}
+    # 没有开关的旧配置用次数上限或概率为 0 表示关闭
+    off = 'enabled' not in raw and (raw.get('daily_limit') == 0 or raw.get('chance') == 0)
     return {
-        'daily_limit': limit if isinstance(limit, int) and not isinstance(limit, bool) and 0 <= limit <= DRAW_LIMIT_MAX else DRAW_DEFAULTS['daily_limit'],
+        **_draw_rate(dict(raw, enabled=False) if off else raw, DRAW_DEFAULTS),
         'repeat': raw['repeat'] if isinstance(raw.get('repeat'), bool) else DRAW_DEFAULTS['repeat'],
-        **{k: DRAW_DEFAULTS[k] if v is None else v for k, v in pct.items()},
+        'event_chance': DRAW_DEFAULTS['event_chance'] if event is None else event,
         'colors': _draw_colors(raw.get('colors'), color_names) or _draw_colors(DRAW_DEFAULTS['colors'], color_names),
+        'pack': _pack_draw(raw.get('pack')),
         'groups': groups,
         'group_notes': {g: notes[g] for g in groups if isinstance(notes.get(g), str) and notes[g].strip()},
     }
 
 
+def _draw_rate(raw: dict, defaults: dict) -> dict:
+    """头衔获取与头衔包获取都有的三项:开关、每日次数上限(None 是不限)与获取概率,坏的用默认值。"""
+    limit = raw.get('daily_limit', defaults['daily_limit'])
+    return {'enabled': raw['enabled'] if isinstance(raw.get('enabled'), bool) else defaults['enabled'],
+            'daily_limit': limit if _limit_ok(limit) else defaults['daily_limit'],
+            'chance': float(raw['chance']) if _chance_ok(raw.get('chance')) else defaults['chance']}
+
+
+def _pack_draw(raw) -> dict:
+    """头衔包获取的配置规整成合法形状;选的分类或颜色已经不存在时照常保留,只是开不出头衔。"""
+    raw = raw if isinstance(raw, dict) else {}
+    scope = {k: raw[k] if isinstance(raw.get(k), str) else PACK_DRAW_DEFAULTS[k] for k in ('kind', 'value', 'name')}
+    if scope['kind'] not in PACK_KINDS:
+        scope.update(kind=PACK_DRAW_DEFAULTS['kind'], value='')
+    if _check_text(scope['name'], '', NAME_MAX_LEN):
+        scope['name'] = ''
+    return {**_draw_rate(raw, PACK_DRAW_DEFAULTS), **scope}
+
+
 def draw_config() -> dict:
-    """头衔获取配置(副本):``daily_limit`` 每日次数上限、``repeat`` 是否可重复、``chance`` 获取概率、``event_chance`` 活动头衔概率、``colors`` 各颜色概率(%)、``groups`` 开放群聊、``group_notes`` 开放群聊的注释(群 openid → 注释)。"""
+    """获取配置(副本)。
+
+    头衔获取:``enabled`` 开关、``daily_limit`` 每日次数上限(None 是不限)、``repeat`` 是否可重复、``chance`` 获取概率、``event_chance`` 活动头衔概率、``colors`` 各颜色概率(%)。
+    头衔包获取在 ``pack`` 里:``enabled``、``daily_limit``、``chance`` 同上,``kind`` / ``value`` 是哪一种头衔包,``name`` 是名称(空为默认名)。
+    两者共用 ``groups`` 开放群聊、``group_notes`` 开放群聊的注释(群 openid → 注释)。
+    """
     with _lock:
         return _draw_config_unlocked()
 
 
 def set_draw_config(cfg) -> str | None:
-    """面板保存获取配置,不合法时返回原因(不写盘);各颜色概率之和须为 100%。``groups`` 每项是文本框里的一行,行尾「空格 + #」之后是该群的注释。"""
-    if not isinstance(cfg, dict):
-        return '获取配置格式错误'
-    limit = cfg.get('daily_limit')
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= DRAW_LIMIT_MAX:
-        return f'每日获取次数上限应为 0–{DRAW_LIMIT_MAX} 的整数'
+    """面板保存获取配置,不合法时返回原因(不写盘);各颜色概率之和须为 100%,开启头衔包获取时选的头衔包要开得出头衔。``groups`` 每项是文本框里的一行,行尾「空格 + #」之后是该群的注释。"""
+    if not isinstance(cfg, dict) or not isinstance(cfg.get('pack'), dict):
+        return '获取配置格式错误，请刷新页面后重试'
+    pack = cfg['pack']
+    for part, label in ((cfg, '头衔'), (pack, '头衔包')):
+        if not isinstance(part.get('enabled'), bool):
+            return f'{label}获取开关格式错误'
+        if not _limit_ok(part.get('daily_limit', 0)):
+            return f'{label}每日获取次数上限应为 1–{DRAW_LIMIT_MAX} 的整数'
+        if not _chance_ok(part.get('chance')):
+            return f'{label}获取概率应为大于 0、不超过 100 的百分比'
     if not isinstance(cfg.get('repeat'), bool):
         return '获取模式格式错误'
-    for k, label in (('chance', '头衔获取概率'), ('event_chance', '活动头衔概率')):
-        if _percent(cfg.get(k)) is None:
-            return f'{label}应为 0–100 的百分比'
+    if _percent(cfg.get('event_chance')) is None:
+        return '活动头衔概率应为 0–100 的百分比'
+    if not all(isinstance(pack.get(k), str) for k in ('kind', 'value', 'name')) or pack['kind'] not in PACK_KINDS:
+        return '头衔包格式错误'
+    err = _check_text(pack['name'], '头衔包名称', NAME_MAX_LEN) if pack['name'].strip() else None
+    if err:
+        return err
     colors, groups = cfg.get('colors'), cfg.get('groups')
     if not isinstance(colors, list) or not colors:
         return '至少要给一个颜色配置概率'
@@ -1108,35 +1166,69 @@ def set_draw_config(cfg) -> str | None:
         total = sum(float(c['percent']) for c in colors)
         if abs(total - 100) > 1e-6:
             return f'各颜色概率之和须为 100%，当前为 {round(total, 4):g}%'
-        _draw.save({'daily_limit': limit, 'repeat': cfg['repeat'], 'chance': float(cfg['chance']), 'event_chance': float(cfg['event_chance']), 'colors': _draw_colors(colors, color_names), 'groups': groups, 'group_notes': notes})
+        new = {'enabled': cfg['enabled'], 'daily_limit': cfg['daily_limit'], 'repeat': cfg['repeat'], 'chance': float(cfg['chance']), 'event_chance': float(cfg['event_chance']), 'colors': _draw_colors(colors, color_names),
+               'pack': {'enabled': pack['enabled'], 'daily_limit': pack['daily_limit'], 'chance': float(pack['chance']), 'kind': pack['kind'], 'value': pack['value'], 'name': pack['name'].strip()},
+               'groups': groups, 'group_notes': notes}
+        if pack['enabled'] and not pack['value']:
+            return '开启头衔包获取前请选择头衔包'
+        if pack['enabled'] and not _pack_draw_ok(new):
+            return '所选头衔包没有可获得的头衔，请更换头衔包或调整颜色概率'
+        _draw.save(new)
     return None
 
 
-def _draw_on(cfg: dict) -> bool:
-    """获取开着:有开放群聊,次数上限与获取概率都不为 0。"""
-    return bool(cfg['groups']) and cfg['daily_limit'] > 0 and cfg['chance'] > 0
+def _pack_draw_ok(cfg: dict) -> bool:
+    """配置的头衔包此刻开不开得出头衔(调用方持锁)。"""
+    _flavor, units, _catalog, pack_cfg = _pack_unlocked(cfg['pack']['kind'], cfg['pack']['value'], cfg)
+    return _pack_usable(units, pack_cfg)
 
 
 def draw_enabled(gid: str) -> bool:
-    """这个群的计分胜利能不能获得头衔:获取开着且是开放群聊(次数上限或获取概率为 0 时不算也不提示)。"""
+    """这个群的计分胜利能不能获得头衔:头衔获取开着且是开放群聊。"""
     cfg = draw_config()
-    return bool(gid) and _draw_on(cfg) and gid in cfg['groups']
+    return cfg['enabled'] and gid in cfg['groups']
 
 
-def _draw_used_unlocked(openid: str, today: str) -> tuple[dict, int]:
-    """今天每人已抽的次数(记录不是今天的就是空的)与这位玩家已抽的次数。"""
-    counts = _draw_counts.load()
-    day = dict(counts.get('counts') or {}) if counts.get('date') == today else {}
-    return day, day.get(openid) if isinstance(day.get(openid), int) else 0
+def pack_draw_enabled(gid: str) -> bool:
+    """这个群的计分胜利能不能获得头衔包:头衔包获取开着且是开放群聊。"""
+    cfg = draw_config()
+    return cfg['pack']['enabled'] and gid in cfg['groups']
+
+
+def _draw_day_unlocked(today: str) -> dict:
+    """今天每人已获取的次数 ``{counts: 头衔, packs: 头衔包}``,记录不是今天的就是空的。"""
+    raw = _draw_counts.load()
+    return {k: dict(raw[k]) if raw.get('date') == today and isinstance(raw.get(k), dict) else {} for k in ('counts', 'packs')}
+
+
+def _used(day: dict, key: str, openid: str) -> int:
+    n = day[key].get(openid)
+    return n if isinstance(n, int) else 0
+
+
+def _left(day: dict, key: str, openid: str, limit: int | None) -> int | None:
+    """玩家今天还剩几次,不限次数时为 None。"""
+    return None if limit is None else max(limit - _used(day, key, openid), 0)
+
+
+def _take_unlocked(key: str, openid: str, limit: int | None) -> tuple[bool, int | None]:
+    """占掉玩家今天的一次(``key`` 是 counts 头衔 / packs 头衔包),返回 ``(还有没有次数, 占掉后剩几次)``,不限次数时剩余为 None。"""
+    today = _today()
+    day = _draw_day_unlocked(today)
+    if _left(day, key, openid, limit) == 0:
+        return False, 0
+    day[key][openid] = _used(day, key, openid) + 1
+    _draw_counts.save({'date': today, **day})
+    return True, _left(day, key, openid, limit)
 
 
 def draw_remaining(openid: str) -> int | None:
-    """玩家今日还可获取几次;没有开放群聊、次数上限或获取概率为 0 时返回 None。"""
+    """玩家今日还可获取几次头衔;没开启、没有开放群聊或不限次数时返回 None。"""
     with _lock:
         cfg = _draw_config_unlocked()
-        if not _draw_on(cfg):
+        if not cfg['enabled'] or not cfg['groups']:
             return None
-        return max(cfg['daily_limit'] - _draw_used_unlocked(openid, _today())[1], 0)
+        return _left(_draw_day_unlocked(_today()), 'counts', openid, cfg['daily_limit'])
 
 
 def _draw_units(lib: list[dict], sets_: list[dict]) -> list[dict]:
@@ -1170,20 +1262,15 @@ def _pick_unit(units: list[dict], owned: set, cfg: dict, rng) -> dict | None:
 def draw_win(openid: str, times: int = 1, rng=None) -> list | None:
     """一局计分胜利给玩家获取 ``times`` 次头衔,只占今日次数一次;今日次数已用完返回 None(不获取、不提示)。
 
-    返回各次的结果 ``{remaining, hit, titles, dup, group, complete}``:``remaining`` 今日剩余次数,``hit`` 是否获得,``titles`` 获得的头衔(带获得后的数量),
+    返回各次的结果 ``{remaining, hit, titles, dup, group, complete}``:``remaining`` 今日剩余次数(不限次数时为 None),``hit`` 是否获得,``titles`` 获得的头衔(带获得后的数量),
     ``dup`` 获得的是不是已有的,``group`` 来自套装 / 系列时为 ``{name, kind, owned, total, count}``,``complete`` 不重复模式下该获得了但都已获得。
     套装给出缺的成员,整套都有时(只在可重复模式)每个成员各加一;系列随机给一个成员,不重复模式只在没获得的里挑;玩家原本没有头衔时顺带装备。
     """
     rng = rng or _rng
-    today = _today()
     with _lock:
         cfg = _draw_config_unlocked()
-        day, used = _draw_used_unlocked(openid, today)
-        if used >= cfg['daily_limit']:
-            return None
-        day[openid] = used + 1
-        _draw_counts.save({'date': today, 'counts': day})
-        return [_draw_once_unlocked(openid, cfg, rng, cfg['daily_limit'] - used - 1) for _ in range(max(times, 1))]
+        ok, left = _take_unlocked('counts', openid, cfg['daily_limit'])
+        return [_draw_once_unlocked(openid, cfg, rng, left) for _ in range(max(times, 1))] if ok else None
 
 
 def draw(openid: str, rng=None) -> dict | None:
@@ -1192,11 +1279,29 @@ def draw(openid: str, rng=None) -> dict | None:
     return res[0] if res else None
 
 
-def _draw_once_unlocked(openid: str, cfg: dict, rng, remaining: int) -> dict:
+def _draw_once_unlocked(openid: str, cfg: dict, rng, remaining: int | None) -> dict:
     """获取一次(调用方持锁、已占好今日次数),``remaining`` 是这一局之后的今日剩余次数。"""
     if rng.random() * 100 >= cfg['chance']:
         return {'remaining': remaining, 'hit': False, 'titles': [], 'dup': False, 'group': None, 'complete': False}
     return dict(_grant_unlocked(openid, cfg, rng), remaining=remaining)
+
+
+def draw_pack(openid: str, rng=None) -> dict | None:
+    """一局计分胜利给玩家获取一次头衔包,每日次数与头衔获取分开计;今日次数已用完、头衔包此刻开不出头衔时返回 None(不获取、不提示)。
+
+    返回 ``{remaining, hit, item}``:``remaining`` 今日剩余次数(不限次数时为 None),``item`` 是获得的头衔包 ``{kind, value, name}``,放进背包由调用方做。
+    """
+    rng = rng or _rng
+    with _lock:
+        cfg = _draw_config_unlocked()
+        pack = cfg['pack']
+        if not _pack_draw_ok(cfg):
+            return None
+        ok, left = _take_unlocked('packs', openid, pack['daily_limit'])
+    if not ok:
+        return None
+    hit = rng.random() * 100 < pack['chance']
+    return {'remaining': left, 'hit': hit, 'item': {'kind': pack['kind'], 'value': pack['value'], 'name': pack['name'] or pack_name(pack['kind'], pack['value'])} if hit else None}
 
 
 PACK_KINDS = {'category': '分类', 'color': '颜色'}
@@ -1204,17 +1309,22 @@ PACK_KINDS = {'category': '分类', 'color': '颜色'}
 PACK_FLAVORS = {'long': '长期头衔包', 'event': '活动头衔包', 'limited': '限定头衔包', 'color': '颜色头衔包'}
 
 
+def pack_name(kind: str, value: str) -> str:
+    """头衔包没起名字时的默认名:分类包「长期头衔包」,颜色包「红色头衔包」。"""
+    return f'{value}色头衔包' if kind == 'color' else f'{value}头衔包'
+
+
 def _unit(t: dict) -> dict:
     return {'kind': 'title', 'name': t['name'], 'titles': [t['name']], 'color': t['color'], 'category': t['category']}
 
 
-def _pack_unlocked(kind: str, value: str) -> tuple:
-    """头衔包此刻的 ``(类型, 能开出的抽取单位, 头衔表, 获取配置)``(调用方持锁)。
+def _pack_unlocked(kind: str, value: str, cfg: dict | None = None) -> tuple:
+    """头衔包此刻的 ``(类型, 能开出的抽取单位, 头衔表, 获取配置)``(调用方持锁),``cfg`` 不给时用保存着的获取配置。
 
     颜色包与分类里有库内头衔的分类包只开头衔库里的:颜色包按活动头衔概率选池,分类包按颜色概率选;长期分类是 long,其余分类是 event。
     分类里只有限定头衔时是 limited,在该分类的限定头衔里均匀随机;范围里一个头衔都没有时单位为空。
     """
-    cfg = _draw_config_unlocked()
+    cfg = cfg or _draw_config_unlocked()
     lib = _library_unlocked()
     by_name = {t['name']: t for t in lib}
     units = _draw_units(lib, _sets_unlocked(by_name))
@@ -1322,10 +1432,15 @@ def draws_per_win(players: int, winners: int) -> int:
     return 3 if players >= 7 else 2 if players >= 4 else 1
 
 
+def _left_text(left: int | None) -> list[str]:
+    """提示里的今日剩余次数,不限次数时不写。"""
+    return [] if left is None else [f'今日还可获取 {left} 次' if left else '今日获取次数已用完']
+
+
 def draw_notice(res: dict) -> str:
     """获取提示正文(@ 玩家那一行由调用方加):没获得写今日剩余次数;获得写获得的头衔,已有的标重复,来自套装 / 系列时带上名称,系列另写收集进度。"""
     if not res['hit']:
-        return '本次胜利未获得头衔，' + (f'今日还可获取 {res["remaining"]} 次' if res['remaining'] else '今日获取次数已用完')
+        return '，'.join(['本次胜利未获得头衔'] + _left_text(res['remaining']))
     if res['complete']:
         return '🎉 本次胜利可获得头衔，但您已集齐全部头衔'
     names = '、'.join(render(t) for t in res['titles'])
@@ -1339,36 +1454,59 @@ def draw_notice(res: dict) -> str:
 
 def draw_notices(results: list) -> str:
     """一局胜利的获取提示(@ 玩家那一行由调用方加):获得了头衔时逐次列出(只获取一次就只有那一行),再另起一行写今日剩余次数;一次都没获得时合成一句。"""
-    left = results[-1]['remaining']
-    rest = f'今日还可获取 {left} 次' if left else '今日获取次数已用完'
+    rest = _left_text(results[-1]['remaining'])
     if not any(r['hit'] for r in results):
-        return ('本次胜利未获得头衔' if len(results) == 1 else f'本次胜利 {len(results)} 次均未获得头衔') + f'，{rest}'
+        return '，'.join(['本次胜利未获得头衔' if len(results) == 1 else f'本次胜利 {len(results)} 次均未获得头衔'] + rest)
     lines = [draw_notice(r) if r['hit'] else '未获得头衔' for r in results]
     head = [f'本次胜利获取 {len(results)} 次：'] if len(results) > 1 else []
-    return '\n'.join(head + lines + [rest])
+    return '\n'.join(head + lines + rest)
+
+
+def pack_notice(res: dict) -> str:
+    """头衔包的获取提示,写成一行,接在头衔获取提示后面:获得的头衔包或没获得,再写今日剩余次数;``full`` 是背包放不下、没放进去。"""
+    if not res['hit']:
+        text = '本次胜利未获得头衔包'
+    elif res['full']:
+        text = '🎁 本次胜利可获得头衔包，但您的背包已放不下'
+    else:
+        text = f'🎁 恭喜您获得头衔包：「{res["item"]["name"]}」，已放进背包'
+    return '，'.join([text] + _left_text(res['remaining']))
 
 
 # 「头衔 获取」里写的每局次数,与 draws_per_win 一致
 PER_WIN_RULE = '每局次数：2-3人 1 次，4-6人 2 次，7人及以上 3 次（多人局并列第一各 1 次，全员平局不获取）'
 
 
+_DRAW_OFF = '当前未开启头衔获取'
+
+
 def draw_rules(gid: str, openid: str = '') -> str:
-    """「头衔 获取」的正文:玩家 ``openid`` 今日剩余次数 / 每日上限(不知道发送者时只写上限)、每局次数、获取模式、获取概率、活动头衔概率、各颜色概率(颜色名 KaTeX 上色)与开放群聊(写了注释的列出注释,有群没写时补「等 N 个」,都没写只写群数),后面说明包不包括本群(``gid`` 为空是私信,不能获取);没开启时只写一句。"""
+    """「头衔 获取」的正文:玩家 ``openid`` 今日剩余次数 / 每日上限(不知道发送者时只写上限)、每局次数、获取模式、获取概率、活动头衔概率、各颜色概率(颜色名 KaTeX 上色)。
+    头衔包获取开着时另起一段写哪一种头衔包、次数与获取概率;最后是共用的开放群聊(写了注释的列出注释,有群没写时补「等 N 个」,都没写只写群数),后面说明包不包括本群(``gid`` 为空是私信,不能获取)。都没开启时只写一句。
+    """
     with _lock:
         cfg = _draw_config_unlocked()
         hexes = {c['name']: c['hex'] for c in _presets_unlocked('color')}
-        used = _draw_used_unlocked(openid, _today())[1] if openid else 0
-    if not _draw_on(cfg):
-        return '当前未开启头衔获取'
+        day = _draw_day_unlocked(_today()) if openid else {}
+        pack = cfg['pack'] if cfg['pack']['enabled'] and _pack_draw_ok(cfg) else None
+    if not cfg['groups'] or not (cfg['enabled'] or pack):
+        return _DRAW_OFF
+
+    def times(key: str, limit: int | None) -> str:
+        if limit is None:
+            return '每日次数：不限'
+        return f'今日剩余：{_left(day, key, openid, limit)} / {limit}' if openid else f'每日上限：{limit}'
+
     # 公式后留空格:紧跟数字时公式也能闭合
     shades = '、'.join(f'$\\textcolor{{{hexes.get(c["color"], UNKNOWN_COLOR["hex"])}}}{{\\text{{{c["color"]}}}}}$ {c["percent"]:g}%' for c in cfg['colors'])
     mode = '获取模式：' + ('可重复' if cfg['repeat'] else '不重复')
     count, notes = len(cfg['groups']), [cfg['group_notes'][g].strip() for g in cfg['groups'] if g in cfg['group_notes']]
     groups = ('、'.join(sanitize_md_name(n) for n in notes) + (f' 等 {count} 个' if len(notes) < count else '')) if notes else f'{count} 个'
     group = f'开放群聊：{groups}' + (('（包括本群）' if gid in cfg['groups'] else '（不包括本群）') if gid else '（私信不能获取）')
-    limit = cfg['daily_limit']
-    times = f'今日剩余：{max(limit - used, 0)} / {limit}' if openid else f'每日上限：{limit}'
-    return '\n'.join([f'{times}（计分第一名）', PER_WIN_RULE, mode, f'获取概率：{cfg["chance"]:g}%', f'活动头衔概率：{cfg["event_chance"]:g}%', f'颜色概率：{shades}', group])
+    lines = [f'{times("counts", cfg["daily_limit"])}（计分第一名）', PER_WIN_RULE, mode, f'获取概率：{cfg["chance"]:g}%', f'活动头衔概率：{cfg["event_chance"]:g}%', f'颜色概率：{shades}'] if cfg['enabled'] else [_DRAW_OFF]
+    if pack:
+        lines += ['', f'🎁 头衔包：「{pack["name"] or pack_name(pack["kind"], pack["value"])}」', f'{times("packs", pack["daily_limit"])}（计分第一名，每局 1 次）', f'获取概率：{pack["chance"]:g}%', '']
+    return '\n'.join(lines + [group])
 
 
 def player_label(openid: str) -> str:

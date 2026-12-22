@@ -47,8 +47,11 @@ let titlesTitleEdit = null;
 let titlesGrant = null;
 /* 套装 / 系列编辑弹窗:{orig, kind, name, titles: [头衔名], dirty, msg};orig 为空是新建;null = 弹窗关闭 */
 let titlesSetEdit = null;
-/* 获取配置弹窗:{daily_limit, repeat, chance, event_chance, colors: [{color, percent}], groups, dirty, msg};数值与群列表存输入框原文,保存时再转;null = 弹窗关闭 */
+/* 获取配置弹窗:{enabled, daily_limit, unlimited, chance, repeat, event_chance, colors: [{color, percent}], pack: {enabled, daily_limit, unlimited, chance, kind, value, name}, groups, dirty, msg};数值与群列表存输入框原文,保存时再转;null = 弹窗关闭 */
 let titlesDrawEdit = null;
+const TITLES_DRAW_TABS = {common: '通用配置', title: '头衔获取', pack: '头衔包获取'};
+/* 获取配置弹窗停在哪一栏,再次打开时还在这一栏 */
+let titlesDrawTab = 'common';
 
 function titlesColor(name) {
   return ((titlesData && titlesData.colors) || []).find(c => c.name === name) || TITLES_UNKNOWN_COLOR;
@@ -1903,7 +1906,7 @@ function titlesOnSetChange(ev) {
   titlesRenderSet();
 }
 
-/* ──── 头衔获取配置:标题旁常驻摘要 + 编辑弹窗 ──── */
+/* ──── 获取配置:标题旁常驻摘要 + 编辑弹窗(通用配置 / 头衔获取 / 头衔包获取三栏,一起保存) ──── */
 
 /* 去掉小数末尾多余的 0:2.50 → 2.5 */
 function titlesNum(v) {
@@ -1912,15 +1915,21 @@ function titlesNum(v) {
 
 function titlesRenderDrawSummary() {
   const d = titlesData.draw;
-  document.getElementById('titles-draw-summary').textContent = '获取 ' + titlesNum(d.chance) + '% · 每日 ' + d.daily_limit + ' 次 · ' + (d.repeat ? '可重复' : '不重复') + ' · ' + d.groups.length + ' 个群';
+  const item = (cls, text) => '<span class="titles-draw-sum ' + cls + '">' + escapeHtml(text) + '</span>';
+  const part = (label, p, tail) => item(p.enabled ? 'on' : 'off', label + ' ' + (p.enabled ? titlesNum(p.chance) + '% · ' + (p.daily_limit === null ? '不限次数' : '每日 ' + p.daily_limit + ' 次') + tail : '已关闭'));
+  document.getElementById('titles-draw-summary').innerHTML =
+    part('头衔', d, d.repeat ? ' · 可重复' : ' · 不重复') + part('头衔包', d.pack, '') + item('', d.groups.length + ' 个群');
 }
 
 function titlesOpenDraw() {
   const d = titlesData.draw;
-  titlesDrawEdit = {
-    daily_limit: String(d.daily_limit), repeat: d.repeat, chance: titlesNum(d.chance), event_chance: titlesNum(d.event_chance),
-    colors: d.colors.map(c => ({color: c.color, percent: titlesNum(c.percent)})), groups: d.groups.map(g => d.group_notes[g] ? g + ' #' + d.group_notes[g] : g).join('\n'), dirty: false, msg: null,
-  };
+  /* 不限次数时次数框里留 3,取消不限后接着用 */
+  const rate = p => ({enabled: p.enabled, daily_limit: String(p.daily_limit === null ? 3 : p.daily_limit), unlimited: p.daily_limit === null, chance: titlesNum(p.chance)});
+  titlesDrawEdit = Object.assign(rate(d), {
+    repeat: d.repeat, event_chance: titlesNum(d.event_chance), colors: d.colors.map(c => ({color: c.color, percent: titlesNum(c.percent)})),
+    pack: Object.assign(rate(d.pack), {kind: d.pack.kind, value: d.pack.value, name: d.pack.name}),
+    groups: d.groups.map(g => d.group_notes[g] ? g + ' #' + d.group_notes[g] : g).join('\n'), dirty: false, msg: null,
+  });
   titlesRenderDraw();
 }
 
@@ -1939,15 +1948,63 @@ function titlesDrawGroups(e) {
   return e.groups.split('\n').map(s => s.trim()).filter(Boolean);
 }
 
-/* 合计与群数就地改,不重绘(重绘会让输入框丢焦点) */
+/* 头衔包的默认名(同后端) */
+function titlesPackName(kind, value) {
+  return value ? value + (kind === 'color' ? '色头衔包' : '头衔包') : '';
+}
+
+/* 可选的头衔包:有头衔的分类(只有限定头衔的注明)与头衔库里有头衔的颜色;已选的不在其中时让人重新选 */
+function titlesPackSelect(p) {
+  const lib = titlesData.library || [];
+  const all = lib.concat(titlesData.limited || []);
+  const names = {
+    category: (titlesData.categories || []).map(c => c.name).filter(n => all.some(t => t.category === n)),
+    color: (titlesData.colors || []).map(c => c.name).filter(n => lib.some(t => t.color === n)),
+  };
+  const group = (kind, label) => '<optgroup label="' + label + '">' + names[kind].map(n => '<option value="' + escapeHtml(kind + ':' + n) + '"' + (p.kind === kind && p.value === n ? ' selected' : '') + '>' +
+    escapeHtml(titlesPackName(kind, n)) + (kind === 'category' && !lib.some(t => t.category === n) ? '（限定）' : '') + '</option>').join('') + '</optgroup>';
+  return '<select class="titles-plain-select titles-draw-pack" aria-label="头衔包">' +
+    (names[p.kind].includes(p.value) ? '' : '<option value="" selected disabled>' + (p.value ? '「' + escapeHtml(p.value) + '」没有头衔，请重新选择' : '请选择头衔包') + '</option>') +
+    group('category', '分类头衔包') + group('color', '颜色头衔包') + '</select>';
+}
+
+/* 选的头衔包按草稿里的颜色概率开不开得出头衔(同后端) */
+function titlesPackUsable(e) {
+  const p = e.pack;
+  const lib = (titlesData.library || []).filter(t => t[p.kind] === p.value);
+  if (p.kind === 'color') return lib.length > 0;
+  return lib.length ? lib.some(t => e.colors.some(c => c.color === t.color)) : (titlesData.limited || []).some(t => t.category === p.value);
+}
+
+/* 栏目上的状态与群数、颜色合计、头衔包提示就地改,不重绘(重绘会让输入框丢焦点) */
 function titlesUpdateDrawStat() {
   const e = titlesDrawEdit;
-  const total = document.querySelector('#titles-draw .titles-draw-total');
+  const box = document.getElementById('titles-draw');
+  const total = box.querySelector('.titles-draw-total');
   if (!e || !total) return;
   const t = titlesDrawTotal(e);
   total.textContent = '合计 ' + titlesNum(t) + '%';
   total.classList.toggle('bad', Math.abs(t - 100) > 1e-6);
-  document.querySelector('#titles-draw .titles-draw-groups-count').textContent = titlesDrawGroups(e).length + ' 个群';
+  box.querySelector('[data-tab="common"] .titles-draw-badge').textContent = titlesDrawGroups(e).length + ' 个群';
+  for (const [tab, p] of [['title', e], ['pack', e.pack]]) {
+    const badge = box.querySelector('[data-tab="' + tab + '"] .titles-draw-badge');
+    badge.textContent = p.enabled ? '已开启' : '已关闭';
+    badge.classList.toggle('on', p.enabled);
+  }
+  box.querySelector('.titles-draw-pack-name').placeholder = titlesPackName(e.pack.kind, e.pack.value) || '头衔包名称';
+  box.querySelector('.titles-draw-pack-msg').innerHTML = e.pack.value && !titlesPackUsable(e) ? statusHtml('按当前颜色概率没有可获得的头衔', 'warn') : '';
+}
+
+/* 换到另一栏时回到顶部;重绘时停在原来的位置 */
+function titlesShowDrawTab(tab) {
+  const box = document.getElementById('titles-draw');
+  if (tab !== titlesDrawTab) box.querySelector('.titles-modal-body').scrollTop = 0;
+  titlesDrawTab = tab;
+  for (const b of box.querySelectorAll('.titles-draw-tab')) {
+    b.classList.toggle('active', b.dataset.tab === tab);
+    b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+  }
+  for (const p of box.querySelectorAll('.titles-draw-pane')) p.classList.toggle('off', p.dataset.pane !== tab);
 }
 
 function titlesRenderDraw() {
@@ -1961,55 +2018,86 @@ function titlesRenderDraw() {
   }
   const field = (label, hint, control, opts) => '<div class="pcfg-field' + (opts && opts.wide ? ' titles-draw-wide' : '') + '"><div class="pcfg-head"><span class="pcfg-label"><span class="pcfg-label-text">' + label + '</span></span>' +
     (opts && opts.head ? opts.head : '') + '</div>' + control + '<p class="pcfg-hint">' + hint + '</p></div>';
-  const num = (key, step, max, unit) => '<span class="titles-draw-numwrap"><input type="number" class="pcfg-input titles-draw-num" data-key="' + key + '" min="0" max="' + escapeHtml(max) + '" step="' + step + '" value="' + escapeHtml(e[key]) + '">' +
-    (unit ? '<span class="titles-draw-unit">' + unit + '</span>' : '') + '</span>';
+  /* scope:title 是头衔获取,pack 是头衔包获取,输入时据此找到草稿里的那一份 */
+  const num = (scope, key, step, min, max, unit) => {
+    const p = scope === 'pack' ? e.pack : e;
+    return '<span class="titles-draw-numwrap"><input type="number" class="pcfg-input titles-draw-num" data-scope="' + scope + '" data-key="' + key + '" min="' + min + '" max="' + escapeHtml(String(max)) + '" step="' + step + '" value="' + escapeHtml(p[key]) + '"' +
+      (key === 'daily_limit' && p.unlimited ? ' disabled' : '') + '><span class="titles-draw-unit">' + unit + '</span></span>';
+  };
+  const check = (scope, key, cls, attrs) => '<input type="checkbox" class="' + cls + '" data-scope="' + scope + '" data-key="' + key + '"' + ((scope === 'pack' ? e.pack : e)[key] ? ' checked' : '') + (attrs || '') + '>';
+  const enable = (scope, label, hint) => field('启用' + label, hint, '', {wide: true, head: check(scope, 'enabled', 'pcfg-switch titles-draw-check', ' aria-label="启用' + label + '"')});
+  const limit = (scope, hint) => field('每日获取次数上限', hint, '<div class="titles-draw-limit">' + num(scope, 'daily_limit', 1, 1, titlesData.draw_limit_max, '次') +
+    '<label class="titles-eq">' + check(scope, 'unlimited', 'titles-draw-check') + '不限次数</label></div>');
+  const tab = id => '<button type="button" class="titles-draw-tab" role="tab" data-act="draw-tab" data-tab="' + id + '"><span>' + TITLES_DRAW_TABS[id] + '</span><span class="titles-draw-badge"></span></button>';
+  const pane = (id, html) => '<div class="pcfg-form titles-draw-pane" role="tabpanel" data-pane="' + id + '">' + html + '</div>';
   const rows = e.colors.map((c, i) => '<div class="titles-draw-color" data-row="' + i + '">' + titlesSelect('color', 'titles-draw-pick', c.color) +
     '<span class="titles-draw-numwrap"><input type="number" class="pcfg-input titles-draw-pct" min="0" max="100" step="0.1" value="' + escapeHtml(c.percent) + '"><span class="titles-draw-unit">%</span></span>' +
     '<button class="dash-btn dash-btn-small" type="button" data-act="draw-color-del"' + (e.colors.length <= 1 ? ' disabled title="至少保留一个颜色"' : '') + '><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">删除</span></button></div>').join('');
   const free = (titlesData.colors || []).some(c => !e.colors.some(x => x.color === c.name));
   const msg = e.msg || ['', 'info'];
-  box.innerHTML =
-    '<div class="titles-modal-head titles-grant-head"><span class="titles-grant-heading">头衔获取配置</span>' +
+  renderKeepScroll(box,
+    '<div class="titles-modal-head titles-draw-head"><div class="titles-grant-head"><span class="titles-grant-heading">获取配置</span>' +
       '<button class="titles-modal-close" type="button" data-act="draw-cancel" title="关闭"><svg class="ui-icon"><use href="#i-x"/></svg></button></div>' +
-    '<div class="titles-modal-body">' +
-      '<div class="pcfg-form">' +
-        field('每日获取次数上限', '每人每天前几次计分胜利可以获取，按人数获取 1～3 次', num('daily_limit', 1, titlesData.draw_limit_max, '次')) +
+      '<div class="titles-draw-tabs" role="tablist">' + Object.keys(TITLES_DRAW_TABS).map(tab).join('') + '</div></div>' +
+    '<div class="titles-modal-body"><div class="titles-draw-panes">' +
+      pane('common',
+        field('开放群聊', '头衔获取与头衔包获取共用。每行一个群 OpenID，行尾可用「空格 + #」添加注释；留空则所有群都不开放',
+          '<textarea class="pcfg-input titles-draw-groups" rows="8" spellcheck="false" placeholder="每行一个群 OpenID">' + escapeHtml(e.groups) + '</textarea>', {wide: true})) +
+      pane('title',
+        enable('title', '头衔获取', '开启后，开放群聊里计分对局的第一名（包括并列）按概率获得头衔') +
+        limit('title', '每人每天前几次计分胜利可以获取，按人数获取 1～3 次') +
         field('是否可重复', '开启后已获得的头衔累计数量；关闭后只获得还没有的头衔',
           '<div class="pcfg-mode titles-draw-mode" role="group" aria-label="是否可重复">' +
             '<button type="button" class="pcfg-mode-btn' + (e.repeat ? ' active' : '') + '" data-act="draw-repeat" data-repeat="1">可重复</button>' +
             '<button type="button" class="pcfg-mode-btn' + (e.repeat ? '' : ' active') + '" data-act="draw-repeat" data-repeat="0">不重复</button>' +
           '</div>') +
-        field('头衔获取概率', '每次获取得到头衔的概率；设为 0 关闭获取', num('chance', 0.1, 100, '%')) +
-        field('活动头衔概率', '获得头衔时从非长期分类中选取的概率，限定头衔不参与', num('event_chance', 1, 100, '%')) +
+        field('头衔获取概率', '每次获取得到头衔的概率', num('title', 'chance', 0.1, 0, 100, '%')) +
+        field('活动头衔概率', '获得头衔时从非长期分类中选取的概率，限定头衔不参与', num('title', 'event_chance', 1, 0, 100, '%')) +
         field('颜色概率', '获得头衔时按颜色决定稀有度；不重复模式全部都已获得的颜色概率按比例分给其他颜色。合计须为 100%',
           '<div class="titles-draw-colors">' + rows + '</div>', {wide: true, head: '<span class="titles-draw-total"></span>' +
-            '<button class="dash-btn dash-btn-small titles-draw-color-add" type="button" data-act="draw-color-add"' + (free ? '' : ' disabled title="颜色都已列出"') + '><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增颜色</span></button>'}) +
-        field('开放群聊', '每行一个群 OpenID，行尾可用「空格 + #」添加注释。这些群里计分对局的第一名概率获得头衔（包括并列）；留空则所有群都不开放',
-          '<textarea class="pcfg-input titles-draw-groups" rows="4" spellcheck="false" placeholder="每行一个群 OpenID">' + escapeHtml(e.groups) + '</textarea>',
-          {wide: true, head: '<span class="pcfg-count titles-draw-groups-count"></span>'}) +
-      '</div>' +
-    '</div>' +
+            '<button class="dash-btn dash-btn-small titles-draw-color-add" type="button" data-act="draw-color-add"' + (free ? '' : ' disabled title="颜色都已列出"') + '><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增颜色</span></button>'})) +
+      pane('pack',
+        enable('pack', '头衔包获取', '开启后，开放群聊里计分对局的第一名（包括并列）每局额外获取 1 次，头衔获取次数用完后仍可参与') +
+        field('头衔包', '获得后放进玩家背包，使用时开出头衔；名称留空用默认名，标「限定」的只开出该分类的限定头衔',
+          '<div class="titles-draw-packrow">' + titlesPackSelect(e.pack) +
+            '<input type="text" class="pcfg-input titles-draw-pack-name" maxlength="' + escapeHtml(String(titlesData.name_max)) + '" value="' + escapeHtml(e.pack.name) + '" autocomplete="off" aria-label="头衔包名称"></div>',
+          {wide: true, head: '<span class="titles-draw-pack-msg dash-msg-warn"></span>'}) +
+        limit('pack', '每人每天前几次计分胜利可以获取，与头衔获取分开计算') +
+        field('头衔包获取概率', '每次获取得到头衔包的概率', num('pack', 'chance', 0.1, 0, 100, '%'))) +
+    '</div></div>' +
     '<div class="titles-modal-foot titles-edit-actions">' +
       '<span class="titles-edit-msg dash-msg-' + msg[1] + '">' + statusHtml(msg[0], msg[1]) + '</span>' +
       '<button class="dash-btn dash-btn-small" type="button" data-act="draw-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
       '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="draw-save"><svg class="ui-icon btn-icon"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>' +
-    '</div>';
+    '</div>', '.titles-modal-body');
+  titlesShowDrawTab(titlesDrawTab);
   titlesUpdateDrawStat();
 }
 
 async function titlesSaveDraw(btn) {
   const e = titlesDrawEdit;
   const num = v => String(v).trim() === '' ? NaN : Number(v);
-  const body = {
-    daily_limit: num(e.daily_limit), repeat: e.repeat, chance: num(e.chance), event_chance: num(e.event_chance),
-    colors: e.colors.map(c => ({color: c.color, percent: num(c.percent)})), groups: titlesDrawGroups(e),
+  const rate = p => ({enabled: p.enabled, daily_limit: p.unlimited ? null : num(p.daily_limit), chance: num(p.chance)});
+  const body = Object.assign(rate(e), {
+    repeat: e.repeat, event_chance: num(e.event_chance), colors: e.colors.map(c => ({color: c.color, percent: num(c.percent)})),
+    pack: Object.assign(rate(e.pack), {kind: e.pack.kind, value: e.pack.value, name: e.pack.name.trim()}), groups: titlesDrawGroups(e),
+  });
+  /* 出错的那一栏切到前面 */
+  const fail = (tab, text) => {
+    titlesShowDrawTab(tab);
+    titlesEditMsg('#titles-draw', e, text, 'err');
   };
-  if ([body.daily_limit, body.chance, body.event_chance].concat(body.colors.map(c => c.percent)).some(v => !Number.isFinite(v))) {
-    titlesEditMsg('#titles-draw', e, '还有没填的数值', 'err');
+  const blank = list => list.some(v => v !== null && !Number.isFinite(v));
+  if (blank([body.daily_limit, body.chance, body.event_chance].concat(body.colors.map(c => c.percent)))) {
+    fail('title', '头衔获取还有没填的数值');
     return;
   }
   if (Math.abs(titlesDrawTotal(e) - 100) > 1e-6) {
-    titlesEditMsg('#titles-draw', e, '各颜色概率之和须为 100%，当前为 ' + titlesNum(titlesDrawTotal(e)) + '%', 'err');
+    fail('title', '各颜色概率之和须为 100%，当前为 ' + titlesNum(titlesDrawTotal(e)) + '%');
+    return;
+  }
+  if (blank([body.pack.daily_limit, body.pack.chance])) {
+    fail('pack', '头衔包获取还有没填的数值');
     return;
   }
   setBtnBusy(btn, '保存中……');
@@ -2020,7 +2108,10 @@ async function titlesSaveDraw(btn) {
       titlesApplyData(data);
       titlesShowMsg(data.message, 'ok');
     } else {
-      titlesEditMsg('#titles-draw', e, data.message || '保存失败', 'err');
+      /* 原因里写了是哪一项,据此切到它所在的那一栏 */
+      const text = data.message || '保存失败';
+      const hit = [['头衔包', 'pack'], ['开放群聊', 'common'], ['头衔', 'title'], ['颜色', 'title']].find(x => text.includes(x[0]));
+      fail(hit ? hit[1] : titlesDrawTab, text);
     }
   } catch (err) {
     titlesEditMsg('#titles-draw', e, '请求失败：' + err.message, 'err');
@@ -2034,6 +2125,9 @@ async function titlesOnDrawClick(ev) {
   const e = titlesDrawEdit;
   if (!btn || btn.disabled || !e) return;
   switch (btn.dataset.act) {
+    case 'draw-tab':
+      titlesShowDrawTab(btn.dataset.tab);
+      break;
     case 'draw-color-add': {
       const free = (titlesData.colors || []).find(c => !e.colors.some(x => x.color === c.name));
       if (free) e.colors.push({color: free.name, percent: ''});
@@ -2064,9 +2158,10 @@ function titlesOnDrawInput(ev) {
   const e = titlesDrawEdit;
   const t = ev.target;
   if (!e) return;
-  if (t.classList.contains('titles-draw-num')) e[t.dataset.key] = t.value;
+  if (t.classList.contains('titles-draw-num')) (t.dataset.scope === 'pack' ? e.pack : e)[t.dataset.key] = t.value;
   else if (t.classList.contains('titles-draw-pct')) e.colors[+t.closest('.titles-draw-color').dataset.row].percent = t.value;
   else if (t.classList.contains('titles-draw-groups')) e.groups = t.value;
+  else if (t.classList.contains('titles-draw-pack-name')) e.pack.name = t.value;
   else return;
   e.dirty = true;
   titlesUpdateDrawStat();
@@ -2075,10 +2170,21 @@ function titlesOnDrawInput(ev) {
 function titlesOnDrawChange(ev) {
   const e = titlesDrawEdit;
   const t = ev.target;
-  if (!e || !t.classList.contains('titles-draw-pick')) return;
-  e.colors[+t.closest('.titles-draw-color').dataset.row].color = t.value;
-  t.style.setProperty('--c', titlesColor(t.value).hex);
+  if (!e) return;
+  if (t.classList.contains('titles-draw-pick')) {
+    e.colors[+t.closest('.titles-draw-color').dataset.row].color = t.value;
+    t.style.setProperty('--c', titlesColor(t.value).hex);
+  } else if (t.classList.contains('titles-draw-check')) {
+    (t.dataset.scope === 'pack' ? e.pack : e)[t.dataset.key] = t.checked;
+    if (t.dataset.key === 'unlimited') t.closest('.titles-draw-limit').querySelector('.titles-draw-num').disabled = t.checked;
+  } else if (t.classList.contains('titles-draw-pack')) {
+    const at = t.value.indexOf(':');
+    Object.assign(e.pack, {kind: t.value.slice(0, at), value: t.value.slice(at + 1)});
+  } else {
+    return;
+  }
   e.dirty = true;
+  titlesUpdateDrawStat();
 }
 
 function titlesLoadInline() {

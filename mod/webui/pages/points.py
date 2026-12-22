@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""「胜点商店」标签 —— 上方商店(商品格子 + 编辑商品弹窗),下方玩家背包(每张卡片写胜点与背包物品,编辑背包弹窗),另有获取配置与批量调整两个弹窗。
+"""「胜点商店」标签 —— 上方商店(商品格子 + 编辑商品弹窗),下方玩家背包(每张卡片写胜点与背包物品,编辑背包弹窗),另有胜点配置与批量调整两个弹窗。
 
 Python 侧职责:
   · ``TAB_HTML`` / ``TAB_CSS`` / ``TAB_JS`` 从 ``templates/points/`` 加载
@@ -133,7 +133,7 @@ async def config_handler(request) -> 'web.Response':
     diff = _config_diff(before, points.config())
     if diff:
         audit.record('points', '编辑胜点配置', diff)
-    return web.json_response({'success': True, 'message': '获取配置已保存' if diff else '获取配置没有变化', **_payload()})
+    return web.json_response({'success': True, 'message': '胜点配置已保存' if diff else '胜点配置没有变化', **_payload()})
 
 
 async def apply_handler(request) -> 'web.Response':

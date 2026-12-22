@@ -70,13 +70,13 @@ async def test_apply_validates_audits_and_returns_the_payload(pp, audits):
 
 
 async def test_config_saves_valid_values_and_audits_only_changes(pp, audits):
-    """★ 获取配置:不合法不写、不记;有变化记一条审计,开放群聊写新增 / 移除(带注释)与注释的修改;没有变化不记。"""
+    """★ 胜点配置:不合法不写、不记;有变化记一条审计,开放群聊写新增 / 移除(带注释)与注释的修改;没有变化不记。"""
     resp = await pp.config_handler(_Req({'reset': '25:00', 'values': [1], 'groups': []}))
     assert resp.status == 400 and '重置时间' in _body(resp)['message'] and audits == []
     body = _body(await pp.config_handler(_Req({'reset': '04:00', 'values': [1, 2, 3], 'groups': [f'{G1} #比赛群']})))
-    assert body['success'] and body['config'] == {'reset': '04:00', 'values': [1, 2, 3], 'groups': [G1], 'group_notes': {G1: '比赛群'}} and body['message'] == '获取配置已保存'
+    assert body['success'] and body['config'] == {'reset': '04:00', 'values': [1, 2, 3], 'groups': [G1], 'group_notes': {G1: '比赛群'}} and body['message'] == '胜点配置已保存'
     assert audits == [('points', '编辑胜点配置', f'重置时间 00:00 → 04:00；每日胜点 1 1 1 2 2 2 3 3 3 20 → 1 2 3；新增开放群聊 {G1}（比赛群）')]
-    assert _body(await pp.config_handler(_Req({'reset': '04:00', 'values': [1, 2, 3], 'groups': [f'{G1} #比赛群']})))['message'] == '获取配置没有变化' and len(audits) == 1
+    assert _body(await pp.config_handler(_Req({'reset': '04:00', 'values': [1, 2, 3], 'groups': [f'{G1} #比赛群']})))['message'] == '胜点配置没有变化' and len(audits) == 1
     await pp.config_handler(_Req({'reset': '04:00', 'values': [], 'groups': [f'{G1} #活动群']}))
     assert audits[-1][2] == f'每日胜点 1 2 3 → 无；修改开放群聊注释 {G1}（比赛群 → 活动群）'
     await pp.config_handler(_Req({'reset': '04:00', 'values': [], 'groups': []}))
@@ -99,7 +99,7 @@ async def test_bad_bodies_are_rejected(pp):
 
 
 def test_payload_sorts_players_and_counts_today(pp):
-    """首屏数据:背包里有物品的玩家排前面,再按胜点从高到低,同分按 OpenID;带今日第一的次数,另带获取配置。"""
+    """首屏数据:背包里有物品的玩家排前面,再按胜点从高到低,同分按 OpenID;带今日第一的次数,另带胜点配置。"""
     u3, u4 = 'A' * 32, 'B' * 32
     points.award_win(U1)
     points.award_win(U2)

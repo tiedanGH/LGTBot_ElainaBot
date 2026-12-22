@@ -137,11 +137,18 @@ def _sets_diff(before: list, rows: list) -> str:
 
 
 def _draw_diff(before: dict, after: dict) -> str:
-    """获取配置审计详情:改了的项写「旧 → 新」,开放群聊写新增 / 移除了哪些(带注释),注释改了的群另列。"""
+    """获取配置审计详情:改了的项写「旧 → 新」,头衔包获取的几项带上「头衔包」,开放群聊写新增 / 移除了哪些(带注释),注释改了的群另列。"""
+    switch, pct = lambda v: '开启' if v else '关闭', lambda v: f'{v:g}%'
+    limit = lambda v: '不限' if v is None else f'{v} 次'
     colors = lambda cs: ' / '.join(f'{c["color"]} {c["percent"]:g}%' for c in cs)
-    items = (('daily_limit', '每日上限', lambda v: f'{v} 次'), ('repeat', '获取模式', lambda v: '可重复' if v else '不重复'), ('chance', '获取概率', lambda v: f'{v:g}%'),
-             ('event_chance', '活动头衔概率', lambda v: f'{v:g}%'), ('colors', '颜色概率', colors))
+    pack = lambda p: f'「{p["name"] or titles.pack_name(p["kind"], p["value"])}」（{titles.PACK_KINDS[p["kind"]]} {p["value"]}）' if p['value'] else '未选择'
+    items = (('enabled', '头衔获取', switch), ('daily_limit', '每日上限', limit), ('repeat', '获取模式', lambda v: '可重复' if v else '不重复'), ('chance', '获取概率', pct),
+             ('event_chance', '活动头衔概率', pct), ('colors', '颜色概率', colors))
     parts = [f'{label} {fmt(before[k])} → {fmt(after[k])}' for k, label, fmt in items if before[k] != after[k]]
+    b, a = before['pack'], after['pack']
+    parts += [f'{label} {fmt(b[k])} → {fmt(a[k])}' for k, label, fmt in (('enabled', '头衔包获取', switch), ('daily_limit', '头衔包每日上限', limit), ('chance', '头衔包获取概率', pct)) if b[k] != a[k]]
+    if pack(b) != pack(a):
+        parts.append(f'头衔包 {pack(b)} → {pack(a)}')
     note = lambda cfg, g: cfg['group_notes'].get(g, '').strip()
     group = lambda cfg, g: f'{g}（{note(cfg, g)}）' if note(cfg, g) else g
     parts += [_join('新增开放群聊', [group(after, g) for g in after['groups'] if g not in before['groups']]),
@@ -340,7 +347,8 @@ async def sets_handler(request) -> 'web.Response':
 
 
 async def draw_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/titles/draw`` body ``{daily_limit, repeat, chance, event_chance, colors: [{color, percent}], groups}`` —— 保存头衔获取配置,``groups`` 每项一行、可带行尾注释;改动记入审计的配置变更。"""
+    """``POST /api/ext/lgtbot/titles/draw`` body ``{enabled, daily_limit, repeat, chance, event_chance, colors: [{color, percent}], pack: {enabled, daily_limit, chance, kind, value, name}, groups}``
+    保存头衔获取与头衔包获取配置,``daily_limit`` 为 null 是不限,``groups`` 每项一行、可带行尾注释;改动记入审计的配置变更。"""
     body = await _json_body(request)
     if body is None:
         return _fail('请求体不是 JSON 对象')

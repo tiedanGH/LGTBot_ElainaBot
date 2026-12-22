@@ -1,5 +1,5 @@
 /* ──── 胜点商店 tab ────
- * 上方商店(商品格子、编辑商品弹窗),下方玩家背包(卡片写胜点与背包物品,编辑背包弹窗;筛选、勾选后加入批量调整),另有获取配置与批量调整两个弹窗;改动接口都回完整 payload,整页重绘。
+ * 上方商店(商品格子、编辑商品弹窗),下方玩家背包(卡片写胜点与背包物品,编辑背包弹窗;筛选、勾选后加入批量调整),另有胜点配置与批量调整两个弹窗;改动接口都回完整 payload,整页重绘。
  * escapeHtml / statusHtml / TOKEN_QS / OPENID_RE / dashConfirm / setBtnBusy 由 main.js 提供。 */
 
 const POINTS_LIST_ROUTE = '__POINTS_LIST_ROUTE__';
@@ -14,7 +14,7 @@ const POINTS_OPS = {add: '增加', sub: '减少', set: '设为'};
 
 let pointsData = null;
 let pointsChecked = new Set();
-/* 获取配置弹窗的草稿 {reset, values, groups, dirty, msg};null 为关闭 */
+/* 胜点配置弹窗的草稿 {reset, values, groups, dirty, msg};null 为关闭 */
 let pointsConfigEdit = null;
 /* 批量调整弹窗:开关、各行 {openid, name, avatar, points, op, value}、统一操作的输入 */
 let pointsBatchOpen = false;
@@ -164,7 +164,7 @@ function pointsRenderPlayers() {
   setBtnIcon(btn, '#i-plus', pointsChecked.size ? '加入批量调整（' + pointsChecked.size + '）' : '加入批量调整');
 }
 
-// ──── 获取配置弹窗 ────
+// ──── 胜点配置弹窗 ────
 
 /* 每日胜点:空格、逗号、顿号都算分隔;有不是非负整数的返回 null */
 function pointsParseValues(text) {
@@ -187,7 +187,7 @@ function pointsOpenConfig() {
 
 async function pointsCloseConfig() {
   if (pointsConfigEdit && pointsConfigEdit.dirty &&
-      !await dashConfirm('获取配置还没有保存，确定放弃修改？', {level: 'warn', okText: '放弃修改'})) return;
+      !await dashConfirm('胜点配置还没有保存，确定放弃修改？', {level: 'warn', okText: '放弃修改'})) return;
   pointsConfigEdit = null;
   pointsRenderConfig();
 }
@@ -203,7 +203,7 @@ function pointsRenderConfig() {
   }
   const field = (label, hint, control, head) => '<div class="pcfg-field"><div class="pcfg-head"><span class="pcfg-label"><span class="pcfg-label-text">' + label + '</span></span>' +
     (head || '') + '</div>' + control + '<p class="pcfg-hint">' + hint + '</p></div>';
-  box.innerHTML = pointsModalHead('胜点获取配置', 'config-cancel') +
+  box.innerHTML = pointsModalHead('胜点配置', 'config-cancel') +
     '<div class="points-modal-body"><div class="pcfg-form points-config-form">' +
       field('重置时间', '每天这个时间重新计算第几次第一',
         '<input class="pcfg-input points-reset" type="time" data-key="reset" value="' + escapeHtml(e.reset) + '">') +

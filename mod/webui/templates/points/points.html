@@ -12,12 +12,12 @@
     <div id="shop-products" class="shop-products"></div>
   </section>
 
-  <!-- ──── 玩家背包:每张卡片写胜点与背包物品;标题右侧放获取配置与批量调整,勾选的玩家可一键加入批量调整 ──── -->
+  <!-- ──── 玩家背包:每张卡片写胜点与背包物品;标题右侧放胜点配置与批量调整,勾选的玩家可一键加入批量调整 ──── -->
   <section id="points-bag-section" class="dash-section">
     <div class="dash-section-header">
       <div class="points-head-left">
         <h2 class="dash-section-title"><svg class="ui-icon title-icon"><use href="#i-users"/></svg><span>玩家背包</span><span id="points-player-count" class="title-count" title="有胜点或背包物品的玩家">0</span></h2>
-        <button id="points-config-open" class="dash-btn dash-btn-small points-config-open" type="button"><svg class="ui-icon btn-icon"><use href="#i-sparkle"/></svg><span class="btn-label">获取配置</span></button>
+        <button id="points-config-open" class="dash-btn dash-btn-small points-config-open" type="button"><svg class="ui-icon btn-icon"><use href="#i-sparkle"/></svg><span class="btn-label">胜点配置</span></button>
         <button id="points-batch-open" class="dash-btn dash-btn-small" type="button"><svg class="ui-icon btn-icon"><use href="#i-list"/></svg><span class="btn-label">批量调整</span></button>
         <span id="points-config-summary" class="points-summary"></span>
       </div>
@@ -37,7 +37,7 @@
     <div id="points-players"></div>
   </section>
 
-  <!-- 获取配置弹窗:内容由 points.js 渲染 -->
+  <!-- 胜点配置弹窗:内容由 points.js 渲染 -->
   <div id="points-config-backdrop" class="points-modal-backdrop" hidden>
     <div id="points-config" class="points-modal points-config-modal" role="dialog" aria-modal="true"></div>
   </div>

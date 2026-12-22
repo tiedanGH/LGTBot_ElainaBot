@@ -296,6 +296,23 @@ async def test_draw_handler_saves_and_audits_as_a_config_change(pt, audits):
     assert body['draw']['repeat'] is False and audits[-1][2] == '获取模式 可重复 → 不重复'
 
 
+async def test_draw_handler_audits_switches_limits_and_the_pack(pt, audits):
+    """★ 开关、不限次数与头衔包的改动写进审计,头衔包的几项带「头衔包」,没起名字的写默认名;不合法不写、不记。"""
+    pt.titles.set_categories([{'name': '长期', 'orig': '长期'}, {'name': '圣诞节'}])
+    pt.titles.set_library([dict(_t('A'), orig=''), dict(_t('B', category='圣诞节'), orig='')])
+    cfg = titles.draw_config()
+    pack = dict(cfg['pack'], enabled=True, value='圣诞节')
+    resp = await pt.draw_handler(_Req(dict(cfg, pack=dict(pack, value=''))))
+    assert resp.status == 400 and _body(resp)['message'] == '开启头衔包获取前请选择头衔包' and audits == []
+    resp = await pt.draw_handler(_Req({k: v for k, v in cfg.items() if k != 'pack'}))        # 更新前打开的页面不会带上头衔包
+    assert resp.status == 400 and '刷新页面' in _body(resp)['message'] and audits == []
+    body = _body(await pt.draw_handler(_Req(dict(cfg, enabled=False, daily_limit=None, pack=pack))))
+    assert body['draw']['daily_limit'] is None and body['draw']['pack'] == dict(pack, chance=4.0)
+    assert audits[-1] == ('config', '编辑头衔获取配置', '头衔获取 开启 → 关闭；每日上限 3 次 → 不限；头衔包获取 关闭 → 开启；头衔包 未选择 → 「圣诞节头衔包」（分类 圣诞节）')
+    await pt.draw_handler(_Req(dict(cfg, enabled=False, daily_limit=None, pack=dict(pack, daily_limit=None, chance=5, kind='color', value='蓝', name='节日礼包'))))
+    assert audits[-1][2] == '头衔包每日上限 3 次 → 不限；头衔包获取概率 4% → 5%；头衔包 「圣诞节头衔包」（分类 圣诞节） → 「节日礼包」（颜色 蓝）'
+
+
 async def test_draw_handler_keeps_group_notes_and_audits_them(pt, audits):
     """抽取群的行尾注释随配置保存;审计里新增 / 移除的群带上注释,只改了注释的群另列。"""
     cfg = dict(titles.draw_config(), groups=[U1])

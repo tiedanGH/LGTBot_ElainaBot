@@ -36,7 +36,7 @@ import time
 from core.base.logger import get_logger, PLUGIN
 from . import state, helpers, boot
 from .messaging import quota, uploader, buttons, log_attribution
-from .users import userinfo, titles, points
+from .users import userinfo, titles, points, shop
 from .stats import metrics
 from .ops import audit
 from .webui.pages import logs as page_logs
@@ -734,7 +734,7 @@ async def _alert_crash_loop_tripped(count: int) -> None:
 # 开局消息发得晚(开局刷屏高峰),常常已超配额把提示吞掉。单机局无 new_game 广播 → 不发教学。
 _pending_tip_keys: set[str] = set()
 
-# 头衔获取与胜点同样先标记(开放群聊的计分对局结束,game_over)、等结算广播发完再调度:提示排在结算后面
+# 头衔获取、头衔包获取与胜点同样先标记(开放群聊的计分对局结束,game_over)、等结算广播发完再调度:提示排在结算后面
 _pending_draw_keys: set[str] = set()
 # 已抽过的对局,同一局不重复抽
 _drawn_matches: collections.deque = collections.deque(maxlen=64)
@@ -999,17 +999,26 @@ def _draw_round(uid: str, times: int) -> list | None:
     return results
 
 
+def _pack_round(uid: str) -> dict | None:
+    """给玩家获取一次头衔包,获得的记一条审计;返回 ``shop.win_pack`` 的结果。"""
+    res = shop.win_pack(uid)
+    if res and res['hit'] and not res['full']:
+        audit.record('title', '获得头衔包', f'{titles.player_label(uid)}：「{res["item"]["name"]}」', src=audit.SRC_AUTO)
+    return res
+
+
 def _win_round(gid: str, uid: str, times: int) -> tuple:
-    """一位第一名的头衔获取与胜点 ``(获取结果, 胜点)``,没开或今日用完的一项为 None(在线程池里跑:读写数据文件是阻塞 I/O)。"""
+    """一位第一名的头衔获取、头衔包获取与胜点 ``(获取结果, 头衔包, 胜点)``,各算各的,没开或今日用完的一项为 None(在线程池里跑:读写数据文件是阻塞 I/O)。"""
     results = _draw_round(uid, times) if titles.draw_enabled(gid) else None
+    pack = _pack_round(uid) if titles.pack_draw_enabled(gid) else None
     award = points.award_win(uid) if points.enabled(gid) else None
-    return results, award
+    return results, pack, award
 
 
 async def _run_title_draws(gid: str) -> None:
-    """给这局的第一名(并列都算)发头衔获取与胜点:头衔按人数各获取 1~3 次(见 ``titles.draws_per_win``),胜点按当天第几次第一(见 ``points.award_win``)。
+    """给这局的第一名(并列都算)发头衔获取、头衔包获取与胜点:头衔按人数各获取 1~3 次(见 ``titles.draws_per_win``),头衔包各获取 1 次,胜点按当天第几次第一(见 ``points.award_win``)。
 
-    每人一条 @ 提示,胜点写在头衔获取后面;两样都没有的不提示,全员同分的平局不发。
+    每人一条 @ 提示,依次写头衔、头衔包、胜点;都没有的不提示,全员同分的平局不发。
     """
     loop = asyncio.get_running_loop()
     key = helpers.target_key(gid, False)
@@ -1020,14 +1029,17 @@ async def _run_title_draws(gid: str) -> None:
         _drawn_matches.append(mid)
         times = titles.draws_per_win(players, len(winners))
         for uid in winners:
-            results, award = await loop.run_in_executor(None, _win_round, gid, uid, times)
-            if not results and not award:
+            results, pack, award = await loop.run_in_executor(None, _win_round, gid, uid, times)
+            if not (results or pack or award):
                 continue
             lines, logged = [], []
             if results:
                 got = '、'.join(_round_titles(results))
                 lines.append(titles.draw_notices(results))
                 logged.append(f'获得 {got}' if got else '已集齐' if any(r['hit'] for r in results) else '未获得头衔')
+            if pack:
+                lines.append(titles.pack_notice(pack))
+                logged.append(('头衔包放不进背包' if pack['full'] else f'头衔包 {pack["item"]["name"]}') if pack['hit'] else '未获得头衔包')
             if award:
                 lines.append(points.win_notice(award))
                 logged.append(f'胜点 +{award["gained"]}')
@@ -1035,7 +1047,7 @@ async def _run_title_draws(gid: str) -> None:
                 page_logs.log_outgoing(gid, False, f'[胜利奖励] {uid} ' + '，'.join(logged))
                 await _send_text_quota_managed(gid, False, f'<@{uid}>\n' + '\n'.join(lines), None)
     except Exception as e:
-        log.warning(f'头衔获取 / 胜点发放失败 ({gid}): {e}')
+        log.warning(f'头衔获取 / 头衔包获取 / 胜点发放失败 ({gid}): {e}')
 
 
 # ──────── 用户信息回调（被 LGTBot 引擎调用，需返回字符串） ─────────────────
@@ -1151,7 +1163,7 @@ def cb_match_event(target_id: str, is_uid: bool, kind: str, game_name: str):
         game = state.current_game.pop(key, None)
         if kind == 'game_over_unrecorded':
             _pending_unranked[key] = game or ''
-        elif not is_uid and (titles.draw_enabled(target_id) or points.enabled(target_id)):
+        elif not is_uid and (titles.draw_enabled(target_id) or titles.pack_draw_enabled(target_id) or points.enabled(target_id)):
             _pending_draw_keys.add(key)
         btns = buttons.build_game_over_buttons(
             game, include_record=(kind == 'game_over'),

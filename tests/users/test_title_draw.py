@@ -6,12 +6,13 @@
   · 套装 / 系列:成员至少两个、都在头衔库、同色同分类,一个头衔只属于一个,名称不与头衔重名;头衔库改名同步成员,删成员、改坏颜色分类不放行;
     改套装成员同步给持有整套的玩家(新成员按套数发放,移出的收回),只有部分成员的、系列、改名不动玩家;批量授予整套,已有整套的跳过
   · 头衔数量:1–上限的整数,为 1 时不写进数据,读到不合法的当 1;头衔库改名保留数量
-  · 抽取配置:缺省值(默认可重复);次数为整数、模式为布尔、概率为 0–100 的百分比、颜色存在且不重复、颜色概率合计 100%、群为合法 OpenID 且可带行尾注释;颜色改名同步,保存过的配置里在用的颜色不能删
+  · 抽取配置:缺省值(默认开启、可重复);次数为整数或不限、开关与模式为布尔、概率大于 0 且不超过 100%、颜色存在且不重复、颜色概率合计 100%、群为合法 OpenID 且可带行尾注释;颜色改名同步,保存过的配置里在用的颜色不能删;没有开关的旧配置里次数或概率为 0 的当作关闭
+  · 头衔包获取:默认关闭,开启时要选一种开得出头衔的头衔包;概率与每日次数和头衔获取分开,头衔次数用完后照常获取,此刻开不出头衔时不获取;分类 / 颜色改名同步
   · 抽取:每日次数按胜利计(用完返回 None,次日重算);先按抽中概率,再选池(两池都能抽才按活动池概率)、再按颜色概率选稀有度,抽空的颜色按比例分;
     配置外的颜色抽不到;可重复模式下已获得的照样抽到并加数量(套装先补齐、整套都有才各加一,系列从全部成员里给一个),数量到上限为止;
     不重复模式下已获得的不再抽到,套装给全部未获得的成员,系列给一个,都已获得时标集齐;原本没有头衔的顺带装备
   · 结算后:抽取群里的计分对局(game_over)才打标记,结算广播发完才抽,并列第一各发一条 @ 提示,用完次数的不发;私信、不记录的结算、非抽取群都不抽
-  · 胜点:胜点开放群聊里的第一名获得胜点,写在同一条头衔获取提示里,开放群聊与头衔获取分开;全员同分的平局按引擎库判定,不发
+  · 同一条提示依次写头衔、头衔包、胜点,没有的不写;胜点的开放群聊与头衔获取分开;全员同分的平局按引擎库判定,不发
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from datetime import datetime
 import pytest
 
 from plugins.LGTBot_ElainaBot.mod import boot, callbacks, state
-from plugins.LGTBot_ElainaBot.mod.users import points, titles
+from plugins.LGTBot_ElainaBot.mod.users import points, shop, titles
 from plugins.LGTBot_ElainaBot.tests.stats.test_metrics import _make_db
 
 U1 = '0123456789ABCDEF0123456789ABCDEF'
@@ -43,6 +44,7 @@ def _titles_files(tmp_path, monkeypatch):
     monkeypatch.setattr(titles, '_today', lambda: '2026-11-27')
     for attr, name, kind in (('_points', 'points.json', dict), ('_config', 'points_config.json', dict), ('_daily', 'points_daily.json', dict)):
         monkeypatch.setattr(points, attr, titles._JsonFile(str(tmp_path / name), kind))
+    monkeypatch.setattr(shop, '_backpacks', titles._JsonFile(str(tmp_path / 'backpacks.json'), dict))
 
 
 class _Rng:
@@ -79,6 +81,11 @@ def _config(**over):
     cfg = dict(titles.draw_config(), groups=[G1])
     cfg.update(over)
     assert titles.set_draw_config(cfg) is None
+
+
+def _pack(**over):
+    """开着的头衔包获取:活动分类,缺省 10%、每天 3 次。"""
+    return dict({'enabled': True, 'daily_limit': 3, 'chance': 10, 'kind': 'category', 'value': '活动', 'name': ''}, **over)
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -180,13 +187,15 @@ def test_title_counts_are_validated_and_left_out_of_the_data_when_one():
 
 
 def test_draw_config_defaults_and_validation():
-    assert titles.draw_config() == {'daily_limit': 3, 'repeat': True, 'chance': 2.5, 'event_chance': 60.0, 'groups': [], 'group_notes': {},
+    assert titles.draw_config() == {'enabled': True, 'daily_limit': 3, 'repeat': True, 'chance': 2.5, 'event_chance': 60.0, 'groups': [], 'group_notes': {},
+                                    'pack': {'enabled': False, 'daily_limit': 3, 'chance': 4.0, 'kind': 'category', 'value': '', 'name': ''},
                                     'colors': [{'color': '蓝', 'percent': 60.0}, {'color': '紫', 'percent': 30.0},
                                                {'color': '粉', 'percent': 7.0}, {'color': '红', 'percent': 3.0}]}
     good = dict(titles.draw_config(), groups=[G1])
-    bad = [dict(good, daily_limit=v) for v in (3.5, -1, titles.DRAW_LIMIT_MAX + 1, True, '3')]
-    bad += [dict(good, repeat=v) for v in (None, 1, 'true')]
-    bad += [dict(good, chance=v) for v in (101, -0.1, '2', None)] + [dict(good, event_chance=v) for v in (100.5, False)]
+    bad = [dict(good, daily_limit=v) for v in (3.5, -1, 0, titles.DRAW_LIMIT_MAX + 1, True, '3')]
+    bad += [{k: v for k, v in good.items() if k != 'daily_limit'}]                   # 漏传不能当成不限
+    bad += [dict(good, **{k: v}) for k in ('repeat', 'enabled') for v in (None, 1, 'true')]
+    bad += [dict(good, chance=v) for v in (101, -0.1, 0, '2', None)] + [dict(good, event_chance=v) for v in (100.5, False)]
     bad += [dict(good, colors=v) for v in ([], 'x', [{'color': '金', 'percent': 100}], [{'color': '蓝', 'percent': 50}] * 2,
                                            [{'color': '蓝', 'percent': 0}, {'color': '紫', 'percent': 100}], [{'color': '蓝', 'percent': 99}])]
     bad += [dict(good, groups=v) for v in ('x', [123], ['bad'], [G1, G1[:-1]])]
@@ -196,8 +205,39 @@ def test_draw_config_defaults_and_validation():
     err = titles.set_draw_config(dict(good, groups=[G1, 'bad']))
     assert '第 2 行' in err
     colors = [{'color': '蓝', 'percent': 33.33}, {'color': '紫', 'percent': 33.33}, {'color': '红', 'percent': 33.34}]
-    assert titles.set_draw_config(dict(good, daily_limit=0, repeat=False, chance=0.5, colors=colors, groups=[f' {G1} ', G1, ''])) is None
-    assert titles.draw_config() == dict(good, daily_limit=0, repeat=False, chance=0.5, colors=colors, groups=[G1])
+    assert titles.set_draw_config(dict(good, enabled=False, daily_limit=None, repeat=False, chance=0.5, colors=colors, groups=[f' {G1} ', G1, ''])) is None
+    assert titles.draw_config() == dict(good, enabled=False, daily_limit=None, repeat=False, chance=0.5, colors=colors, groups=[G1])
+
+
+def test_configs_saved_without_switches_keep_their_state():
+    """★ 没有开关的旧配置:次数上限或概率为 0 的当作关闭,这一项换成默认值;其余照常开着,头衔包获取默认关闭。"""
+    old = {'daily_limit': 5, 'repeat': True, 'chance': 4.0, 'event_chance': 0.0, 'colors': [{'color': '蓝', 'percent': 100.0}], 'groups': [G1]}
+    for over, want in (({}, (True, 5, 4.0)), ({'daily_limit': 0}, (False, 3, 4.0)), ({'chance': 0.0}, (False, 5, 2.5))):
+        titles._draw.save(dict(old, **over))
+        cfg = titles.draw_config()
+        assert (cfg['enabled'], cfg['daily_limit'], cfg['chance']) == want and cfg['event_chance'] == 0.0, over
+        assert titles.draw_enabled(G1) is want[0] and not titles.pack_draw_enabled(G1)
+        assert titles.set_draw_config(cfg) is None
+
+
+def test_pack_config_needs_a_pack_that_can_be_opened_and_follows_renames():
+    """★ 开启头衔包获取时要选一种按这次保存的颜色概率开得出头衔的头衔包,关闭时可以不选;分类改名跟着换;读到坏的字段用默认值。"""
+    _setup_library()                                                # 活动里只有蓝色,长期里有蓝、紫
+    good = dict(titles.draw_config(), groups=[G1])
+    purple = [{'color': '紫', 'percent': 100}]
+    for pack, err in (('x', '获取配置格式错误'), (_pack(enabled=1), '头衔包获取开关'), (_pack(daily_limit=0), '头衔包每日获取次数上限'), (_pack(chance=0), '头衔包获取概率'),
+                      (_pack(kind='custom'), '头衔包格式错误'), (_pack(kind=['category']), '头衔包格式错误'), (_pack(name='名' * 13), '头衔包名称最多 12 个字'),
+                      (_pack(value=''), '请选择头衔包'), (_pack(value='赛季'), '没有可获得的头衔'), (_pack(kind='color', value='红'), '没有可获得的头衔')):
+        assert err in (titles.set_draw_config(dict(good, pack=pack)) or ''), pack
+    assert '没有可获得的头衔' in titles.set_draw_config(dict(good, colors=purple, pack=_pack()))       # 颜色概率这次才改,也按新的算
+    assert not os.path.exists(titles._draw.path)
+    assert titles.set_draw_config(dict(good, pack=_pack(enabled=False, value=''))) is None and not titles.pack_draw_enabled(G1)
+    assert titles.set_draw_config(dict(good, pack=_pack(daily_limit=None, name=' 礼包 '))) is None
+    assert titles.draw_config()['pack'] == _pack(daily_limit=None, name='礼包') and titles.pack_draw_enabled(G1) and not titles.pack_draw_enabled(G2)
+    assert titles.set_categories([{'name': '长期', 'orig': '长期'}, {'name': '圣诞节', 'orig': '活动'}]) is None
+    assert titles.draw_config()['pack']['value'] == '圣诞节'
+    titles._draw.save(dict(titles._draw.load(), pack={'enabled': 'x', 'daily_limit': 0, 'chance': 200, 'kind': 'mystery', 'value': '圣诞节', 'name': 5}))
+    assert titles.draw_config()['pack'] == dict(titles.PACK_DRAW_DEFAULTS)
 
 
 def test_draw_groups_take_trailing_notes():
@@ -228,13 +268,11 @@ def test_draw_colors_follow_renames_and_saved_ones_cannot_be_deleted():
     assert titles.draw_config()['colors'] == [{'color': '天蓝', 'percent': 90.0}, {'color': '紫', 'percent': 10.0}]
 
 
-def test_draw_is_enabled_only_for_configured_groups_with_chances():
+def test_draw_is_enabled_only_for_configured_groups_while_switched_on():
     assert not titles.draw_enabled(G1)                              # 默认没有抽取群
     _config()
     assert titles.draw_enabled(G1) and not titles.draw_enabled(U1) and not titles.draw_enabled('')
-    _config(chance=0)
-    assert not titles.draw_enabled(G1)
-    _config(chance=1, daily_limit=0)
+    _config(enabled=False)
     assert not titles.draw_enabled(G1)
 
 
@@ -272,8 +310,49 @@ def test_draw_remaining_counts_down_and_is_none_while_draws_are_off(monkeypatch)
     assert titles.draw_remaining(U1) == 1 and titles.draw_remaining(U2) == 2
     monkeypatch.setattr(titles, '_today', lambda: '2026-11-28')
     assert titles.draw_remaining(U1) == 2
-    _config(chance=0)
+    _config(enabled=False)
     assert titles.draw_remaining(U1) is None
+
+
+def test_unlimited_draws_never_run_out_and_leave_the_count_out_of_notices():
+    """★ 不限次数:一直能获取,提示、规则与「头衔 我的」都不写剩余次数;照常计次,改回有上限后按今天已获取的算。"""
+    _setup_library()
+    _config(daily_limit=None, chance=50)
+    for _ in range(5):
+        res = titles.draw_win(U1, 1, _Rng(0.9))
+        assert res[0]['remaining'] is None and titles.draw_notices(res) == '本次胜利未获得头衔'
+    hit = titles.draw_win(U1, 2, _Rng(0.0, 0.99, 0.0, 0.9))
+    assert titles.draw_notices(hit) == '本次胜利获取 2 次：\n🎉 恭喜您获得头衔：$\\textcolor{#2980B9}{\\text{A}}$\n未获得头衔'
+    assert titles.draw_remaining(U1) is None and titles.draw_rules(G1, U1).split('\n')[0] == titles.draw_rules(G1).split('\n')[0] == '每日次数：不限（计分第一名）'
+    _config(daily_limit=6)
+    assert titles.draw_remaining(U1) == 0 and titles.draw_win(U1, 1, _Rng(0.9)) is None
+
+
+def test_draw_pack_counts_apart_from_titles_and_needs_an_openable_pack(monkeypatch):
+    """★ 头衔包的概率与每日次数单独计算,互不占用;没起名字用默认名;用完、或此刻开不出头衔时不获取也不占次数;次日重算。"""
+    _setup_library()
+    _config(daily_limit=1, chance=50, pack=_pack(daily_limit=2))
+    assert titles.draw_win(U1, 1, _Rng(0.9)) and titles.draw_win(U1, 1, _Rng(0.9)) is None         # 头衔次数用完
+    assert titles.draw_pack(U1, _Rng(0.10)) == {'remaining': 1, 'hit': False, 'item': None}          # 10 ≥ 10:没获得
+    assert titles.draw_pack(U1, _Rng(0.09)) == {'remaining': 0, 'hit': True, 'item': {'kind': 'category', 'value': '活动', 'name': '活动头衔包'}}
+    assert titles.draw_pack(U1, _Rng(0.0)) is None and titles.draw_remaining(U2) == 1 and titles.draw_pack(U2, _Rng(0.9))['remaining'] == 1
+    _config(pack=_pack(kind='color', value='紫', name='紫色礼包', daily_limit=None))
+    assert titles.draw_pack(U1, _Rng(0.0)) == {'remaining': None, 'hit': True, 'item': {'kind': 'color', 'value': '紫', 'name': '紫色礼包'}}
+    monkeypatch.setattr(titles, '_today', lambda: '2026-11-28')
+    _config(pack=_pack(daily_limit=2))
+    assert titles.draw_pack(U1, _Rng(0.9))['remaining'] == 1
+    assert titles.set_library([dict(t, orig=t['name']) for t in titles.library() if t['category'] != '活动']) is None
+    assert titles.draw_pack(U1, _Rng()) is None                     # 活动里没有头衔了
+    assert titles._draw_counts.load()['packs'] == {U1: 1}
+
+
+def test_pack_notice_is_one_line_with_the_remaining_count():
+    item = {'kind': 'category', 'value': '活动', 'name': '节日礼包'}
+    hit = {'remaining': 2, 'hit': True, 'item': item, 'full': False}
+    assert titles.pack_notice(hit) == '🎁 恭喜您获得头衔包：「节日礼包」，已放进背包，今日还可获取 2 次'
+    assert titles.pack_notice(dict(hit, remaining=None)) == '🎁 恭喜您获得头衔包：「节日礼包」，已放进背包'
+    assert titles.pack_notice(dict(hit, full=True, remaining=0)) == '🎁 本次胜利可获得头衔包，但您的背包已放不下，今日获取次数已用完'
+    assert titles.pack_notice({'remaining': 1, 'hit': False, 'item': None}) == '本次胜利未获得头衔包，今日还可获取 1 次'
 
 
 def test_draw_rules_list_chances_colours_and_groups():
@@ -284,8 +363,24 @@ def test_draw_rules_list_chances_colours_and_groups():
     assert titles.draw_rules(U1).endswith('开放群聊：2 个（不包括本群）') and titles.draw_rules('').endswith('开放群聊：2 个（私信不能获取）')
     _config(groups=[G1, G2], repeat=False)
     assert titles.draw_rules(G1).split('\n')[2] == '获取模式：不重复'
-    _config(groups=[G1, G2], chance=0)
+    _config(groups=[G1, G2], enabled=False)
     assert titles.draw_rules(G1) == '当前未开启头衔获取'
+
+
+def test_draw_rules_describe_the_pack_before_the_shared_groups():
+    """★ 头衔包获取开着时另起一段写头衔包、它自己的剩余次数与概率;头衔获取关着时只写未开启,头衔包一段照常;头衔包此刻开不出头衔时不写。"""
+    _setup_library()
+    _config(pack=_pack(daily_limit=2, chance=12.5))
+    lines = titles.draw_rules(G1, U1).split('\n')
+    assert lines[0] == '今日剩余：3 / 3（计分第一名）' and lines[5].startswith('颜色概率：')
+    assert lines[6:] == ['', '🎁 头衔包：「活动头衔包」', '今日剩余：2 / 2（计分第一名，每局 1 次）', '获取概率：12.5%', '', '开放群聊：1 个（包括本群）']
+    titles.draw_pack(U1, _Rng(0.9))
+    lines = titles.draw_rules(G1, U1).split('\n')
+    assert (lines[0], lines[8]) == ('今日剩余：3 / 3（计分第一名）', '今日剩余：1 / 2（计分第一名，每局 1 次）') and titles.draw_rules(G1).split('\n')[8] == '每日上限：2（计分第一名，每局 1 次）'
+    _config(enabled=False, pack=_pack(daily_limit=None, name='节日礼包'))
+    assert titles.draw_rules(G1, U1) == '当前未开启头衔获取\n\n🎁 头衔包：「节日礼包」\n每日次数：不限（计分第一名，每局 1 次）\n获取概率：10%\n\n开放群聊：1 个（包括本群）'
+    assert titles.set_library([dict(t, orig=t['name']) for t in titles.library() if t['category'] != '活动']) is None
+    assert titles.draw_rules(G1, U1) == '当前未开启头衔获取'
 
 
 def test_draw_rules_name_groups_by_their_notes():
@@ -309,7 +404,7 @@ def test_draw_rules_show_the_players_remaining_draws_today(monkeypatch):
     assert titles.draw_rules(G1).split('\n')[0] == '每日上限：2（计分第一名）'      # 不知道发送者时只写上限
     monkeypatch.setattr(titles, '_today', lambda: '2026-11-28')
     assert titles.draw_rules(G1, U1).split('\n')[0] == '今日剩余：2 / 2（计分第一名）'
-    _config(chance=0)
+    _config(enabled=False)
     assert titles.draw_rules(G1, U1) == '当前未开启头衔获取'
 
 
@@ -526,6 +621,51 @@ async def test_points_ride_in_the_same_notice_as_the_title_draw(monkeypatch, sen
     assert [e for e in sent[1:] if e[0] == G1] == [] and points.all_points() == {U1: 3}
 
 
+async def test_packs_ride_between_the_title_draw_and_the_points(monkeypatch, sent):
+    """★ 同一条提示依次写头衔、头衔包、胜点;头衔今日次数用完后照常获取头衔包;头衔包每局只获取 1 次,获得的放进背包并记审计。"""
+    _setup_library()
+    _config(daily_limit=1, pack=_pack())
+    assert points.set_config({'reset': '00:00', 'values': [1, 2], 'groups': [G1]}) is None
+    mids = iter([7, 8])
+    monkeypatch.setattr(callbacks.metrics, 'latest_match_winners', lambda g: (next(mids), [U1], 8))
+    monkeypatch.setattr(callbacks.titles, 'player_label', lambda uid: uid)
+    monkeypatch.setattr(titles, '_rng', _Rng(0.5, 0.5, 0.5, 0.05, 0.9))    # 8 人局:头衔 3 次都没获得,头衔包获得;下一局头衔用完,头衔包没获得
+    await _game_over(G1)
+    assert [e[1] for e in sent[1:] if e[0] == G1] == [f'<@{U1}>\n本次胜利 3 次均未获得头衔，今日获取次数已用完\n🎁 恭喜您获得头衔包：「活动头衔包」，已放进背包，今日还可获取 2 次\n胜点 +1（今日第 1 次），当前 1']
+    assert shop.backpack(U1) == [{'kind': 'category', 'value': '活动', 'name': '活动头衔包', 'count': 1}]
+    assert [e for e in sent if e[0] == 'audit'] == [('audit', 'title', '获得头衔包', f'{U1}：「活动头衔包」')]
+    sent.clear()
+    await _game_over(G1)
+    assert [e for e in sent[1:]] == [(G1, f'<@{U1}>\n本次胜利未获得头衔包，今日还可获取 1 次\n胜点 +2（今日第 2 次），当前 3')]
+
+
+async def test_packs_are_drawn_even_when_titles_and_points_are_off(monkeypatch, sent):
+    """★ 只开头衔包获取的群:并列第一各获取一次;今日次数用完后不提示。"""
+    _setup_library()
+    _config(enabled=False, pack=_pack(daily_limit=1, name='节日礼包'))
+    mids = iter([7, 8])
+    monkeypatch.setattr(callbacks.metrics, 'latest_match_winners', lambda g: (next(mids), [U1, U2], 4))
+    monkeypatch.setattr(titles, '_rng', _Rng(0.0, 0.9))
+    await _game_over(G1)
+    assert [e[1] for e in sent[1:] if e[0] == G1] == [f'<@{U1}>\n🎁 恭喜您获得头衔包：「节日礼包」，已放进背包，今日获取次数已用完', f'<@{U2}>\n本次胜利未获得头衔包，今日获取次数已用完']
+    assert list(shop.all_backpacks()) == [U1] and titles.get(U1) is None
+    sent.clear()
+    await _game_over(G1)
+    assert sent == [(G1, '游戏结束，公布分数：')]
+
+
+async def test_a_pack_that_does_not_fit_is_told_but_not_audited(monkeypatch, sent):
+    """★ 背包放不下获得的头衔包:提示里说明,背包不变,不记审计。"""
+    _setup_library()
+    _config(enabled=False, pack=_pack())
+    bag = [{'kind': 'category', 'value': '活动', 'name': '活动头衔包', 'count': shop.COUNT_MAX}]
+    assert shop.set_backpack(U1, bag) is None
+    monkeypatch.setattr(callbacks.metrics, 'latest_match_winners', lambda g: (7, [U1], 2))
+    monkeypatch.setattr(titles, '_rng', _Rng(0.0))
+    await _game_over(G1)
+    assert sent[1:] == [(G1, f'<@{U1}>\n🎁 本次胜利可获得头衔包，但您的背包已放不下，今日还可获取 2 次')] and shop.backpack(U1) == bag
+
+
 async def test_points_and_title_draws_use_their_own_open_groups(monkeypatch, sent):
     """★ 胜点与头衔获取的开放群聊分开:只是胜点开放群聊的群只发胜点,只是头衔开放群聊的群只获取头衔;并列第一各自计一次。"""
     _setup_library()
@@ -560,7 +700,7 @@ async def test_points_skip_matches_where_everyone_ties(engine_db, sent):
 ])
 async def test_no_draw_outside_scored_games_in_draw_groups(monkeypatch, sent, target_id, is_uid, kind):
     _setup_library()
-    _config(groups=[G1])
+    _config(groups=[G1], pack=_pack())
     calls = []
     monkeypatch.setattr(callbacks.metrics, 'latest_match_winners', lambda g: calls.append(g) or (7, [U1], 2))
     await _game_over(target_id, is_uid, kind)

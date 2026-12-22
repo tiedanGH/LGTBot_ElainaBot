@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""胜点商店与背包 —— 商店里用胜点买头衔包,买到的先放进背包,在背包里使用;胜点在 points,开头衔包在 titles。
+"""胜点商店与背包 —— 商店里用胜点买头衔包,买到的与胜利获得的都先放进背包,在背包里使用;胜点在 points,开头衔包在 titles。
 
 数据在 ``data/shop/``:
   · ``products.json`` 商店商品 ``[{kind, value, name, price}]``,行序即商店里的序号
@@ -37,11 +37,6 @@ _lock = threading.Lock()
 
 def data_dir() -> str:
     return _DIR
-
-
-def default_name(kind: str, value: str) -> str:
-    """商品没起名字时的默认名:分类包「长期头衔包」,颜色包「红色头衔包」。"""
-    return f'{value}色头衔包' if kind == 'color' else f'{value}头衔包'
 
 
 def describe(item: dict) -> dict:
@@ -104,7 +99,7 @@ def set_products(rows) -> str | None:
             return f'第 {i} 个商品：' + ('这个颜色只有限定头衔或还没有头衔' if kind == 'color' else '这个分类下还没有头衔')
         name = r.get('name') or ''
         if isinstance(name, str) and not name.strip():
-            name = default_name(kind, value)
+            name = titles.pack_name(kind, value)
         err = titles._check_text(name, '商品名称', NAME_MAX)
         if err:
             return f'第 {i} 个商品：{err}'
@@ -146,6 +141,20 @@ def _save_bag_unlocked(openid: str, items: list) -> None:
     else:
         data.pop(openid, None)
     _backpacks.save(data)
+
+
+def _put(bag: list, item: dict) -> tuple[dict | None, str]:
+    """往 ``bag`` 里放一个物品,同一种的叠加;返回 ``(放进去的那一项, '')``,放不下时返回 ``(None, 'full' 种类已满 | 'stack' 这种已到上限)``。"""
+    same = next((x for x in bag if _same(x, item)), None)
+    if same is None and len(bag) >= ITEMS_MAX:
+        return None, 'full'
+    if same is not None and same['count'] >= COUNT_MAX:
+        return None, 'stack'
+    if same is None:
+        bag.append(same := dict(item, count=1))
+    else:
+        same['count'] += 1
+    return same, ''
 
 
 def backpack(openid: str) -> list[dict]:
@@ -201,25 +210,30 @@ def buy(openid: str, ref: str) -> tuple[dict | None, str]:
         if p is None:
             return None, 'missing'
         bag = _bag_unlocked(openid)
-        item = {'kind': p['kind'], 'value': p['value'], 'name': p['name'], 'count': 1}
-        same = next((x for x in bag if _same(x, item)), None)
-        if same is None and len(bag) >= ITEMS_MAX:
-            return {'product': p}, 'full'
-        if same is not None and same['count'] >= COUNT_MAX:
-            return {'product': p}, 'stack'
+        item, err = _put(bag, {'kind': p['kind'], 'value': p['value'], 'name': p['name']})
+        if err:
+            return {'product': p}, err
         left = points.spend(openid, p['price'])
         if left is None:
             return {'product': p, 'points': points.balance(openid)}, 'poor'
-        if same is None:
-            bag.append(same := item)
-        else:
-            same['count'] += 1
         try:
             _save_bag_unlocked(openid, bag)
         except Exception:
             points.refund(openid, p['price'])
             raise
-        return {'product': p, 'points': left, 'count': same['count']}, ''
+        return {'product': p, 'points': left, 'count': item['count']}, ''
+
+
+def win_pack(openid: str, rng=None) -> dict | None:
+    """一局计分胜利给玩家获取一次头衔包,获得的放进背包;返回同 ``titles.draw_pack``,获得时另带 ``full``(背包放不下,没放进去)。"""
+    with _lock:
+        res = titles.draw_pack(openid, rng)
+        if res and res['hit']:
+            bag = _bag_unlocked(openid)
+            res['full'] = bool(_put(bag, res['item'])[1])
+            if not res['full']:
+                _save_bag_unlocked(openid, bag)
+        return res
 
 
 def use(openid: str, ref: str, rng=None) -> tuple[dict | None, str]:
