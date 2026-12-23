@@ -118,6 +118,10 @@
 .titles-libedit-meta { flex: 0 0 110px; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; color: var(--text-faint); white-space: nowrap; overflow: hidden; }
 .titles-libedit-set { min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; border-radius: 8px; border: 1px dashed var(--border-2); }
 .titles-libedit-row .titles-row-del { padding: 2px 5px; }
+.titles-libedit-row .dash-btn:disabled { cursor: not-allowed; }
+.titles-libedit-move { flex: 0 0 auto; padding: 2px 8px; white-space: nowrap; }
+/* 保存时移到另一个库的整行高亮 */
+.titles-libedit-row.moving { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel-2)); }
 
 /* ── 头衔胶囊(头衔库、玩家卡片、编辑弹窗):同样按 --c 调淡底色 / 描边 ── */
 .titles-chip {
@@ -340,6 +344,7 @@ select.titles-level-select option { font-weight: 400; }
 .titles-edit-stat span { font-weight: 600; }
 .titles-edit-stat .add { color: var(--in); }
 .titles-edit-stat .mod { color: var(--caution); }
+.titles-edit-stat .move { color: var(--accent); }
 .titles-edit-stat .del { color: #dc3545; }
 .titles-edit-stat .sep { color: var(--text); margin: 0 6px; }
 .titles-edit-msg:empty { display: none; }

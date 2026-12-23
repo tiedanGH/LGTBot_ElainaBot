@@ -103,19 +103,21 @@ def _title_label(t: dict) -> str:
     return f'「{t["name"]} · {t["color"]} · {t["category"]}」'
 
 
-def _library_diff(before: list, rows: list, gone_note) -> str:
-    """头衔库 / 限定库批量编辑的审计详情:新增 / 修改 / 删除(``gone_note(名字)`` 给删掉的补一句去向)与同分类同颜色内的先后变化;``rows`` 是已通过校验的请求行。"""
+def _library_diff(before: list, rows: list, move_label: str, gone_note) -> str:
+    """头衔库 / 限定库批量编辑的审计详情:新增 / 修改 / 移到另一个库 / 删除(``gone_note(名字)`` 给删掉的补一句去向)与同分类同颜色内的先后变化;``rows`` 是已通过校验的请求行。"""
     b = {t['name']: t for t in before}
     pairs = [(r.get('orig') or '', {'name': r['name'].strip(), 'color': r['color'], 'category': r['category']}) for r in rows]
     origs = {o for o, _ in pairs}
+    moved = [t for (_, t), r in zip(pairs, rows) if r.get('move')]
     parts = [_join('新增', [_title_label(t) for o, t in pairs if o not in b]),
              _join('修改', [f'{_title_label(b[o])} → {_title_label(t)}' for o, t in pairs if o in b and b[o] != t]),
+             _join(move_label, [_title_label(t) for t in moved]),
              _join('删除', [_title_label(t) + gone_note(n) for n, t in b.items() if n not in origs])]
-    # 样式没变的头衔在各自分组里的原先后,不再递增就是调过排序
+    # 留在库里、样式没变的头衔在各自分组里的原先后,不再递增就是调过排序
     pos = {n: i for i, n in enumerate(b)}
     groups: dict = {}
     for o, t in pairs:
-        if o in b and (b[o]['color'], b[o]['category']) == (t['color'], t['category']):
+        if o in b and t not in moved and (b[o]['color'], b[o]['category']) == (t['color'], t['category']):
             groups.setdefault((t['category'], t['color']), []).append(pos[o])
     if any(seq != sorted(seq) for seq in groups.values()):
         parts.append('调整排序')
@@ -264,7 +266,7 @@ def _where(t: dict) -> str:
 
 
 async def library_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/titles/library`` body ``{limited, titles: [{orig?, name, color, category}]}`` —— 批量编辑头衔库(``limited`` 为假)或限定库:按行序整份覆盖,同分类同颜色的先后即排序;改名与改样式同步给持有者;头衔库删掉的有人持有时移进限定库,限定库删掉的连同持有者手里的一起删掉;内容没变不记审计。"""
+    """``POST /api/ext/lgtbot/titles/library`` body ``{limited, titles: [{orig?, name, color, category, move?}]}`` —— 批量编辑头衔库(``limited`` 为假)或限定库:按行序整份覆盖,同分类同颜色的先后即排序,``move`` 为真的移到另一个库;改名与改样式同步给持有者;头衔库删掉的有人持有时移进限定库,限定库有人持有的不能删;内容没变不记审计。"""
     body = await _json_body(request)
     if body is None:
         return _fail('请求体不是 JSON 对象')
@@ -272,20 +274,12 @@ async def library_handler(request) -> 'web.Response':
     if not isinstance(limited, bool):
         return _fail('头衔库格式错误')
     where = '限定库' if limited else '头衔库'
-    held: dict = {}
-    for rec in titles.all_records().values():
-        for t in rec['titles']:
-            held[t['name']] = held.get(t['name'], 0) + 1
+    held = {t['name'] for rec in titles.all_records().values() for t in rec['titles']}
     before = titles.limited() if limited else titles.library()
     err = (titles.set_limited if limited else titles.set_library)(rows)
     if err:
         return _fail(err)
-    if limited:
-        note = lambda n: f'（已从 {held[n]} 位玩家那里移除）' if held.get(n) else ''
-    else:
-        moved = {t['name'] for t in titles.limited()}
-        note = lambda n: '（有人持有，已移到限定库）' if n in moved else ''
-    detail = _library_diff(before, rows, note)
+    detail = _library_diff(before, rows, '移回头衔库' if limited else '移入限定库', lambda n: '（有人持有，已移到限定库）' if n in held else '')
     if detail:
         audit.record('title', f'编辑{where}', detail)
     return web.json_response({'success': True, 'message': f'{where}已保存', **_payload()})
@@ -319,15 +313,15 @@ async def title_handler(request) -> 'web.Response':
 
 
 async def title_delete_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/titles/title_delete`` body ``{name}`` —— 删除一个头衔:头衔库的有人持有时移进限定库(持有者照常保留),限定库的连同持有者手里的一起删掉;记入审计。"""
+    """``POST /api/ext/lgtbot/titles/title_delete`` body ``{name}`` —— 彻底删除一个头衔(不论在哪个库):持有者手里的一起移除,装备着的卸下;记入审计。"""
     body = await _json_body(request)
     if body is None:
         return _fail('请求体不是 JSON 对象')
     res, err = titles.delete_title(body.get('name'))
     if err:
         return _fail(err)
-    t, held = res['title'], res['held']
-    tail = f'，{held} 人持有，已移到限定库' if res['moved'] else f'，已从 {held} 位玩家那里移除' if held else ''
+    t, held, worn = res['title'], res['held'], res['worn']
+    tail = f'，已从 {held} 位玩家那里移除' + (f'（{worn} 位装备着，已卸下）' if worn else '') if held else ''
     audit.record('title', f'编辑{_where(t)}', f'删除 {_title_label(t)}{tail}')
     return web.json_response({'success': True, 'message': '已删除' + tail, **_payload()})
 

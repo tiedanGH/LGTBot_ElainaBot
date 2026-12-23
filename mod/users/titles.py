@@ -415,60 +415,67 @@ def _check_style(t: dict, name: str, color_names: set, category_names: set) -> s
     return None
 
 
-def set_library(rows) -> str | None:
-    """面板保存:整份覆盖头衔库,不合法时返回原因(不写盘)。
+def _parse_rows_unlocked(rows, old: dict, other: dict, other_label: str) -> tuple[dict, dict, dict, str | None]:
+    """批量编辑提交的行 → ``(留在这个库的, 移到另一个库的, 原名 → 新名, 原因)``;``old`` 是这个库原来的头衔,``other`` 是另一个库的。"""
+    color_names = {c['name'] for c in _presets_unlocked('color')}
+    category_names = {c['name'] for c in _presets_unlocked('category')}
+    stay, move, renames = {}, {}, {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get('orig') or '', str) or not isinstance(row.get('move', False), bool):
+            return {}, {}, {}, '头衔格式错误'
+        err = validate_name(row.get('name'))
+        if err:
+            return {}, {}, {}, err
+        name, orig = row['name'].strip(), row.get('orig') or ''
+        err = _check_style(row, name, color_names, category_names)
+        if err:
+            return {}, {}, {}, err
+        if name in stay or name in move:
+            return {}, {}, {}, f'头衔「{name}」重复'
+        if name in other:
+            return {}, {}, {}, f'头衔「{name}」已在{other_label}里'
+        if orig and (orig not in old or orig in renames):
+            return {}, {}, {}, f'头衔「{name}」已被删除或重复，请刷新后再编辑'
+        if orig:
+            renames[orig] = name
+        (move if row.get('move') else stay)[name] = {'name': name, 'color': row['color'], 'category': row['category']}
+    return stay, move, renames, None
 
-    行带 ``orig``(原名)是编辑,不带是新增;不能和限定库的头衔重名。改名、改颜色分类同步到持有者,删掉的头衔有人持有时移进限定库,持有者照常保留。
+
+def set_library(rows) -> str | None:
+    """面板批量编辑:整份覆盖头衔库,不合法时返回原因(不写盘)。
+
+    行带 ``orig``(原名)是编辑,不带是新增,带 ``move`` 的移入限定库(套装 / 系列的成员不行);不能和限定库的头衔重名。
+    改名、改颜色分类同步到持有者,删掉的头衔有人持有时移进限定库;持有者都照常保留。
     """
     if not isinstance(rows, list):
         return '头衔库格式错误'
     with _lock:
         lib_old = {t['name']: t for t in _library_unlocked()}
-        current = set(lib_old)
-        lim = {t['name']: t for t in _limited_unlocked(current)}
-        color_names = {c['name'] for c in _presets_unlocked('color')}
-        category_names = {c['name'] for c in _presets_unlocked('category')}
-        out, renames = {}, {}
-        for row in rows:
-            if not isinstance(row, dict) or not isinstance(row.get('orig') or '', str):
-                return '头衔格式错误'
-            err = validate_name(row.get('name'))
-            if err:
-                return err
-            name = row['name'].strip()
-            err = _check_style(row, name, color_names, category_names)
-            if err:
-                return err
-            if name in out:
-                return f'头衔「{name}」重复'
-            if name in lim:
-                return f'头衔「{name}」已在限定库里'
-            orig = row.get('orig') or ''
-            if orig and (orig not in current or orig in renames):
-                return f'头衔「{name}」已被删除或重复，请刷新后再编辑'
-            if orig:
-                renames[orig] = name
-            out[name] = {'name': name, 'color': row['color'], 'category': row['category']}
-        # 套装 / 系列成员跟着改名;删掉成员、改得颜色分类不一致或与套装重名都不放行
+        lim = {t['name']: t for t in _limited_unlocked(set(lib_old))}
+        out, move, renames, err = _parse_rows_unlocked(rows, lib_old, lim, '限定库')
+        if err:
+            return err
+        # 套装 / 系列成员跟着改名;删掉或移走成员、改得颜色分类不一致或与套装重名都不放行
         sets_, moved_sets = _sets_unlocked(), False
         for s in sets_:
             label = SET_KINDS[s['kind']]
-            gone = next((t for t in s['titles'] if t not in renames), None)
+            gone = next((t for t in s['titles'] if renames.get(t) not in out), None)
             if gone:
-                return f'头衔「{gone}」在{label}「{s["name"]}」里，先把它移出{label}再删除'
+                return f'头衔「{gone}」在{label}「{s["name"]}」里，先把它移出{label}再' + ('移入限定库' if gone in renames else '删除')
             members = [renames[t] for t in s['titles']]
             if len({(out[t]['color'], out[t]['category']) for t in members}) > 1:
                 return f'{label}「{s["name"]}」的头衔颜色和分类须一致，先调整{label}再修改'
-            if s['name'] in out:
+            if s['name'] in out or s['name'] in move:
                 return f'头衔「{s["name"]}」和{label}重名'
             moved_sets = moved_sets or members != s['titles']
             s['titles'] = members
         held = _held_unlocked()
-        gone = {n: t for n, t in lib_old.items() if n not in renames and held.get(n)}
-        _sync_players_unlocked({o: n for o, n in renames.items() if o != n}, {**out, **lim, **gone})
+        move.update({n: t for n, t in lib_old.items() if n not in renames and held.get(n)})
+        _sync_players_unlocked({o: n for o, n in renames.items() if o != n}, {**out, **lim, **move})
+        if move:
+            _limited.save(list(lim.values()) + list(move.values()))
         _library.save(list(out.values()))
-        if gone:
-            _limited.save(list(lim.values()) + list(gone.values()))
         if moved_sets:
             _sets.save([{'name': s['name'], 'kind': s['kind'], 'titles': s['titles']} for s in sets_])
     return None
@@ -567,9 +574,9 @@ def add_titles(rows, limited) -> tuple[list | None, str | None]:
 
 
 def delete_title(name) -> tuple[dict | None, str | None]:
-    """面板删除一个头衔,返回 ``({title, held, moved}, None)``(``title`` 带 ``limited``,``held`` 是持有的人数),不合法时返回 ``(None, 原因)``。
+    """面板删除一个头衔:不论在头衔库还是限定库都彻底删除,持有者手里的一起移除,装备着的卸下;套装 / 系列的成员不能删。
 
-    头衔库的在套装 / 系列里时不能删,有人持有时移进限定库(``moved``),持有者照常保留;限定库的连同持有者手里的一起删掉,装备着的卸下。
+    返回 ``({title, held, worn}, None)``(``title`` 带 ``limited``,``held`` / ``worn`` 是持有、装备着的人数),不合法时返回 ``(None, 原因)``。
     """
     if not isinstance(name, str) or not name.strip():
         return None, '头衔格式错误'
@@ -577,22 +584,19 @@ def delete_title(name) -> tuple[dict | None, str | None]:
     with _lock:
         lib = {t['name']: t for t in _library_unlocked()}
         lim = {t['name']: t for t in _limited_unlocked(set(lib))}
-        held = _held_unlocked().get(name, 0)
-        if name in lib:
-            owner = next((s for s in _sets_unlocked(lib) if name in s['titles']), None)
-            if owner:
-                label = SET_KINDS[owner['kind']]
-                return None, f'头衔「{name}」在{label}「{owner["name"]}」里，先把它移出{label}再删除'
-            _library.save([t for n, t in lib.items() if n != name])
-            if held:
-                _limited.save(list(lim.values()) + [lib[name]])
-            return {'title': dict(lib[name], limited=False), 'held': held, 'moved': bool(held)}, None
-        if name not in lim:
+        file, items = (_library, lib) if name in lib else (_limited, lim)
+        if name not in items:
             return None, '头衔已被删除，请刷新后再操作'
+        owner = next((s for s in _sets_unlocked(lib) if name in s['titles']), None)
+        if owner:
+            label = SET_KINDS[owner['kind']]
+            return None, f'头衔「{name}」在{label}「{owner["name"]}」里，先把它移出{label}再删除'
+        held = _held_unlocked().get(name, 0)
+        worn = sum(name in (_clean_record(raw) or {}).get('equipped', []) for raw in _players.load().values())
         if held:
             _drop_from_players_unlocked({name})
-        _limited.save([t for n, t in lim.items() if n != name])
-    return {'title': dict(lim[name], limited=True), 'held': held, 'moved': False}, None
+        file.save([t for n, t in items.items() if n != name])
+    return {'title': dict(items[name], limited=items is lim), 'held': held, 'worn': worn}, None
 
 
 def _drop_from_players_unlocked(names: set) -> None:
@@ -614,43 +618,26 @@ def _drop_from_players_unlocked(names: set) -> None:
 def set_limited(rows) -> str | None:
     """面板批量编辑:整份覆盖限定库,不合法时返回原因(不写盘)。
 
-    行带 ``orig``(原名)是编辑,不带是新增;不能和头衔库或套装 / 系列重名。改名、改颜色分类同步给持有者,删掉的连同持有者手里的一起删掉,装备着的卸下。
+    行带 ``orig``(原名)是编辑,不带是新增,带 ``move`` 的移回头衔库;不能和头衔库或套装 / 系列重名。改名、改颜色分类同步给持有者,有人持有的不能删。
     """
     if not isinstance(rows, list):
         return '限定库格式错误'
     with _lock:
         lib = {t['name']: t for t in _library_unlocked()}
         lim_old = {t['name']: t for t in _limited_unlocked(set(lib))}
-        sets_ = {s['name']: s for s in _sets_unlocked(lib)}
-        color_names = {c['name'] for c in _presets_unlocked('color')}
-        category_names = {c['name'] for c in _presets_unlocked('category')}
-        out, renames = {}, {}
-        for row in rows:
-            if not isinstance(row, dict) or not isinstance(row.get('orig') or '', str):
-                return '头衔格式错误'
-            err = validate_name(row.get('name'))
-            if err:
-                return err
-            name = row['name'].strip()
-            err = _check_style(row, name, color_names, category_names)
-            if err:
-                return err
-            if name in out:
-                return f'头衔「{name}」重复'
-            if name in lib:
-                return f'头衔「{name}」已在头衔库里'
-            if name in sets_:
-                return f'头衔「{name}」和{SET_KINDS[sets_[name]["kind"]]}重名'
-            orig = row.get('orig') or ''
-            if orig and (orig not in lim_old or orig in renames):
-                return f'头衔「{name}」已被删除或重复，请刷新后再编辑'
-            if orig:
-                renames[orig] = name
-            out[name] = {'name': name, 'color': row['color'], 'category': row['category']}
-        gone = {n for n in lim_old if n not in renames}
+        out, move, renames, err = _parse_rows_unlocked(rows, lim_old, lib, '头衔库')
+        if err:
+            return err
+        clash = next((s for s in _sets_unlocked(lib) if s['name'] in out or s['name'] in move), None)
+        if clash:
+            return f'头衔「{clash["name"]}」和{SET_KINDS[clash["kind"]]}重名'
+        held = _held_unlocked()
+        gone = next((n for n in lim_old if n not in renames and held.get(n)), None)
         if gone:
-            _drop_from_players_unlocked(gone)
-        _sync_players_unlocked({o: n for o, n in renames.items() if o != n}, {**lib, **out})
+            return f'头衔「{gone}」有 {held[gone]} 位玩家持有，不能在批量编辑里删除'
+        _sync_players_unlocked({o: n for o, n in renames.items() if o != n}, {**lib, **out, **move})
+        if move:
+            _library.save(list(lib.values()) + list(move.values()))
         _limited.save(list(out.values()))
     return None
 

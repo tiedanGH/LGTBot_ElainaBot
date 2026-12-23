@@ -6,6 +6,7 @@
   · 玩家头衔整份保存时逐项校验(32 位 OpenID / 名字字符 / 颜色与分类存在 / 重名 / 装备必须持有),清空等于删除,数量不设上限;与头衔库同名的颜色分类以库为准
   · 颜色、分类按行序整份保存:头衔按名引用,改名连同头衔库与玩家头衔一起换(互换名字不串)、改色立即生效、在用的不能删、至少留一个;「长期」分类不能改名和删除、可以换位置,数据里没有时自动补上
   · 头衔库整份保存:改名、改颜色分类同步到持有者(装备跟着换名),同名的限定头衔并入库内,删掉的头衔持有者照常保留成限定头衔
+  · 批量编辑时可把头衔移到另一个库,持有者照常保留;限定库有人持有的不能批量删;单个删除不论在哪个库都彻底删掉,持有者手里的一起移除
   · 批量授予:与头衔库同名的按库内样式发放,否则是限定头衔;已持有的跳过,原本没有头衔的顺带装备;不合法时不写盘
   · 排序先分类再颜色;装备 / 卸下按序号或名字,序号按展示顺序(限定在前、库内在后)计,越界再按名字找,一次可以写多个(空格隔开),有一个找不到就都不动;可以装备多个,equipped 存头衔名列表,旧格式的单个头衔名照样认,引擎启动前转成列表;旧代码读到列表当作没装备,不出错;颜色分类已不存在的头衔照常保留并兜底;坏文件改名留证
   · 「头衔」后接任何内容都由头衔指令处理,子指令不存在时回帮助(挂「我的背包」「查看商店」),全量群里没叫机器人时不回;「头衔 列表」五列、限定头衔在「限定」、其余按分类分组;「头衔 我的」三列(已收集满 15 个五列,限定不算)、「限定」与「已收集」两组并写分类,没有头衔也回图片;有图床走 markdown,没有直接回图;缺依赖提示安装;装备着多个时「头衔 列表」与「我的头衔」标题右侧都写已装备几个,今日获取次数用完时标题下写已用完;「我的头衔」同「头衔 我的」;装备 / 卸下回复挂「我的头衔」按钮,用法提示另加「装备头衔」/「卸下头衔」
@@ -457,7 +458,7 @@ def test_add_titles_adds_a_whole_batch_or_nothing():
     assert titles.get(U1)['titles'] == [_t('旧', '粉')]                                    # 玩家手里的同名头衔改用新头衔的颜色分类
 
 
-def test_save_title_moves_between_libraries_and_delete_follows_the_kind():
+def test_save_title_moves_between_libraries_and_guards_set_members():
     titles.set_categories(_rows('category') + [{'name': '活动'}])
     assert titles.save_title({'orig': '', 'limited': False, 'name': 'A', 'color': '蓝', 'category': '长期'}) == ({'before': None, 'after': dict(_t('A'), limited=False)}, None)
     assert titles.save_title({'orig': '', 'limited': True, 'name': 'A', 'color': '蓝', 'category': '长期'})[1] == '头衔「A」已存在'
@@ -478,11 +479,56 @@ def test_save_title_moves_between_libraries_and_delete_follows_the_kind():
     assert titles.save_title({'orig': '', 'limited': True, 'name': '星月', 'color': '蓝', 'category': '长期'})[1] == '头衔「星月」和套装重名'
     assert titles.save_title({'orig': 'B', 'limited': False, 'name': 'B2', 'color': '蓝', 'category': '长期'})[1] is None
     assert titles.sets()[0]['titles'] == ['B2', 'C']
-    # 删除:套装成员不能删;限定库的连同持有者手里的一起删,装备着的卸下
+    # 删除:套装成员不能删;连同持有者手里的一起删,装备着的卸下
     assert '先把它移出套装' in titles.delete_title('B2')[1]
-    assert titles.delete_title('L') == ({'title': dict(_t('L', '粉', '活动'), limited=True), 'held': 1, 'moved': False}, None)
+    assert titles.delete_title('L') == ({'title': dict(_t('L', '粉', '活动'), limited=True), 'held': 1, 'worn': 1}, None)
     assert titles.get(U1) == {'titles': [_t('A2', '红')], 'equipped': ['A2']}
     assert titles.delete_title('L') == (None, '头衔已被删除，请刷新后再操作')
+
+
+def test_deleting_a_library_title_is_final():
+    """★ 单个删除头衔库的头衔不再移进限定库:持有者手里的一起移除、装备着的卸下,头衔清空的记录删掉;返回持有与装备着的人数。"""
+    titles.set_library([_lib('A'), _lib('B'), _lib('C')])
+    titles.set_record(U1, [_t('A'), _t('B')], ['A', 'B'])
+    titles.set_record(U2, [_t('A')], None)
+    assert titles.delete_title('A') == ({'title': dict(_t('A'), limited=False), 'held': 2, 'worn': 1}, None)
+    assert titles.get(U1) == {'titles': [_t('B')], 'equipped': ['B']} and titles.get(U2) is None
+    assert titles.delete_title('C') == ({'title': dict(_t('C'), limited=False), 'held': 0, 'worn': 0}, None)
+    assert titles.library() == [_t('B')] and titles.limited() == []
+
+
+def test_batch_edits_move_titles_between_the_two_libraries():
+    """★ 批量编辑里带 move 的移到另一个库,同时改的名字与颜色照样生效并同步给持有者,持有与装备都保留;另一个库原有的不动。"""
+    titles.set_library([_lib('A'), _lib('B')])
+    assert titles.add_titles([_t('L', '粉')], True)[1] is None
+    titles.set_record(U1, [_t('A')], ['A'])
+    assert titles.set_library([_lib('B', orig='B'), dict(_lib('A2', '红', orig='A'), move=True)]) is None
+    assert titles.library() == [_t('B')] and titles.limited() == [_t('A2', '红'), _t('L', '粉')]
+    assert titles.get(U1) == {'titles': [_t('A2', '红')], 'equipped': ['A2']}
+    assert titles.set_limited([_lib('L', '粉', orig='L'), dict(_lib('A3', orig='A2'), move=True)]) is None
+    assert titles.library() == [_t('B'), _t('A3')] and titles.limited() == [_t('L', '粉')]
+    assert titles.get(U1) == {'titles': [_t('A3')], 'equipped': ['A3']}
+    # 从头衔库删掉的:有人持有的 A3 移进限定库,没人持有的 B 直接删
+    assert titles.set_library([]) is None and titles.library() == [] and titles.limited() == [_t('L', '粉'), _t('A3')]
+    assert titles.get(U1) == {'titles': [_t('A3')], 'equipped': ['A3']}
+
+
+def test_batch_edits_refuse_bad_moves_and_deleting_held_limited_titles():
+    """★ 套装成员不能移走,限定库有人持有的不能删,名字在两个库、留下的与移走的、套装之间都不能重复;不合法时两个库与玩家都不变。"""
+    titles.set_library([_lib('A'), _lib('B'), _lib('C')])
+    assert titles.set_sets([{'name': '星月', 'kind': 'set', 'titles': ['A', 'B']}]) is None
+    assert titles.add_titles([_t('L'), _t('M')], True)[1] is None
+    titles.set_record(U1, [_t('L')], ['L'])
+    rows = lambda saved, gone='', **edits: [{**t, 'orig': t['name'], **edits.get(t['name'], {})} for t in saved if t['name'] != gone]
+    lib, lim = titles.library(), titles.limited()
+    for save, sent, err in ((titles.set_library, rows(lib, A={'move': True}), '头衔「A」在套装「星月」里，先把它移出套装再移入限定库'), (titles.set_library, rows(lib, 'A'), '头衔「A」在套装「星月」里，先把它移出套装再删除'),
+                            (titles.set_library, rows(lib, C={'move': True, 'name': 'L'}), '头衔「L」已在限定库里'), (titles.set_library, rows(lib, C={'move': True, 'name': 'B'}), '头衔「B」重复'),
+                            (titles.set_library, rows(lib, C={'move': True, 'name': '星月'}), '头衔「星月」和套装重名'), (titles.set_library, rows(lib, C={'move': 1}), '头衔格式错误'),
+                            (titles.set_limited, rows(lim, M={'move': True, 'name': 'A'}), '头衔「A」已在头衔库里'), (titles.set_limited, rows(lim, M={'move': True, 'name': '星月'}), '头衔「星月」和套装重名'),
+                            (titles.set_limited, rows(lim, L={'move': True, 'name': 'M'}), '头衔「M」重复'), (titles.set_limited, rows(lim, 'L'), '头衔「L」有 1 位玩家持有，不能在批量编辑里删除')):
+        assert save(sent) == err
+    assert (titles.library(), titles.limited()) == (lib, lim) and titles.get(U1) == {'titles': [_t('L')], 'equipped': ['L']}
+    assert titles.set_limited(rows(lim, 'M')) is None and titles.limited() == [_t('L')]           # 没人持有的可以删
 
 
 def test_styles_used_by_the_library_cannot_be_deleted_and_renames_reach_it():

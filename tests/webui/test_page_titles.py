@@ -198,19 +198,19 @@ async def test_title_handlers_save_move_delete_and_audit(pt, audits):
     body = _body(await pt.title_handler(_Req({'orig': '主创', 'limited': True, 'name': '主创', 'color': '红', 'category': '长期'})))
     assert body['library'] == [] and body['limited'] == [_t('主创', '红')]
     assert audits[-1] == ('title', '编辑限定库', '「主创 · 红 · 长期」 从头衔库移到限定库')
-    # 限定库的连同持有者手里的一起删掉;头衔库的有人持有时移进限定库
+    # 不论在哪个库都彻底删除,持有者手里的一起移除
     body = _body(await pt.title_delete_handler(_Req({'name': '主创'})))
     assert body['success'] and body['limited'] == [] and body['players'] == []      # U1 只有这一个头衔,记录跟着删掉
-    assert audits[-1] == ('title', '编辑限定库', '删除 「主创 · 红 · 长期」，已从 1 位玩家那里移除')
+    assert audits[-1] == ('title', '编辑限定库', '删除 「主创 · 红 · 长期」，已从 1 位玩家那里移除（1 位装备着，已卸下）')
     assert (await pt.title_delete_handler(_Req({'name': '主创'}))).status == 400
     await pt.title_handler(_Req({'orig': '', 'limited': False, 'name': 'B', 'color': '蓝', 'category': '长期'}))
     titles.set_record(U2, [_t('B')], None)
     body = _body(await pt.title_delete_handler(_Req({'name': 'B'})))
-    assert body['library'] == [] and body['limited'] == [_t('B')] and body['message'] == '已删除，1 人持有，已移到限定库'
-    assert audits[-1] == ('title', '编辑头衔库', '删除 「B · 蓝 · 长期」，1 人持有，已移到限定库')
+    assert body['library'] == [] and body['limited'] == [] and body['message'] == '已删除，已从 1 位玩家那里移除'
+    assert audits[-1] == ('title', '编辑头衔库', '删除 「B · 蓝 · 长期」，已从 1 位玩家那里移除')
     # 一次新增多个:全放进所选的库,有一个不合法就都不写
     body = _body(await pt.title_handler(_Req({'limited': True, 'titles': [_t('甲', '粉'), _t('乙', '粉')]})))
-    assert body['success'] and body['added'] == 2 and body['limited'] == [_t('甲', '粉'), _t('乙', '粉'), _t('B')]
+    assert body['success'] and body['added'] == 2 and body['limited'] == [_t('甲', '粉'), _t('乙', '粉')]
     assert audits[-1] == ('title', '编辑限定库', '新增 「甲 · 粉 · 长期」、「乙 · 粉 · 长期」')
     resp = await pt.title_handler(_Req({'limited': False, 'titles': [_t('丙'), _t('甲')]}))
     assert resp.status == 400 and _body(resp)['message'] == '头衔「甲」已存在' and titles.library() == []
@@ -258,22 +258,28 @@ async def test_library_handler_batch_edits_reorders_and_audits(pt, audits):
     assert audits == [('title', '编辑头衔库', '修改 「A · 蓝 · 长期」 → 「A2 · 蓝 · 长期」、「D · 粉 · 长期」 → 「D · 紫 · 长期」；删除 「E · 蓝 · 长期」（有人持有，已移到限定库）；调整排序')]
     audits.clear()
     assert _body(await pt.library_handler(_Req({'limited': False, 'titles': _rows(titles.library())})))['success'] and audits == []
+    # 移走的头衔排在哪都不算调整排序,改了名的按新名字写
+    rows = [r for r in _rows(titles.library()) if r['name'] != 'A2'] + [dict(_t('A3'), orig='A2', move=True)]
+    body = _body(await pt.library_handler(_Req({'limited': False, 'titles': rows})))
+    assert [t['name'] for t in body['library']] == ['D', 'C', 'B'] and [t['name'] for t in body['limited']] == ['E', 'A3']
+    assert audits == [('title', '编辑头衔库', '修改 「A2 · 蓝 · 长期」 → 「A3 · 蓝 · 长期」；移入限定库 「A3 · 蓝 · 长期」')]
 
 
 async def test_library_handler_batch_edits_the_limited_library(pt, audits):
-    """★ 批量编辑限定库:改名同步给持有者,删掉的连同持有者手里的一起删掉(装备的卸下、头衔清空的记录删除),不能和头衔库重名;审计写明从几位玩家那里移除。"""
+    """★ 批量编辑限定库:改名同步给持有者,可以移回头衔库,没人持有的才能删,不能和头衔库重名;审计写明移回、删除了哪些。"""
     assert titles.set_library([_t('L')]) is None
     for name, color in (('X', '粉'), ('Y', '粉'), ('Z', '蓝')):
         assert titles.save_title({'orig': '', 'limited': True, 'name': name, 'color': color, 'category': '长期'})[1] is None
     assert titles.set_record(U1, [_t('X', '粉'), _t('Y', '粉')], ['X']) is None
-    assert titles.set_record(U2, [_t('X', '粉')], ['X']) is None
     resp = await pt.library_handler(_Req({'limited': True, 'titles': [dict(_t('L'), orig='')]}))
     assert resp.status == 400 and _body(resp)['message'] == '头衔「L」已在头衔库里' and audits == []
-    rows = [dict(_t('Y2', '粉'), orig='Y'), dict(_t('Z'), orig='Z')]
+    resp = await pt.library_handler(_Req({'limited': True, 'titles': [dict(_t('Y', '粉'), orig='Y'), dict(_t('Z'), orig='Z')]}))
+    assert resp.status == 400 and _body(resp)['message'] == '头衔「X」有 1 位玩家持有，不能在批量编辑里删除' and audits == []
+    rows = [dict(_t('X', '粉'), orig='X', move=True), dict(_t('Y2', '粉'), orig='Y')]
     body = _body(await pt.library_handler(_Req({'limited': True, 'titles': rows})))
-    assert body['success'] and body['message'] == '限定库已保存' and [t['name'] for t in body['limited']] == ['Y2', 'Z']
-    assert titles.get(U1) == {'titles': [_t('Y2', '粉')], 'equipped': []} and titles.get(U2) is None
-    assert audits == [('title', '编辑限定库', '修改 「Y · 粉 · 长期」 → 「Y2 · 粉 · 长期」；删除 「X · 粉 · 长期」（已从 2 位玩家那里移除）')]
+    assert body['success'] and body['message'] == '限定库已保存' and [t['name'] for t in body['limited']] == ['Y2'] and [t['name'] for t in body['library']] == ['X', 'L']
+    assert titles.get(U1) == {'titles': [_t('X', '粉'), _t('Y2', '粉')], 'equipped': ['X']}
+    assert audits == [('title', '编辑限定库', '修改 「Y · 粉 · 长期」 → 「Y2 · 粉 · 长期」；移回头衔库 「X · 粉 · 长期」；删除 「Z · 蓝 · 长期」')]
 
 
 async def test_sets_handler_saves_and_audits(pt, audits):

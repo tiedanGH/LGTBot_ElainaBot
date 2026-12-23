@@ -39,7 +39,7 @@ let titlesSearchResults = [];
 let titlesEditing = null;
 /* 颜色 / 分类编辑弹窗:{kind, rows: [{orig, name, hex?}], dirty, msg};orig 是原来的名称,为空的行是新增;行序即排序;null = 弹窗关闭 */
 let titlesPresetEdit = null;
-/* 头衔库 / 限定库批量编辑弹窗:{limited, rows: [{orig, name, color, category, set}], dirty, msg};set 是所在的套装 / 系列;按分类、颜色分组展示,组内按行序;null = 弹窗关闭 */
+/* 头衔库 / 限定库批量编辑弹窗:{limited, rows: [{orig, name, color, category, set, move}], dirty, msg};set 是所在的套装 / 系列,move 是保存时移到另一个库;按分类、颜色分组展示,组内按行序;null = 弹窗关闭 */
 let titlesLibEdit = null;
 /* 头衔弹窗:{orig, origLimited, rows: [{name, color, category}], limited, dirty, msg};orig 为空是新增(可以多行),编辑时只有一行;null = 弹窗关闭 */
 let titlesTitleEdit = null;
@@ -194,12 +194,12 @@ function titlesEditMsg(sel, state, text, kind) {
 
 /* 有改动的几项 [样式, 文字],编辑状态与保存确认共用;颜色、分类的先后变了另记一项 */
 function titlesChangeParts(c) {
-  const parts = [['add', '新增', c.added], ['mod', '修改', c.modified], ['del', '删除', c.deleted]].filter(x => x[2]).map(x => [x[0], x[1] + ' ' + x[2] + ' 项']);
+  const parts = [['add', '新增', c.added], ['mod', '修改', c.modified], ['move', c.moveLabel, c.moved], ['del', '删除', c.deleted]].filter(x => x[2]).map(x => [x[0], x[1] + ' ' + x[2] + ' 项']);
   if (c.reordered) parts.push(['mod', '调整排序']);
   return parts;
 }
 
-/* 编辑状态就地改,不重绘(重绘会让输入框丢焦点);新增、修改、删除各自着色 */
+/* 编辑状态就地改,不重绘(重绘会让输入框丢焦点);新增、修改、移动、删除各自着色 */
 function titlesShowStat(el, c) {
   if (!el) return;
   const node = (cls, text) => {
@@ -213,9 +213,9 @@ function titlesShowStat(el, c) {
 }
 
 /* 有改动时保存前列出改了几项再确认,没有改动直接保存 */
-async function titlesConfirmChanges(what, c, note, level) {
+async function titlesConfirmChanges(what, c) {
   const stat = titlesChangeParts(c).map(x => x[1]).join('，');
-  return !stat || await dashConfirm('确定保存对' + what + '的修改？\n\n变更：' + stat + '。' + (note || ''), {level: level || 'info', okText: '保存'});
+  return !stat || await dashConfirm('确定保存对' + what + '的修改？\n\n变更：' + stat + '。', {level: 'info', okText: '保存'});
 }
 
 async function titlesPost(route, body) {
@@ -479,7 +479,7 @@ function titlesOnPresetInput(ev) {
   titlesUpdatePresetStat();
 }
 
-/* ──── 头衔库 / 限定库批量编辑:按分类、颜色分组,组内拖动排序;套装 / 系列成员的颜色分类随套装,也不能删 ──── */
+/* ──── 头衔库 / 限定库批量编辑:按分类、颜色分组,组内拖动排序,可移到另一个库;有人持有的只能移不能删,套装 / 系列成员的颜色分类随套装、不能移也不能删 ──── */
 
 function titlesLibGroup(r) {
   return r.category + '\n' + r.color;
@@ -497,7 +497,7 @@ function titlesLibEditSaved(e) {
 
 function titlesOpenLibEdit(limited) {
   const groupOf = titlesGroupOf();
-  titlesLibEdit = {limited, rows: titlesLibEditSaved({limited}).map(t => ({orig: t.name, name: t.name, color: t.color, category: t.category, set: groupOf[t.name] || null})), dirty: false, msg: null};
+  titlesLibEdit = {limited, rows: titlesLibEditSaved({limited}).map(t => ({orig: t.name, name: t.name, color: t.color, category: t.category, set: groupOf[t.name] || null, move: false})), dirty: false, msg: null};
   titlesRenderLibEdit();
 }
 
@@ -507,18 +507,25 @@ async function titlesCloseLibEdit() {
   titlesRenderLibEdit();
 }
 
+function titlesMoveLabel(limited) {
+  return limited ? '移回头衔库' : '移入限定库';
+}
+
 function titlesLibEditRow(r, i, held, limited) {
   const g = r.set;
   const label = g ? TITLES_SET_KINDS[g.kind] : '';
   const lock = g ? ' disabled title="' + label + '「' + escapeHtml(g.name) + '」的成员，颜色和分类须与其他成员一致"' : '';
   const sel = (kind, cls, v) => titlesSelect(kind, cls, v).replace('<select', '<select' + lock);
-  return '<div class="sort-row titles-libedit-row" data-row="' + i + '">' + sortGrip() +
+  const act = titlesMoveLabel(limited);
+  return '<div class="sort-row titles-libedit-row' + (r.move ? ' moving' : '') + '" data-row="' + i + '">' + sortGrip() +
     '<input type="text" class="titles-libedit-name' + (limited ? ' custom' : '') + '" maxlength="' + escapeHtml(titlesData.name_max) + '" placeholder="头衔名" autocomplete="off" spellcheck="false"' +
       ' value="' + escapeHtml(r.name) + '" style="color:' + escapeHtml(titlesColor(r.color).hex) + '">' +
     sel('color', 'titles-libedit-color', r.color) + sel('category', 'titles-libedit-category', r.category) +
     '<span class="titles-libedit-meta">' + (g ? '<span class="titles-libedit-set" title="' + label + '">' + escapeHtml(g.name) + '</span>' : '') + (held ? '<span>' + held + ' 人</span>' : '') + '</span>' +
+    '<button class="dash-btn dash-btn-small titles-libedit-move' + (r.move ? ' dash-btn-primary' : '') + '" type="button" data-act="lib-move"' +
+      (g ? ' disabled title="先把它移出' + label + '再' + act + '"' : ' title="' + (r.move ? '取消' : '') + act + '"') + '>' + (limited ? '头衔库' : '限定库') + '</button>' +
     '<button class="dash-btn dash-btn-small titles-row-del" type="button" data-act="lib-del"' +
-      (g ? ' disabled title="先把它移出' + label + '再删除"' : ' title="' + (!held ? '删除' : held + ' 位玩家持有，' + (limited ? '删除后从他们的头衔里移除' : '删除后移到限定库')) + '"') + '><svg class="ui-icon btn-icon"><use href="#i-x"/></svg></button>' +
+      (g ? ' disabled title="先把它移出' + label + '再删除"' : held ? ' disabled title="' + held + ' 位玩家持有，不能删除，可以' + act + '"' : ' title="删除"') + '><svg class="ui-icon btn-icon"><use href="#i-x"/></svg></button>' +
   '</div>';
 }
 
@@ -566,7 +573,7 @@ function titlesRenderLibEdit() {
   titlesUpdateLibEditStat();
 }
 
-/* 草稿对比已保存的头衔库 / 限定库:名字或颜色分类变了的是修改,不在草稿里的是删除;样式没变的头衔在各自分组里的原先后不再递增是调整排序(同后端审计) */
+/* 草稿对比已保存的头衔库 / 限定库:名字或颜色分类变了的是修改,不在草稿里的是删除;留在库里、样式没变的头衔在各自分组里的原先后不再递增是调整排序(同后端审计) */
 function titlesLibEditChanges(e) {
   const saved = titlesLibEditSaved(e);
   const byName = new Map(saved.map(t => [t.name, t]));
@@ -576,10 +583,11 @@ function titlesLibEditChanges(e) {
   const seqs = {};
   for (const i of titlesLibEditOrder(e)) {
     const r = e.rows[i];
-    if (byName.has(r.orig) && same(r)) (seqs[titlesLibGroup(r)] = seqs[titlesLibGroup(r)] || []).push(pos.get(r.orig));
+    if (byName.has(r.orig) && same(r) && !r.move) (seqs[titlesLibGroup(r)] = seqs[titlesLibGroup(r)] || []).push(pos.get(r.orig));
   }
   return {
     added: 0, modified: kept.filter(r => r.name.trim() !== r.orig || !same(r)).length, deleted: saved.length - kept.length,
+    moved: e.rows.filter(r => r.move).length, moveLabel: titlesMoveLabel(e.limited),
     reordered: Object.values(seqs).some(s => s.some((v, k) => k && v < s[k - 1])),
   };
 }
@@ -591,7 +599,7 @@ function titlesUpdateLibEditStat() {
 
 async function titlesSaveLibEdit(btn) {
   const e = titlesLibEdit;
-  const rows = titlesLibEditOrder(e).map(i => e.rows[i]).map(r => ({orig: r.orig, name: r.name.trim(), color: r.color, category: r.category}));
+  const rows = titlesLibEditOrder(e).map(i => e.rows[i]).map(r => ({orig: r.orig, name: r.name.trim(), color: r.color, category: r.category, move: r.move}));
   if (rows.some(r => !r.name)) {
     titlesEditMsg('#titles-libedit', e, '还有头衔缺少名称', 'err');
     return;
@@ -602,11 +610,7 @@ async function titlesSaveLibEdit(btn) {
     titlesEditMsg('#titles-libedit', e, '头衔「' + dup.name + '」重复', 'err');
     return;
   }
-  const holders = titlesHolders();
-  const kept = new Set(rows.map(r => r.orig));
-  const held = titlesLibEditSaved(e).filter(t => !kept.has(t.name) && holders[t.name]).length;
-  const note = !held ? '' : '\n\n其中 ' + held + ' 个有玩家持有，' + (e.limited ? '删除后会从他们的头衔里移除（装备的会卸下）。' : '删除后移到限定库，持有者照常保留。');
-  if (!await titlesConfirmChanges(e.limited ? '限定库' : '头衔库', titlesLibEditChanges(e), note, !held ? 'info' : e.limited ? 'danger' : 'warn')) return;
+  if (!await titlesConfirmChanges(e.limited ? '限定库' : '头衔库', titlesLibEditChanges(e))) return;
   setBtnBusy(btn, '保存中……');
   try {
     const data = await titlesPost(TITLES_LIBRARY_ROUTE, {limited: e.limited, titles: rows});
@@ -634,6 +638,13 @@ async function titlesOnLibEditClick(ev) {
       e.dirty = true;
       titlesRenderLibEdit();
       break;
+    case 'lib-move': {
+      const r = e.rows[+btn.closest('.sort-row').dataset.row];
+      r.move = !r.move;
+      e.dirty = true;
+      titlesRenderLibEdit();
+      break;
+    }
     case 'lib-cancel':
       await titlesCloseLibEdit();
       break;
@@ -826,14 +837,20 @@ async function titlesSaveTitle(btn) {
   }
 }
 
-/* 头衔库的有人持有时删除后移进限定库;限定库的连同持有者手里的一起删掉 */
+/* 不论在哪个库都彻底删除,持有者手里的一起移除;有人持有用红色弹窗,没有用橙色。玩家随时会获得或装备头衔,人数按点删除时取回的最新数据算 */
 async function titlesDeleteTitle(btn) {
   const e = titlesTitleEdit;
-  const held = titlesHolders()[e.orig] || 0;
-  const tip = !held ? '' : e.origLimited ? '\n\n有 ' + held + ' 位玩家持有，删除后会从他们的头衔里移除（装备的会卸下）。' : '\n\n有 ' + held + ' 位玩家持有，删除后他们照常保留，它会移到限定库。';
-  if (!await dashConfirm('确定删除' + (e.origLimited ? '限定头衔' : '头衔') + '「' + e.orig + '」？' + tip, {level: e.origLimited && held ? 'danger' : 'warn', okText: '删除'})) return;
-  setBtnBusy(btn, '删除中……');
+  setBtnBusy(btn, '处理中……');
   try {
+    const now = await (await fetch(TITLES_LIST_ROUTE + TOKEN_QS, {cache: 'no-store'})).json();
+    if (!now.success) {
+      titlesEditMsg('#titles-title', e, now.message || '删除失败', 'err');
+      return;
+    }
+    const held = now.players.filter(p => p.titles.some(t => t.name === e.orig)).length;
+    const worn = now.players.filter(p => p.equipped.includes(e.orig)).length;
+    const tip = !held ? '' : '\n\n有 ' + held + ' 位玩家持有' + (worn ? '，其中 ' + worn + ' 位装备着，删除后从他们的头衔里移除并卸下。' : '，删除后从他们的头衔里移除。');
+    if (!await dashConfirm('确定彻底删除' + (e.origLimited ? '限定头衔' : '头衔') + '「' + e.orig + '」？' + tip, {level: held ? 'danger' : 'warn', okText: '删除'})) return;
     const data = await titlesPost(TITLES_TITLE_DELETE_ROUTE, {name: e.orig});
     if (data.success) {
       titlesTitleEdit = null;
