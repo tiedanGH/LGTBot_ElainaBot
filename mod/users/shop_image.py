@@ -5,7 +5,7 @@
 商品与物品排成四列图标格子,左上角写序号,当前胜点写在标题右侧的金色徽标里;商店格子是图标、名称与标价。
 背包格子顶部居中标不能使用的小胶囊,数量挂在图标右下角、名称上方,图标的可见部分在两者之间上下等距,最下面是名称。
 头衔包图标按 ``shop.describe`` 附上的 ``flavor`` 画:分类包是三张散开的卡片(从左到右:长期紫蓝粉、活动蓝粉红、限定黄红橙),颜色包是一张该颜色的卡片。
-自定义与认不出的物品画成灰色圆角方块、中间一个粗问号。图标先在四倍画布上画再缩小,边缘不起锯齿。
+自定义奖章画成带红飘带的金色花边奖章;自定义与认不出的物品画成灰色圆角方块、中间一个粗问号。图标先在四倍画布上画再缩小,边缘不起锯齿。
 字体探测与配色沿用 stats_image,缺依赖时由 ``titles_image.missing_dependency()`` 说明缺什么。
 """
 
@@ -44,6 +44,10 @@ _FAN = {
     'event': (_PINK, _BLUE, _RED),
     'limited': (_RED, _YELLOW, _ORANGE),
 }
+# 奖章的几何,以 100 单位见方,与面板 points.js 的 SHOP_MEDAL 一致:左右两条开叉的飘带,圆章的圆心,一圈 12 瓣花边(先白边后金色:离圆心多远、半径),金底与牌面的半径,五角星的外径与内径
+_TAILS = (((192, 57, 43), ((35.5, 49), (52, 54.5), (43.5, 85), (36.5, 77.5), (27, 79.5))), (_RED, ((64.5, 49), (48, 54.5), (56.5, 85), (63.5, 77.5), (73, 79.5))))
+_MEDAL_C, _PETALS, _MEDAL_R, _STAR_R = (50, 41), ((_WHITE, 20, 7.7), (_GOLD, 19.2, 5.8)), (20, 15.5), (10.6, 4.5)
+_MEDAL_FACE = (232, 156, 0)
 _icons: dict = {}
 
 
@@ -105,10 +109,34 @@ def _square(s: int, u: float):
     return layer
 
 
+def _medal(s: int, u: float):
+    """自定义奖章:白边的金色花边圆章,牌面一颗五角星,下面两条开叉的红飘带。"""
+    from PIL import ImageDraw
+    layer, shade = _layer(s), _layer(s)
+    d = ImageDraw.Draw(layer)
+    cx, cy = _MEDAL_C
+
+    def disc(on, x: float, y: float, r: float, **kw):
+        on.ellipse(((x - r) * u, (y - r) * u, (x + r) * u, (y + r) * u), **kw)
+
+    for color, pts in _TAILS:
+        d.polygon([(x * u, y * u) for x, y in pts], fill=color)
+    disc(ImageDraw.Draw(shade), cx + 3, cy + 3, 25, fill=(0, 0, 0, 46))
+    layer.alpha_composite(shade)
+    for color, dist, r in _PETALS:
+        for a in range(0, 360, 30):
+            disc(d, cx + dist * math.cos(math.radians(a)), cy + dist * math.sin(math.radians(a)), r, fill=color)
+    disc(d, cx, cy, _MEDAL_R[0], fill=_GOLD)
+    disc(d, cx, cy, _MEDAL_R[1], fill=_MEDAL_FACE, outline=_WHITE, width=int(1.6 * u))
+    star = [(_STAR_R[i % 2], math.pi * i / 5) for i in range(10)]
+    d.polygon([((cx + r * math.sin(a)) * u, (cy + 0.6 - r * math.cos(a)) * u) for r, a in star], fill=_WHITE)
+    return layer
+
+
 def icon(item: dict, colors: dict, size: int = ICON):
-    """物品图标(RGBA):``item`` 带 ``flavor``(见 ``titles.PACK_FLAVORS``,空的画问号方块)与 ``value``,``colors`` 是颜色名 → HEX。同样的图标只画一次。"""
+    """物品图标(RGBA):``item`` 带 ``flavor``(见 ``titles.PACK_FLAVORS``)与 ``value``,没有 ``flavor`` 的自定义奖章画奖章、其余画问号方块,``colors`` 是颜色名 → HEX。同样的图标只画一次。"""
     from PIL import Image
-    flavor = item.get('flavor') or ''
+    flavor = item.get('flavor') or ('medal' if item.get('kind') == 'medal' else '')
     hexcolor = colors.get(item.get('value') or '', '#808080') if flavor == 'color' else ''
     key = (flavor, hexcolor, size)
     if key in _icons:
@@ -129,7 +157,7 @@ def icon(item: dict, colors: dict, size: int = ICON):
         mark = ti._on(c)
         img.alpha_composite(_card(s, u, (27 * u, 14 * u, 73 * u, 82 * u), c, [(49 * u, 49 * u, 40 * u, -12, mark), (64 * u, 23 * u, 12 * u, 18, ti._mix(c, mark, 0.6))], shadow=True))
     else:
-        img.alpha_composite(_square(s, u))
+        img.alpha_composite(_medal(s, u) if flavor == 'medal' else _square(s, u))
     out = img.resize((size, size), Image.LANCZOS)
     _icons[key] = out
     return out

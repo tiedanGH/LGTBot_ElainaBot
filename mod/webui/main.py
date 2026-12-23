@@ -223,13 +223,14 @@ _SCHEDULE_ROUTES = (
     ('POST', _SCHEDULE_SUB_ROUTE, page_schedule.subscription_handler),
     ('POST', _SCHEDULE_AT_ALL_ROUTE, page_schedule.at_all_cancel_handler),
 )
-# 胜点商店:刷新、找玩家、保存配置、调整胜点、保存商品、保存背包
+# 胜点商店:刷新、找玩家、保存配置、调整胜点、保存商品、保存背包、批量添加物品
 _POINTS_LIST_ROUTE   = '/api/ext/lgtbot/points/list'
 _POINTS_SEARCH_ROUTE = '/api/ext/lgtbot/points/search'
 _POINTS_CONFIG_ROUTE = '/api/ext/lgtbot/points/config'
 _POINTS_APPLY_ROUTE  = '/api/ext/lgtbot/points/apply'
 _POINTS_PRODUCTS_ROUTE = '/api/ext/lgtbot/points/products'
 _POINTS_BACKPACK_ROUTE = '/api/ext/lgtbot/points/backpack'
+_POINTS_GIVE_ROUTE   = '/api/ext/lgtbot/points/give'
 _POINTS_ROUTES = (
     ('GET', _POINTS_LIST_ROUTE, page_points.list_handler),
     ('GET', _POINTS_SEARCH_ROUTE, page_points.search_handler),
@@ -237,6 +238,7 @@ _POINTS_ROUTES = (
     ('POST', _POINTS_APPLY_ROUTE, page_points.apply_handler),
     ('POST', _POINTS_PRODUCTS_ROUTE, page_points.products_handler),
     ('POST', _POINTS_BACKPACK_ROUTE, page_points.backpack_handler),
+    ('POST', _POINTS_GIVE_ROUTE, page_points.give_handler),
 )
 # 设置弹窗(右上角齿轮):保存顶部隐藏的标签;子账号列表与增删改(GET / POST)、管理日志(GET)、公开页面开关(GET / POST)
 _SETTINGS_ROUTE = '/api/ext/lgtbot/settings'
@@ -394,7 +396,8 @@ _TAB_PARTS = {
                              TITLES_LIBRARY_ROUTE=_TITLES_LIBRARY_ROUTE)),
     'points': (lambda: page_points.TAB_CSS, lambda: page_points.TAB_HTML, 'points-data', lambda: page_points.get_data(),
                lambda: _fill(page_points.TAB_JS, POINTS_LIST_ROUTE=_POINTS_LIST_ROUTE, POINTS_SEARCH_ROUTE=_POINTS_SEARCH_ROUTE, POINTS_CONFIG_ROUTE=_POINTS_CONFIG_ROUTE,
-                             POINTS_APPLY_ROUTE=_POINTS_APPLY_ROUTE, POINTS_PRODUCTS_ROUTE=_POINTS_PRODUCTS_ROUTE, POINTS_BACKPACK_ROUTE=_POINTS_BACKPACK_ROUTE)),
+                             POINTS_APPLY_ROUTE=_POINTS_APPLY_ROUTE, POINTS_PRODUCTS_ROUTE=_POINTS_PRODUCTS_ROUTE, POINTS_BACKPACK_ROUTE=_POINTS_BACKPACK_ROUTE,
+                             POINTS_GIVE_ROUTE=_POINTS_GIVE_ROUTE)),
     'schedule': (lambda: page_schedule.TAB_CSS, lambda: page_schedule.TAB_HTML, 'schedule-data', lambda: page_schedule.get_data(),
                  lambda: _fill(page_schedule.TAB_JS, SCHEDULE_LIST_ROUTE=_SCHEDULE_LIST_ROUTE, SCHEDULE_SYSTEM_ROUTE=_SCHEDULE_SYSTEM_ROUTE,
                                SCHEDULE_RUN_ROUTE=_SCHEDULE_RUN_ROUTE, SCHEDULE_SUB_ROUTE=_SCHEDULE_SUB_ROUTE, SCHEDULE_AT_ALL_ROUTE=_SCHEDULE_AT_ALL_ROUTE)),

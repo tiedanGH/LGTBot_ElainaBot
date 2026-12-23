@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""「胜点商店」面板接口测试 —— 首屏数据、找玩家、保存配置、调整胜点、编辑商品、编辑背包六条路由与审计。
+"""「胜点商店」面板接口测试 —— 首屏数据、找玩家、保存配置、调整胜点、编辑商品、编辑背包、批量添加物品七条路由与审计。
 
 aiohttp 是 webui 的顶层 import,dev 机可能没装 → importorskip 守卫(同 test_webui_pages)。
 """
@@ -83,17 +83,20 @@ async def test_config_saves_valid_values_and_audits_only_changes(pp, audits):
     assert audits[-1][2] == f'移除开放群聊 {G1}（活动群）'
 
 
-async def test_search_by_name_or_openid_carries_points(pp):
-    points.apply_changes([{'openid': U1, 'op': 'set', 'value': 9}])
-    assert _body(await pp.search_handler(_Req(q='铁')))['results'] == [{'openid': U1, 'name': '铁蛋', 'avatar': '', 'points': 9}]
-    assert _body(await pp.search_handler(_Req(openid=U2)))['results'] == [{'openid': U2, 'name': '', 'avatar': '', 'points': 0}]
+async def test_search_by_name_or_openid_carries_points_and_whether_listed(pp):
+    """找玩家:带当前胜点、今日第一的次数,以及在不在玩家列表里(有胜点或背包物品);两种查法一致。"""
+    points.award_win(U1)
+    assert _body(await pp.search_handler(_Req(q='铁')))['results'] == [{'openid': U1, 'name': '铁蛋', 'avatar': '', 'points': 1, 'today': 1, 'exists': True}]
+    assert _body(await pp.search_handler(_Req(openid=U2)))['results'] == [{'openid': U2, 'name': '', 'avatar': '', 'points': 0, 'today': 0, 'exists': False}]
+    assert shop.set_backpack(U2, [{'kind': 'custom', 'value': '', 'name': '徽章', 'count': 1}]) is None
+    assert _body(await pp.search_handler(_Req(openid=U2)))['results'][0]['exists'] is True
     for query, msg in (({'openid': 'bad'}, 'OpenID'), ({}, '昵称或 OpenID'), ({'q': 'x' * 33}, '32')):
         resp = await pp.search_handler(_Req(**query))
         assert resp.status == 400 and msg in _body(resp)['message']
 
 
 async def test_bad_bodies_are_rejected(pp):
-    for handler in (pp.config_handler, pp.apply_handler):
+    for handler in (pp.config_handler, pp.apply_handler, pp.give_handler):
         resp = await handler(_Req(ValueError('x')))
         assert resp.status == 400 and 'JSON' in _body(resp)['message']
 
@@ -151,3 +154,17 @@ async def test_backpack_handler_saves_points_and_items_with_audit(pp, audits):
     body = _body(await pp.backpack_handler(_Req({'openid': U1, 'points': 12, 'items': [dict(pack, count=5)]})))
     assert audits == [('points', '编辑背包', f'铁蛋 ({U1})：移除 「徽章」；改数量 「长期头衔包」 2 → 5')]
     assert _body(await pp.backpack_handler(_Req({'openid': U1, 'points': 12, 'items': [dict(pack, count=5)]})))['message'] == '背包没有变化'
+
+
+async def test_give_handler_adds_items_to_everyone_or_no_one(pp, audits):
+    """★ 批量添加:每位玩家都放进同样的物品,还没有记录的玩家以 0 胜点进列表,合记一条审计;有一位放不下时整份拒绝,什么都不写、不记。"""
+    pack, badge = {'kind': 'category', 'value': '长期', 'name': '长期头衔包', 'count': 2}, {'kind': 'custom', 'value': '', 'name': '徽章', 'count': 1}
+    points.apply_changes([{'openid': U1, 'op': 'set', 'value': 5}])
+    body = _body(await pp.give_handler(_Req({'openids': [U1, U2], 'items': [pack, badge]})))
+    assert body['success'] and body['message'] == '已为 2 位玩家添加物品'
+    assert [(p['openid'], p['points'], [(it['name'], it['count']) for it in p['items']]) for p in body['players']] == [(U1, 5, [('长期头衔包', 2), ('徽章', 1)]), (U2, 0, [('长期头衔包', 2), ('徽章', 1)])]
+    assert audits == [('points', '批量添加物品', f'「长期头衔包」 ×2、「徽章」，共 2 人：铁蛋 ({U1})、{U2}')]
+    before = shop.all_backpacks()
+    resp = await pp.give_handler(_Req({'openids': ['A' * 32, U1], 'items': [dict(badge, count=99)]}))
+    assert resp.status == 400 and _body(resp)['message'] == f'铁蛋 ({U1}) 的「徽章」加上后超过 99 个'
+    assert shop.all_backpacks() == before and len(audits) == 1

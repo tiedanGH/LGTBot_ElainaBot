@@ -376,6 +376,8 @@ document.getElementById('restart-btn').addEventListener('click', async () => {
 let _dashModalResolve = null;
 let _dashModalKind = 'confirm';
 let _dashModalHasCheckbox = false;
+/* 打开弹窗的那次事件:同一次按键不再交给弹窗处理,否则按 Esc 弹出的确认框会立刻被关掉 */
+let _dashModalEvent = null;
 const _DASH_OK_TEXT = { confirm: '确定', alert: '我知道了', prompt: '确认' };
 
 function _dashOpenModal(opts) {
@@ -388,6 +390,7 @@ function _dashOpenModal(opts) {
       _dashModalResolve = null;
     }
     _dashModalResolve = resolve;
+    _dashModalEvent = window.event;
     _dashModalKind = kind;
     _dashModalHasCheckbox = !!checkbox;
 
@@ -503,7 +506,7 @@ function _dashBindModalEvents() {
 
   /* 全局键盘:仅 modal 显示时拦截 Enter/Esc */
   document.addEventListener('keydown', (e) => {
-    if (backdrop.classList.contains('hidden')) return;
+    if (backdrop.classList.contains('hidden') || e === _dashModalEvent) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       doOk();

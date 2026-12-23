@@ -7,7 +7,7 @@
   · ``backpacks.json`` 玩家背包 ``{openid: [{kind, value, name, count}]}``,背包空了不留
 
 ``kind``:``category`` 分类头衔包(``value`` 是分类)、``color`` 颜色头衔包(``value`` 是颜色),是哪一种头衔包、能不能使用都按头衔库与限定库实时判断(见 ``titles.pack_state``)。
-背包里另有面板发的 ``custom`` 自定义物品,它和认不出的物品一样不能使用。商品下架、改名、改价都不影响已经放进背包的物品;颜色 / 分类改名时商品与背包里的头衔包一起换名。
+背包里另有面板发的 ``custom`` 自定义物品与 ``medal`` 自定义奖章,和认不出的物品一样不能使用。商品下架、改名、改价都不影响已经放进背包的物品;颜色 / 分类改名时商品与背包里的头衔包一起换名。
 """
 
 from __future__ import annotations
@@ -21,7 +21,8 @@ from . import points, titles
 from .titles import _JsonFile
 
 PACK_KINDS = {'category': '分类头衔包', 'color': '颜色头衔包'}
-CUSTOM = 'custom'
+# 面板发的自定义物品,图案不同,都不能使用
+CUSTOM_KINDS = ('custom', 'medal')
 NAME_MAX = 12
 PRICE_MAX = 1000000
 PRODUCTS_MAX = 100
@@ -143,17 +144,17 @@ def _save_bag_unlocked(openid: str, items: list) -> None:
     _backpacks.save(data)
 
 
-def _put(bag: list, item: dict) -> tuple[dict | None, str]:
-    """往 ``bag`` 里放一个物品,同一种的叠加;返回 ``(放进去的那一项, '')``,放不下时返回 ``(None, 'full' 种类已满 | 'stack' 这种已到上限)``。"""
+def _put(bag: list, item: dict, n: int = 1) -> tuple[dict | None, str]:
+    """往 ``bag`` 里放 ``n`` 个物品,同一种的叠加;返回 ``(放进去的那一项, '')``,放不下时返回 ``(None, 'full' 种类已满 | 'stack' 这种超过上限)``。"""
     same = next((x for x in bag if _same(x, item)), None)
     if same is None and len(bag) >= ITEMS_MAX:
         return None, 'full'
-    if same is not None and same['count'] >= COUNT_MAX:
+    if (same['count'] if same else 0) + n > COUNT_MAX:
         return None, 'stack'
     if same is None:
-        bag.append(same := dict(item, count=1))
+        bag.append(same := dict(item, count=n))
     else:
-        same['count'] += 1
+        same['count'] += n
     return same, ''
 
 
@@ -170,40 +171,84 @@ def all_backpacks() -> dict:
     return {uid: items for uid, items in out.items() if items}
 
 
-def set_backpack(openid, items) -> str | None:
-    """面板保存一位玩家的背包:整份覆盖,行序即序号;可以放头衔包与不能使用的自定义物品,已有的认不出的物品原样保留。不合法时返回原因(不写盘)。
-
-    分类 / 颜色已不存在、背包里也没有的头衔包不放行,免得旧页面把改掉的名字写回来。
-    """
-    if not valid_openid(openid):
-        return 'OpenID 应为 32 位字母或数字'
+def _parse_items(items) -> tuple[list, str | None]:
+    """面板提交的物品规整成 ``{kind, value, name, count}``,可以是头衔包、不能使用的自定义物品与奖章、认不出的物品;不合法时返回原因。"""
     if not isinstance(items, list):
-        return '背包格式错误'
+        return [], '背包格式错误'
     if len(items) > ITEMS_MAX:
-        return f'背包最多放 {ITEMS_MAX} 种物品'
+        return [], f'背包最多放 {ITEMS_MAX} 种物品'
     out = []
     for i, it in enumerate(items, 1):
         if not isinstance(it, dict) or not isinstance(it.get('kind'), str) or not it['kind'] or not isinstance(it.get('value', ''), str):
-            return f'第 {i} 个物品格式错误'
+            return [], f'第 {i} 个物品格式错误'
         if it['kind'] in PACK_KINDS and not it.get('value'):
-            return f'第 {i} 个物品格式错误'
+            return [], f'第 {i} 个物品格式错误'
         err = titles._check_text(it.get('name'), '物品名称', NAME_MAX)
         if err:
-            return f'第 {i} 个物品：{err}'
+            return [], f'第 {i} 个物品：{err}'
         if _int(it.get('count'), 1, COUNT_MAX) is None:
-            return f'第 {i} 个物品的数量应为 1–{COUNT_MAX} 的整数'
-        item = {'kind': it['kind'], 'value': '' if it['kind'] == CUSTOM else it.get('value', ''), 'name': it['name'].strip(), 'count': it['count']}
+            return [], f'第 {i} 个物品的数量应为 1–{COUNT_MAX} 的整数'
+        item = {'kind': it['kind'], 'value': '' if it['kind'] in CUSTOM_KINDS else it.get('value', ''), 'name': it['name'].strip(), 'count': it['count']}
         if any(_same(x, item) for x in out):
-            return f'物品「{item["name"]}」重复'
+            return [], f'物品「{item["name"]}」重复'
         out.append(item)
+    return out, None
+
+
+def _gone_pack(items: list, held: list) -> str | None:
+    """分类 / 颜色已不存在、``held`` 里也没有的头衔包不放行,免得旧页面把改掉的名字写回来;返回原因。"""
+    known = {('category', c['name']) for c in titles.categories()} | {('color', c['name']) for c in titles.colors()} | {(x['kind'], x['value']) for x in held}
+    for i, it in enumerate(items, 1):
+        if it['kind'] in PACK_KINDS and (it['kind'], it['value']) not in known:
+            return f'第 {i} 个物品的{titles.PACK_KINDS[it["kind"]]}已改名或删除，请刷新后再编辑'
+    return None
+
+
+def set_backpack(openid, items) -> str | None:
+    """面板保存一位玩家的背包:整份覆盖,行序即序号;已有的认不出的物品原样保留。不合法时返回原因(不写盘)。"""
+    if not valid_openid(openid):
+        return 'OpenID 应为 32 位字母或数字'
+    out, err = _parse_items(items)
+    if err:
+        return err
     with _lock:
-        known = {('category', c['name']) for c in titles.categories()} | {('color', c['name']) for c in titles.colors()}
-        known |= {(x['kind'], x['value']) for x in _bag_unlocked(openid)}
-        for i, it in enumerate(out, 1):
-            if it['kind'] in PACK_KINDS and (it['kind'], it['value']) not in known:
-                return f'第 {i} 个物品的{titles.PACK_KINDS[it["kind"]]}已改名或删除，请刷新后再编辑'
+        err = _gone_pack(out, _bag_unlocked(openid))
+        if err:
+            return err
         _save_bag_unlocked(openid, out)
     return None
+
+
+def give(openids, items) -> tuple[dict | None, str | None]:
+    """面板批量添加:把同样的物品放进多位玩家的背包,同一种的叠加,原本没有胜点与背包的玩家也可以。
+
+    返回 ``({openids, items}, None)``,玩家已去重、物品已规整;不合法或有一位放不下时返回 ``(None, 原因)``,谁的背包都不写。
+    """
+    if not isinstance(openids, list) or not openids:
+        return None, '请至少选择一位玩家'
+    if not all(valid_openid(u) for u in openids):
+        return None, 'OpenID 应为 32 位字母或数字'
+    openids = list(dict.fromkeys(openids))
+    if len(openids) > points.BATCH_MAX:
+        return None, f'一次最多选择 {points.BATCH_MAX} 位玩家'
+    out, err = _parse_items(items)
+    if err or not out:
+        return None, err or '请至少加入一个物品'
+    with _lock:
+        err = _gone_pack(out, [])
+        if err:
+            return None, err
+        data = dict(_backpacks.load())
+        for uid in openids:
+            bag = _clean_items(data.get(uid))
+            for it in out:
+                err = _put(bag, it, it['count'])[1]
+                if err:
+                    why = f'背包已有 {ITEMS_MAX} 种物品，放不下「{it["name"]}」' if err == 'full' else f'「{it["name"]}」加上后超过 {COUNT_MAX} 个'
+                    return None, f'{titles.player_label(uid)} 的{why}'
+            data[uid] = bag
+        _backpacks.save(data)
+    return {'openids': openids, 'items': out}, None
 
 
 # ──────── 跟随改名 ────────────────────────────────────────────────────────

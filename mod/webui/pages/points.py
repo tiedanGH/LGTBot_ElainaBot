@@ -1,11 +1,11 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""「胜点商店」标签 —— 上方商店(商品格子 + 编辑商品弹窗),下方玩家背包(每张卡片写胜点与背包物品,编辑背包弹窗),另有胜点配置与批量调整两个弹窗。
+"""「胜点商店」标签 —— 上方商店(商品格子 + 编辑商品弹窗),下方玩家背包(每张卡片写胜点与背包物品,编辑背包弹窗,可添加还不在列表里的玩家),另有胜点配置、批量调整胜点与批量添加物品三个弹窗。
 
 Python 侧职责:
   · ``TAB_HTML`` / ``TAB_CSS`` / ``TAB_JS`` 从 ``templates/points/`` 加载
   · ``get_data()`` 首屏 payload
-  · ``list`` / ``search`` / ``config`` / ``apply`` / ``products`` / ``backpack`` 六条真路由(``*_handler``);改动类接口都回完整 payload,前端整页重绘
+  · ``list`` / ``search`` / ``config`` / ``apply`` / ``products`` / ``backpack`` / ``give`` 七条真路由(``*_handler``);改动类接口都回完整 payload,前端整页重绘
 
 数据与规则在 ``users.points``(胜点)与 ``users.shop``(商品、背包),这里只做请求解析、审计与组装。
 """
@@ -106,19 +106,20 @@ async def list_handler(request) -> 'web.Response':
 
 
 async def search_handler(request) -> 'web.Response':
-    """``GET /api/ext/lgtbot/points/search?q=`` 按昵称片段找玩家(最多 20 个),或 ``?openid=`` 按 OpenID 查;都带上当前胜点。"""
+    """``GET /api/ext/lgtbot/points/search?q=`` 按昵称片段找玩家(最多 20 个),或 ``?openid=`` 按 OpenID 查;都带上当前胜点与今日第一的次数,``exists`` 表示有胜点或背包物品(在玩家列表里)。"""
     openid = str(request.query.get('openid') or '').strip()
-    pts = points.all_points()
+    pts, counts, bags = points.all_points(), points.today_counts(), shop.all_backpacks()
+    record = lambda uid: {'points': pts.get(uid, 0), 'today': counts.get(uid, 0), 'exists': uid in pts or uid in bags}
     if openid:
         if not titles.valid_openid(openid):
             return _fail('OpenID 应为 32 位字母或数字')
-        return web.json_response({'success': True, 'results': [_player(openid, points=pts.get(openid, 0))]})
+        return web.json_response({'success': True, 'results': [_player(openid, **record(openid))]})
     q = str(request.query.get('q') or '').strip()
     if not q:
         return _fail('请输入玩家昵称或 OpenID')
     if len(q) > 32:
         return _fail('昵称关键词最多 32 个字')
-    return web.json_response({'success': True, 'results': [dict(u, points=pts.get(u['openid'], 0)) for u in userinfo.search_users(q, 20)]})
+    return web.json_response({'success': True, 'results': [dict(u, **record(u['openid'])) for u in userinfo.search_users(q, 20)]})
 
 
 async def config_handler(request) -> 'web.Response':
@@ -181,13 +182,16 @@ async def products_handler(request) -> 'web.Response':
     return web.json_response({'success': True, 'message': '商品已保存' if diff else '商品没有变化', **_payload()})
 
 
+def _item_label(it: dict) -> str:
+    return f'「{it["name"]}」' + (f' ×{it["count"]}' if it['count'] > 1 else '')
+
+
 def _backpack_diff(before: list, after: list) -> str:
     """背包审计详情:新增 / 移除的物品与改了数量的物品。"""
     key = lambda it: (it['kind'], it['value'], it['name'])
     b, a = {key(x): x for x in before}, {key(x): x for x in after}
-    count = lambda it: f'「{it["name"]}」' + (f' ×{it["count"]}' if it['count'] > 1 else '')
-    parts = [_join('新增', [count(x) for k, x in a.items() if k not in b]),
-             _join('移除', [count(x) for k, x in b.items() if k not in a]),
+    parts = [_join('新增', [_item_label(x) for k, x in a.items() if k not in b]),
+             _join('移除', [_item_label(x) for k, x in b.items() if k not in a]),
              _join('改数量', [f'「{x["name"]}」 {b[k]["count"]} → {x["count"]}' for k, x in a.items() if k in b and b[k]['count'] != x['count']])]
     return '；'.join(x for x in parts if x)
 
@@ -214,3 +218,16 @@ async def backpack_handler(request) -> 'web.Response':
         c = changed[0]
         audit.record('points', '调整胜点', f'{titles.player_label(openid)} {c["before"]} → {c["after"]}')
     return web.json_response({'success': True, 'message': '背包已保存' if diff or changed else '背包没有变化', **_payload()})
+
+
+async def give_handler(request) -> 'web.Response':
+    """``POST /api/ext/lgtbot/points/give`` body ``{openids: [...], items: [{kind, value, name, count}]}`` —— 批量添加:把同样的物品放进多位玩家的背包;有一位放不下就都不写。"""
+    body = await _json_body(request)
+    if body is None:
+        return _fail('请求体不是 JSON 对象')
+    res, err = shop.give(body.get('openids'), body.get('items'))
+    if err:
+        return _fail(err)
+    n = len(res['openids'])
+    audit.record('points', '批量添加物品', '、'.join(map(_item_label, res['items'])) + f'，共 {n} 人：' + '、'.join(map(titles.player_label, res['openids'])))
+    return web.json_response({'success': True, 'message': f'已为 {n} 位玩家添加物品', **_payload()})

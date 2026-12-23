@@ -1,5 +1,5 @@
 /* ──── 胜点商店 tab ────
- * 上方商店(商品格子、编辑商品弹窗),下方玩家背包(卡片写胜点与背包物品,编辑背包弹窗;筛选、勾选后加入批量调整),另有胜点配置与批量调整两个弹窗;改动接口都回完整 payload,整页重绘。
+ * 上方商店(商品格子、编辑商品弹窗),下方玩家背包(卡片写胜点与背包物品,编辑背包弹窗;可添加还不在列表里的玩家,筛选、勾选后加入批量调整或批量添加),另有胜点配置、批量调整胜点与批量添加物品三个弹窗;改动接口都回完整 payload,整页重绘。
  * escapeHtml / statusHtml / TOKEN_QS / OPENID_RE / dashConfirm / setBtnBusy 由 main.js 提供。 */
 
 const POINTS_LIST_ROUTE = '__POINTS_LIST_ROUTE__';
@@ -8,6 +8,7 @@ const POINTS_CONFIG_ROUTE = '__POINTS_CONFIG_ROUTE__';
 const POINTS_APPLY_ROUTE = '__POINTS_APPLY_ROUTE__';
 const POINTS_PRODUCTS_ROUTE = '__POINTS_PRODUCTS_ROUTE__';
 const POINTS_BACKPACK_ROUTE = '__POINTS_BACKPACK_ROUTE__';
+const POINTS_GIVE_ROUTE = '__POINTS_GIVE_ROUTE__';
 /* 玩家表一次最多画这么多行,其余靠筛选找 */
 const POINTS_ROWS_SHOWN = 500;
 const POINTS_OPS = {add: '增加', sub: '减少', set: '设为'};
@@ -20,6 +21,7 @@ let pointsConfigEdit = null;
 let pointsBatchOpen = false;
 let pointsBatch = [];
 let pointsFill = {op: 'add', value: ''};
+/* 找玩家框列出的候选 */
 let pointsSearchResults = [];
 
 function pointsUrl(route, query) {
@@ -45,6 +47,11 @@ function pointsShowMsg(id, text, kind) {
 /* 确认弹窗里的玩家:昵称（OpenID） */
 function pointsLabel(p) {
   return (p.name || '昵称未知') + '（' + p.openid + '）';
+}
+
+/* 确认弹窗里每位玩家一行,最多列 15 行 */
+function pointsLines(lines) {
+  return lines.slice(0, 15).join('\n') + (lines.length > 15 ? '\n……共 ' + lines.length + ' 位玩家' : '');
 }
 
 /* pop 为真时只写昵称,点昵称浮出 OpenID(玩家卡片);否则 OpenID 写在昵称下方 */
@@ -83,8 +90,10 @@ function pointsApplyData(d) {
   if (pointsBatchOpen) pointsRenderBatch();
   shopRenderEdit();
   bagRenderEdit();
+  bagRenderGive();
 }
 
+/* 拉最新数据整页重绘,成功返回 true */
 async function pointsRefresh(btn) {
   if (btn) setBtnBusy(btn, '刷新中……');
   try {
@@ -92,8 +101,10 @@ async function pointsRefresh(btn) {
     const data = await r.json();
     if (data.success) pointsApplyData(data);
     else pointsShowMsg('points-msg', data.message || '刷新失败', 'err');
+    return !!data.success;
   } catch (err) {
     pointsShowMsg('points-msg', '刷新失败：' + err.message, 'err');
+    return false;
   } finally {
     if (btn) clearBtnBusy(btn);
   }
@@ -159,9 +170,119 @@ function pointsRenderPlayers() {
   const checkAll = document.querySelector('#tab-points [data-act="check-all"]');
   checkAll.disabled = !shown.length;
   checkAll.checked = shown.length > 0 && shown.every(p => pointsChecked.has(p.openid));
-  const btn = document.querySelector('#tab-points [data-act="batch-checked"]');
-  btn.disabled = !pointsChecked.size;
-  setBtnIcon(btn, '#i-plus', pointsChecked.size ? '加入批量调整（' + pointsChecked.size + '）' : '加入批量调整');
+  for (const [act, label] of [['batch-checked', '加入批量调整'], ['give-checked', '加入批量添加']]) {
+    const btn = document.querySelector('#tab-points [data-act="' + act + '"]');
+    btn.disabled = !pointsChecked.size;
+    setBtnIcon(btn, '#i-plus', pointsChecked.size ? label + '（' + pointsChecked.size + '）' : label);
+  }
+}
+
+// ──── 找玩家:输入 OpenID 直接选中,昵称先列出候选 ────
+
+/* 添加玩家、批量调整、批量添加三处共用,键是 data-finder:提示写在 msg(选中后写在 after),pick 选中一位,full 是人数已满的提示,有 chosen 的可以连续点选、再点取消 */
+const POINTS_FINDERS = {
+  player: {msg: 'points-msg', after: 'bag-edit-msg', pick: bagOpenPlayer},
+  batch: {msg: 'points-batch-msg', pick: u => pointsBatchAddAndShow([u]), full: () => pointsBatch.length >= pointsData.batch_max ? '已达上限，' + pointsLimitMsg('调整') : ''},
+  give: {msg: 'bag-give-msg', pick: bagGivePick, full: () => bagGive.players.length >= pointsData.batch_max ? '已达上限，' + pointsLimitMsg('选择') : '', chosen: u => bagGive.players.some(p => p.openid === u.openid)},
+};
+
+function pointsFinderHtml(key) {
+  return '<div class="points-add-wrap" data-finder="' + key + '">' +
+    '<input class="points-input" type="text" placeholder="玩家昵称或 OpenID" autocomplete="off">' +
+    '<button class="dash-btn dash-btn-small" type="button" data-act="find"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">添加</span></button>' +
+    '<div class="points-add-results" hidden></div></div>';
+}
+
+/* 收起候选;没有展开着的返回 false */
+function pointsHideResults() {
+  const box = document.querySelector('.points-add-results:not([hidden])');
+  if (!box) return false;
+  box.hidden = true;
+  box.innerHTML = '';
+  return true;
+}
+
+/* 把 fixed 定位的候选贴到输入框下沿 */
+function pointsPlaceResults() {
+  const box = document.querySelector('.points-add-results:not([hidden])');
+  if (!box) return;
+  const r = box.parentElement.getBoundingClientRect();
+  box.style.left = r.left + 'px';
+  box.style.top = (r.bottom + 4) + 'px';
+  box.style.width = r.width + 'px';
+  box.style.maxHeight = Math.max(120, Math.min(300, window.innerHeight - r.bottom - 16)) + 'px';
+}
+
+function pointsRenderResults(wrap) {
+  const f = POINTS_FINDERS[wrap.dataset.finder];
+  const box = wrap.querySelector('.points-add-results');
+  box.innerHTML = pointsSearchResults.map((u, i) =>
+    '<button type="button" class="points-add-result' + (f.chosen && f.chosen(u) ? ' chosen' : '') + '" data-idx="' + i + '">' + pointsWho(u) +
+    '<span class="points-who-pts">' + (f.chosen && f.chosen(u) ? '已选' : u.exists ? '胜点 ' + escapeHtml(String(u.points)) : '新玩家') + '</span></button>').join('');
+  box.hidden = false;
+  pointsPlaceResults();
+}
+
+async function pointsFind(wrap) {
+  const f = POINTS_FINDERS[wrap.dataset.finder];
+  const input = wrap.querySelector('input');
+  const btn = wrap.querySelector('[data-act="find"]');
+  const value = input.value.trim();
+  if (btn.disabled) return;
+  pointsHideResults();
+  const full = f.full ? f.full() : '';
+  if (full || !value) {
+    pointsShowMsg(f.msg, full || '请输入玩家昵称或 OpenID', full ? 'warn' : 'err');
+    return;
+  }
+  const byId = OPENID_RE.test(value);
+  setBtnBusy(btn, '查询中……');
+  try {
+    const r = await fetch(pointsUrl(POINTS_SEARCH_ROUTE, (byId ? 'openid=' : 'q=') + encodeURIComponent(value)), {cache: 'no-store'});
+    const d = await r.json();
+    /* 查询时弹窗已关掉 */
+    if (!wrap.isConnected) return;
+    if (!d.success) {
+      pointsShowMsg(f.msg, d.message || '查询失败', 'err');
+    } else if (!d.results.length) {
+      pointsShowMsg(f.msg, '没有找到昵称匹配的玩家', 'err');
+    } else {
+      pointsShowMsg(f.msg, '');
+      pointsSearchResults = d.results;
+      if (!byId) {
+        pointsRenderResults(wrap);
+        return;
+      }
+      const u = d.results[0];
+      input.value = '';
+      if (!f.chosen || !f.chosen(u)) await f.pick(u);
+      if (!u.name && !u.exists) pointsShowMsg(f.after || f.msg, '用户数据库里不存在此 OpenID，请确认是否正确', 'warn');
+    }
+  } catch (err) {
+    pointsShowMsg(f.msg, '请求失败：' + err.message, 'err');
+  } finally {
+    clearBtnBusy(btn);
+  }
+}
+
+async function pointsOnFinderClick(ev) {
+  const wrap = ev.target.closest('.points-add-wrap');
+  if (!wrap) return;
+  const item = ev.target.closest('.points-add-result');
+  if (!item) {
+    if (ev.target.closest('[data-act="find"]')) await pointsFind(wrap);
+    return;
+  }
+  const f = POINTS_FINDERS[wrap.dataset.finder];
+  const u = pointsSearchResults[+item.dataset.idx];
+  if (f.chosen) {
+    f.pick(u);
+    pointsRenderResults(wrap);
+  } else {
+    pointsHideResults();
+    wrap.querySelector('input').value = '';
+    await f.pick(u);
+  }
 }
 
 // ──── 胜点配置弹窗 ────
@@ -267,25 +388,29 @@ function pointsOnConfigClick(ev) {
 
 // ──── 批量调整弹窗 ────
 
-function pointsBatchLimitMsg() {
-  return '一次最多调整 ' + pointsData.batch_max + ' 位玩家';
+function pointsLimitMsg(verb) {
+  return '一次最多' + verb + ' ' + pointsData.batch_max + ' 位玩家';
 }
 
-/* 加入批量调整,已在里面的跳过;返回超出一次上限、没能加入的玩家 */
-function pointsBatchAdd(players) {
+/* 往批量调整 / 批量添加里加玩家,已在里面的跳过,extra 是每行另带的字段;返回超出一次上限、没能加入的玩家 */
+function pointsJoin(list, players, extra) {
   const rest = [];
   for (const p of players) {
-    if (pointsBatch.some(r => r.openid === p.openid)) continue;
-    if (pointsBatch.length >= pointsData.batch_max) rest.push(p);
-    else pointsBatch.push({openid: p.openid, name: p.name || '', avatar: p.avatar || '', points: p.points || 0, op: 'add', value: ''});
+    if (list.some(r => r.openid === p.openid)) continue;
+    if (list.length >= pointsData.batch_max) rest.push(p);
+    else list.push(Object.assign({openid: p.openid, name: p.name || '', avatar: p.avatar || ''}, extra ? extra(p) : {}));
   }
   return rest;
+}
+
+function pointsBatchAdd(players) {
+  return pointsJoin(pointsBatch, players, p => ({points: p.points || 0, op: 'add', value: ''}));
 }
 
 function pointsBatchAddAndShow(players) {
   const rest = pointsBatchAdd(players);
   pointsRenderBatch();
-  if (rest.length) pointsShowMsg('points-batch-msg', pointsBatchLimitMsg(), 'warn');
+  if (rest.length) pointsShowMsg('points-batch-msg', pointsLimitMsg('调整'), 'warn');
 }
 
 /* 这一行调整后的胜点;数值没填或不是非负整数时返回 null */
@@ -317,7 +442,6 @@ async function pointsCloseBatch() {
   pointsBatchOpen = false;
   pointsBatch = [];
   pointsFill = {op: 'add', value: ''};
-  pointsSearchResults = [];
   pointsRenderBatch();
 }
 
@@ -343,11 +467,7 @@ function pointsRenderBatch() {
   box.innerHTML = pointsModalHead('批量调整胜点' + (pointsBatch.length ? '（' + pointsBatch.length + '）' : ''), 'batch-cancel') +
     '<div class="points-modal-body">' +
       '<p class="points-hint">为多位玩家分别增加、减少或设定胜点：在玩家列表勾选后加入，或按昵称 / OpenID 添加；执行前会再确认一次。</p>' +
-      '<div class="points-toolbar"><div class="points-add-wrap">' +
-        '<input id="points-add-q" class="points-input" type="text" placeholder="玩家昵称或 OpenID" autocomplete="off">' +
-        '<button class="dash-btn dash-btn-small" type="button" data-act="batch-add"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">添加</span></button>' +
-        '<div id="points-add-results" class="points-add-results" hidden></div>' +
-      '</div>' +
+      '<div class="points-toolbar">' + pointsFinderHtml('batch') +
       '<span class="points-fill">统一操作' + pointsOpsSelect(pointsFill.op, 'data-fill="op"') +
         '<input class="pcfg-input points-value" type="number" min="0" step="1" data-fill="value" value="' + escapeHtml(pointsFill.value) + '">' +
         '<button class="dash-btn dash-btn-small" type="button" data-act="batch-fill"><span class="btn-label">应用全部</span></button></span>' +
@@ -377,66 +497,6 @@ function pointsOnBatchInput(ev) {
   tr.querySelector('[data-after]').innerHTML = pointsAfterHtml(r);
 }
 
-function pointsHideResults() {
-  const box = document.getElementById('points-add-results');
-  if (!box) return;
-  box.hidden = true;
-  box.innerHTML = '';
-}
-
-/* 把 fixed 定位的候选贴到添加框下沿 */
-function pointsPlaceResults() {
-  const box = document.getElementById('points-add-results');
-  const wrap = document.querySelector('#points-batch .points-add-wrap');
-  if (!box || box.hidden || !wrap) return;
-  const r = wrap.getBoundingClientRect();
-  box.style.left = r.left + 'px';
-  box.style.top = (r.bottom + 4) + 'px';
-  box.style.width = r.width + 'px';
-  box.style.maxHeight = Math.max(120, Math.min(300, window.innerHeight - r.bottom - 16)) + 'px';
-}
-
-/* 添加玩家:OpenID 直接加入,昵称先列出候选 */
-async function pointsBatchSearch(btn) {
-  const input = document.getElementById('points-add-q');
-  const value = (input.value || '').trim();
-  pointsHideResults();
-  if (pointsBatch.length >= pointsData.batch_max) {
-    pointsShowMsg('points-batch-msg', '已达上限，' + pointsBatchLimitMsg(), 'warn');
-    return;
-  }
-  if (!value) {
-    pointsShowMsg('points-batch-msg', '请输入玩家昵称或 OpenID', 'err');
-    return;
-  }
-  const byId = OPENID_RE.test(value);
-  setBtnBusy(btn, '查询中……');
-  try {
-    const r = await fetch(pointsUrl(POINTS_SEARCH_ROUTE, (byId ? 'openid=' : 'q=') + encodeURIComponent(value)), {cache: 'no-store'});
-    const d = await r.json();
-    if (!d.success) {
-      pointsShowMsg('points-batch-msg', d.message || '查询失败', 'err');
-    } else if (!d.results.length) {
-      pointsShowMsg('points-batch-msg', '没有找到昵称匹配的玩家', 'err');
-    } else if (byId) {
-      pointsBatchAddAndShow(d.results);
-    } else {
-      pointsShowMsg('points-batch-msg', '');
-      pointsSearchResults = d.results;
-      const box = document.getElementById('points-add-results');
-      box.innerHTML = pointsSearchResults.map((u, i) =>
-        '<button type="button" class="points-add-result" data-idx="' + i + '">' + pointsWho(u) +
-        '<span class="points-who-pts">胜点 ' + escapeHtml(String(u.points || 0)) + '</span></button>').join('');
-      box.hidden = false;
-      pointsPlaceResults();
-    }
-  } catch (err) {
-    pointsShowMsg('points-batch-msg', '请求失败：' + err.message, 'err');
-  } finally {
-    clearBtnBusy(btn);
-  }
-}
-
 async function pointsBatchApply(btn) {
   const rows = [];
   for (let i = 0; i < pointsBatch.length; i++) {
@@ -453,8 +513,7 @@ async function pointsBatchApply(btn) {
     rows.push({openid: r.openid, op: r.op, value: Number(r.value)});
   }
   const lines = pointsBatch.map(r => pointsLabel(r) + '：' + r.points + ' → ' + pointsBatchAfter(r));
-  const shown = lines.slice(0, 15).join('\n') + (lines.length > 15 ? '\n……共 ' + lines.length + ' 位玩家' : '');
-  if (!await dashConfirm('确认执行批量调整？\n\n' + shown, {level: 'warn', okText: '执行'})) return;
+  if (!await dashConfirm('确认执行批量调整？\n\n' + pointsLines(lines), {level: 'warn', okText: '执行'})) return;
   await pointsSubmit(rows, btn, 'points-batch-msg', () => {
     pointsBatch = [];
     pointsBatchOpen = false;
@@ -464,20 +523,11 @@ async function pointsBatchApply(btn) {
 }
 
 async function pointsOnBatchClick(ev) {
-  const result = ev.target.closest('.points-add-result');
-  if (result) {
-    const u = pointsSearchResults[+result.dataset.idx];
-    pointsBatchAddAndShow(u ? [u] : []);
-    return;
-  }
-  if (!ev.target.closest('.points-add-wrap')) pointsHideResults();
   const el = ev.target.closest('[data-act]');
   if (!el || el.disabled) return;
   const act = el.dataset.act;
   if (act === 'batch-cancel') {
     await pointsCloseBatch();
-  } else if (act === 'batch-add') {
-    await pointsBatchSearch(el);
   } else if (act === 'batch-remove') {
     pointsBatch.splice(+el.closest('tr[data-idx]').dataset.idx, 1);
     pointsRenderBatch();
@@ -495,6 +545,8 @@ async function pointsOnBatchClick(ev) {
 // ──── 商品图标:几何与机器人图片里的一致(users/shop_image.py) ────
 
 const SHOP_KINDS = {category: '分类头衔包', color: '颜色头衔包'};
+/* 面板发的自定义物品,图案不同,都不能使用 */
+const SHOP_CUSTOMS = {custom: '自定义物品', medal: '自定义奖章'};
 /* 头衔包此刻的类型(后端 shop.describe 附上的 flavor),随头衔库与限定库实时变化 */
 const SHOP_FLAVORS = {long: '长期头衔包', event: '活动头衔包', limited: '限定头衔包', color: '颜色头衔包'};
 /* 分类包三张卡片的颜色:前、左后、右后,取头衔颜色的默认值(从左到右:长期紫蓝粉、活动蓝粉红、限定黄红橙) */
@@ -550,7 +602,21 @@ function shopCard(x, y, w, h, fill, marks, angle, shadow) {
   return s + marks.map(m => shopQmark(...m)).join('') + '</g>';
 }
 
-/* 分类包三张散开的卡片,颜色包一张该颜色的卡片,自定义与认不出的物品画灰色问号方块;颜色先规整成 #rrggbb,数据里的颜色不原样拼进 SVG */
+/* 自定义奖章:白边的金色花边圆章,牌面一颗五角星,下面两条开叉的红飘带;几何与机器人图片一致(shop_image._medal) */
+const SHOP_MEDAL = (() => {
+  const at = (r, deg, cy) => (50 + r * Math.cos(deg * Math.PI / 180)).toFixed(2) + ' ' + (cy + r * Math.sin(deg * Math.PI / 180)).toFixed(2);
+  /* 花边:12 段半径 r 的圆弧首尾相接,圆心都离中心 d */
+  const petals = (d, r) => {
+    const t = Math.PI / 12, joint = d * Math.cos(t) + Math.sqrt(r * r - (d * Math.sin(t)) ** 2);
+    return 'M' + at(joint, -15, 41) + Array.from({length: 12}, (_, i) => 'A' + r + ' ' + r + ' 0 0 1 ' + at(joint, 30 * i + 15, 41)).join('') + 'Z';
+  };
+  const star = 'M' + Array.from({length: 10}, (_, i) => at(i % 2 ? 4.5 : 10.6, 36 * i - 90, 41.6)).join('L') + 'Z';
+  return '<path d="M35.5 49L52 54.5L43.5 85L36.5 77.5L27 79.5Z" fill="#C0392B"/><path d="M64.5 49L48 54.5L56.5 85L63.5 77.5L73 79.5Z" fill="#E74C3C"/>' +
+    '<circle cx="53" cy="44" r="25" fill="#000000" fill-opacity="0.18"/><path d="' + petals(20, 7.7) + '" fill="#FFFFFF"/><path d="' + petals(19.2, 5.8) + '" fill="#F5B301"/>' +
+    '<circle cx="50" cy="41" r="14.7" fill="#E89C00" stroke="#FFFFFF" stroke-width="1.6"/><path d="' + star + '" fill="#FFFFFF"/>';
+})();
+
+/* 分类包三张散开的卡片,颜色包一张该颜色的卡片,自定义奖章画奖章,自定义与认不出的物品画灰色问号方块;颜色先规整成 #rrggbb,数据里的颜色不原样拼进 SVG */
 function shopIconSvg(item, size) {
   const flavor = item.flavor !== undefined ? item.flavor : shopFlavor(item);
   let s = '<svg class="shop-icon" viewBox="0 0 100 100" width="' + size + '" height="' + size + '" aria-hidden="true">';
@@ -564,6 +630,8 @@ function shopIconSvg(item, size) {
     const c = shopMix(((pointsData && pointsData.colors) || {})[item.value] || '#808080', '#000000', 0);
     const mark = shopOn(c);
     s += shopCard(27, 14, 46, 68, c, [[49, 49, 40, -12, mark], [64, 23, 12, 18, shopMix(c, mark, 0.6)]], 0, true);
+  } else if (item.kind === 'medal') {
+    s += SHOP_MEDAL;
   } else {
     s += '<rect x="22" y="22" width="62" height="62" rx="15" fill="#000000" fill-opacity="0.18"/>' +
       '<rect x="19" y="19" width="62" height="62" rx="15" fill="#9CA3AF" stroke="#FFFFFF" stroke-width="3"/>' + shopQmark(50, 50, 40, 0, '#FFFFFF');
@@ -733,9 +801,9 @@ function shopOnEditInput(ev) {
   shopRenderEdit();
 }
 
-// ──── 编辑背包弹窗:胜点、物品数量与排序,添加商店里的商品或自定义物品 ────
+// ──── 编辑背包弹窗:胜点、物品数量与排序,添加商店里的商品、自定义物品或自定义奖章 ────
 
-/* 背包草稿 {openid, name, avatar, today, points, items: [{kind, value, name, count}], pick, custom, addCount, dirty, msg};数值存输入框原文;null 为关闭 */
+/* 背包草稿 {openid, name, avatar, today, isNew, points, items: [{kind, value, name, count}], pick, custom, addCount, dirty, msg};数值存输入框原文,isNew 是还不在列表里的玩家;null 为关闭 */
 let bagEdit = null;
 
 function bagChip(it) {
@@ -743,12 +811,78 @@ function bagChip(it) {
     '<span class="bag-chip-name">' + escapeHtml(it.name) + '</span>' + (it.count > 1 ? '<span class="bag-chip-n">×' + escapeHtml(String(it.count)) + '</span>' : '') + '</span>';
 }
 
-function bagOpenEdit(openid) {
-  const p = pointsData.players.find(x => x.openid === openid);
-  if (!p) return;
-  bagEdit = {openid, name: p.name, avatar: p.avatar, today: p.today, points: String(p.points), items: (p.items || []).map(it => Object.assign({}, it, {count: String(it.count)})),
-             pick: (pointsData.products || []).length ? '0' : 'custom', custom: '', addCount: '1', dirty: false, msg: null};
+/* 放入物品一栏的草稿:默认选第一件商品 */
+function bagAddDraft() {
+  return {pick: (pointsData.products || []).length ? '0' : 'custom', custom: '', addCount: '1'};
+}
+
+/* 一行物品:图标、名称(自定义的可改)、类型、数量与移除;grip 为真时行首带排序把手 */
+function bagItemRow(it, i, grip) {
+  return '<div class="sort-row bag-edit-row" data-row="' + i + '">' + (grip ? sortGrip() : '') + shopIconSvg(it, 30) +
+    (SHOP_CUSTOMS[it.kind]
+      ? '<input class="pcfg-input bag-edit-name" type="text" data-field="name" maxlength="' + escapeHtml(String(pointsData.shop_max.name)) + '" value="' + escapeHtml(it.name) + '" autocomplete="off">'
+      : '<span class="bag-edit-name">' + escapeHtml(it.name) + '</span>') +
+    '<span class="bag-edit-kind">' + escapeHtml(shopStateLabel(it)) + '</span>' +
+    '<span class="bag-edit-count">×<input class="pcfg-input" type="number" min="1" step="1" data-field="count" value="' + escapeHtml(it.count) + '"></span>' +
+    '<button class="dash-btn dash-btn-small shop-row-del" type="button" data-act="bag-del" title="移除"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg></button></div>';
+}
+
+/* 放入物品一栏:选商店里的商品、自定义物品或自定义奖章,填数量 */
+function bagAddBar(e, label) {
+  const picks = (pointsData.products || []).map((p, i) => '<option value="' + i + '"' + (e.pick === String(i) ? ' selected' : '') + '>' + escapeHtml(p.name) + '</option>').join('') +
+    Object.entries(SHOP_CUSTOMS).map(([k, label]) => '<option value="' + k + '"' + (e.pick === k ? ' selected' : '') + '>' + label + '（不可使用）</option>').join('');
+  return '<div class="bag-add"><select class="pcfg-input" data-field="pick">' + picks + '</select>' +
+    (SHOP_CUSTOMS[e.pick] ? '<input class="pcfg-input bag-add-name" type="text" data-field="custom" maxlength="' + escapeHtml(String(pointsData.shop_max.name)) + '" placeholder="' + (e.pick === 'medal' ? '奖章' : '物品') + '名称" value="' + escapeHtml(e.custom) + '" autocomplete="off">' : '') +
+    '<span class="bag-edit-count">×<input class="pcfg-input" type="number" min="1" step="1" data-field="addCount" value="' + escapeHtml(e.addCount) + '"></span>' +
+    '<button class="dash-btn dash-btn-small" type="button" data-act="bag-add"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">' + label + '</span></button></div>';
+}
+
+/* 放进草稿:同一种物品(类型、范围、名称都一样)加数量,否则排到最后;放不了时返回原因 */
+function bagAddItem(e) {
+  const max = pointsData.shop_max;
+  const n = e.addCount.trim();
+  if (!/^\d+$/.test(n) || Number(n) < 1) return '数量应为正整数';
+  let item;
+  if (SHOP_CUSTOMS[e.pick]) {
+    if (!e.custom.trim()) return '请填写' + (e.pick === 'medal' ? '奖章' : '物品') + '名称';
+    item = {kind: e.pick, value: '', name: e.custom.trim(), flavor: '', usable: false};
+  } else {
+    const p = (pointsData.products || [])[+e.pick];
+    if (!p) return '请重新选择要放入的物品';
+    item = {kind: p.kind, value: p.value, name: p.name, flavor: p.flavor, usable: p.usable};
+  }
+  const same = e.items.find(it => it.kind === item.kind && it.value === item.value && it.name === item.name);
+  if (!same && e.items.length >= max.items) return '背包最多放 ' + max.items + ' 种物品';
+  if ((same ? Number(same.count) || 0 : 0) + Number(n) > max.count) return '每种物品最多 ' + max.count + ' 个';
+  if (same) same.count = String((Number(same.count) || 0) + Number(n));
+  else e.items.push(Object.assign(item, {count: n}));
+  e.custom = '';
+  return '';
+}
+
+/* 草稿里的物品整理成提交的格式;有一项不合法时返回原因 */
+function bagCollect(items) {
+  const max = pointsData.shop_max.count;
+  const out = [];
+  for (const [i, it] of items.entries()) {
+    if (!/^\d+$/.test(it.count.trim()) || Number(it.count) < 1 || Number(it.count) > max) return '第 ' + (i + 1) + ' 个物品的数量应为 1–' + max + ' 的整数';
+    if (!it.name.trim()) return '第 ' + (i + 1) + ' 个物品还没有名称';
+    out.push({kind: it.kind, value: it.value || '', name: it.name.trim(), count: Number(it.count)});
+  }
+  return out;
+}
+
+function bagOpenEdit(p, isNew) {
+  bagEdit = Object.assign({openid: p.openid, name: p.name, avatar: p.avatar, today: p.today, isNew: !!isNew, points: String(p.points),
+                           items: p.items.map(it => Object.assign({}, it, {count: String(it.count)})), dirty: false, msg: null}, bagAddDraft());
   bagRenderEdit();
+}
+
+/* 添加玩家:已有胜点或背包物品的先刷新再打开,免得拿旧数据盖掉;其余从 0 胜点、空背包开始 */
+async function bagOpenPlayer(u) {
+  if (u.exists && !await pointsRefresh()) return;
+  const p = pointsData.players.find(x => x.openid === u.openid);
+  bagOpenEdit(p || Object.assign({}, u, {points: 0, items: []}), !p);
 }
 
 async function bagCloseEdit() {
@@ -766,27 +900,15 @@ function bagRenderEdit() {
     box.innerHTML = '';
     return;
   }
-  const max = pointsData.shop_max || {};
-  const rows = e.items.map((it, i) => '<div class="sort-row bag-edit-row" data-row="' + i + '">' + sortGrip() + shopIconSvg(it, 30) +
-    (it.kind === 'custom'
-      ? '<input class="pcfg-input bag-edit-name" type="text" data-field="name" maxlength="' + escapeHtml(String(max.name || 12)) + '" value="' + escapeHtml(it.name) + '" autocomplete="off">'
-      : '<span class="bag-edit-name">' + escapeHtml(it.name) + '</span>') +
-    '<span class="bag-edit-kind">' + escapeHtml(shopStateLabel(it)) + '</span>' +
-    '<span class="bag-edit-count">×<input class="pcfg-input" type="number" min="1" step="1" data-field="count" value="' + escapeHtml(it.count) + '"></span>' +
-    '<button class="dash-btn dash-btn-small shop-row-del" type="button" data-act="bag-del" title="移除"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg></button></div>').join('');
-  const picks = (pointsData.products || []).map((p, i) => '<option value="' + i + '"' + (e.pick === String(i) ? ' selected' : '') + '>' + escapeHtml(p.name) + '</option>').join('') +
-    '<option value="custom"' + (e.pick === 'custom' ? ' selected' : '') + '>自定义物品（不可使用）</option>';
+  const rows = e.items.map((it, i) => bagItemRow(it, i, true)).join('');
   const msg = e.msg || ['', 'info'];
   renderKeepScroll(box, pointsModalHead('编辑背包', 'bag-cancel') +
     '<div class="points-modal-body">' +
       '<div class="bag-edit-who">' + pointsWho(e) + '<span class="bag-edit-points">胜点<input class="pcfg-input points-value" type="number" min="0" step="1" data-field="points" value="' + escapeHtml(e.points) + '"></span>' +
         '<span class="points-today">今日第一 ' + escapeHtml(String(e.today || 0)) + ' 次</span></div>' +
-      '<p class="points-hint">拖动左侧把手排序，序号即使用时的序号；头衔包有可获得的头衔时才能使用，自定义物品不能使用</p>' +
+      '<p class="points-hint">拖动左侧把手排序，序号即使用时的序号；头衔包有可获得的头衔时才能使用，自定义物品与奖章不能使用</p>' +
       (rows ? '<div class="sort-list">' + rows + '</div>' : '<div class="points-empty">背包是空的</div>') +
-      '<div class="bag-add"><select class="pcfg-input" data-field="pick">' + picks + '</select>' +
-        (e.pick === 'custom' ? '<input class="pcfg-input bag-add-name" type="text" data-field="custom" maxlength="' + escapeHtml(String(max.name || 12)) + '" placeholder="物品名称" value="' + escapeHtml(e.custom) + '" autocomplete="off">' : '') +
-        '<span class="bag-edit-count">×<input class="pcfg-input" type="number" min="1" step="1" data-field="addCount" value="' + escapeHtml(e.addCount) + '"></span>' +
-        '<button class="dash-btn dash-btn-small" type="button" data-act="bag-add"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">放入背包</span></button></div>' +
+      bagAddBar(e, '放入背包') +
     '</div>' +
     '<div class="points-modal-foot">' +
       '<span id="bag-edit-msg" class="points-msg dash-msg-' + msg[1] + '">' + statusHtml(msg[0], msg[1]) + '</span>' +
@@ -800,60 +922,20 @@ function bagEditMsg(text, kind) {
   pointsShowMsg('bag-edit-msg', text, kind);
 }
 
-/* 放进背包:同一种物品(类型、范围、名称都一样)加数量,否则排到最后 */
-function bagAdd() {
-  const e = bagEdit;
-  const n = e.addCount.trim();
-  if (!/^\d+$/.test(n) || Number(n) < 1) {
-    bagEditMsg('数量应为正整数', 'err');
-    return;
-  }
-  let item;
-  if (e.pick === 'custom') {
-    if (!e.custom.trim()) {
-      bagEditMsg('请填写物品名称', 'err');
-      return;
-    }
-    item = {kind: 'custom', value: '', name: e.custom.trim(), flavor: '', usable: false};
-  } else {
-    const p = (pointsData.products || [])[+e.pick];
-    if (!p) return;
-    item = {kind: p.kind, value: p.value, name: p.name, flavor: p.flavor, usable: p.usable};
-  }
-  const max = pointsData.shop_max || {};
-  const same = e.items.find(it => it.kind === item.kind && it.value === item.value && it.name === item.name);
-  if (!same && e.items.length >= (max.items || 100)) {
-    bagEditMsg('背包最多放 ' + (max.items || 100) + ' 种物品', 'err');
-    return;
-  }
-  if ((same ? Number(same.count) || 0 : 0) + Number(n) > (max.count || 99)) {
-    bagEditMsg('每种物品最多 ' + (max.count || 99) + ' 个', 'err');
-    return;
-  }
-  if (same) same.count = String((Number(same.count) || 0) + Number(n));
-  else e.items.push(Object.assign(item, {count: n}));
-  e.custom = '';
-  e.dirty = true;
-  bagRenderEdit();
-}
-
 async function bagSaveEdit(btn) {
   const e = bagEdit;
   if (!/^\d+$/.test(e.points.trim())) {
     bagEditMsg('胜点应为不小于 0 的整数', 'err');
     return;
   }
-  const items = [];
-  for (const [i, it] of e.items.entries()) {
-    if (!/^\d+$/.test(it.count.trim()) || Number(it.count) < 1 || Number(it.count) > ((pointsData.shop_max || {}).count || 99)) {
-      bagEditMsg('第 ' + (i + 1) + ' 个物品的数量应为 1–' + ((pointsData.shop_max || {}).count || 99) + ' 的整数', 'err');
-      return;
-    }
-    if (!it.name.trim()) {
-      bagEditMsg('第 ' + (i + 1) + ' 个物品还没有名称', 'err');
-      return;
-    }
-    items.push({kind: it.kind, value: it.value || '', name: it.name.trim(), count: Number(it.count)});
+  const items = bagCollect(e.items);
+  if (typeof items === 'string') {
+    bagEditMsg(items, 'err');
+    return;
+  }
+  if (e.isNew && !items.length && !Number(e.points)) {
+    bagEditMsg('请放入物品或填写胜点', 'err');
+    return;
   }
   setBtnBusy(btn, '保存中……');
   try {
@@ -877,7 +959,14 @@ async function bagOnEditClick(ev) {
   const e = bagEdit;
   if (!el || el.disabled || !e) return;
   if (el.dataset.act === 'bag-add') {
-    bagAdd();
+    const err = bagAddItem(e);
+    if (err) {
+      bagEditMsg(err, 'err');
+      return;
+    }
+    e.dirty = true;
+    e.msg = null;
+    bagRenderEdit();
   } else if (el.dataset.act === 'bag-del') {
     e.items.splice(+el.closest('.sort-row').dataset.row, 1);
     e.dirty = true;
@@ -889,7 +978,7 @@ async function bagOnEditClick(ev) {
   }
 }
 
-/* 输入只改草稿;换了要放入的物品才重绘(自定义物品要多一个名称框) */
+/* 输入只改草稿;换了要放入的物品才重绘(自定义的要多一个名称框) */
 function bagOnEditInput(ev) {
   const e = bagEdit;
   const t = ev.target;
@@ -907,6 +996,159 @@ function bagOnEditInput(ev) {
   } else {
     e[f] = t.value;
     if (f === 'points') e.dirty = true;
+  }
+}
+
+// ──── 批量添加弹窗:同样的物品放进多位玩家的背包 ────
+
+/* 批量添加草稿 {players: [{openid, name, avatar}], items: [{kind, value, name, count}], pick, custom, addCount};null 为关闭 */
+let bagGive = null;
+
+function bagOpenGive() {
+  bagGive = Object.assign({players: [], items: []}, bagAddDraft());
+  bagRenderGive();
+}
+
+async function bagCloseGive() {
+  if (bagGive && (bagGive.players.length || bagGive.items.length) &&
+      !await dashConfirm('批量添加还没有执行，确定放弃？', {level: 'warn', okText: '放弃'})) return;
+  bagGive = null;
+  bagRenderGive();
+}
+
+/* 物品与玩家两块各自重绘,另一块的输入框不丢焦点 */
+function bagRenderGive() {
+  const backdrop = document.getElementById('bag-give-backdrop');
+  const box = document.getElementById('bag-give');
+  backdrop.hidden = !bagGive;
+  if (!bagGive) {
+    box.innerHTML = '';
+    return;
+  }
+  box.innerHTML = pointsModalHead('批量添加物品', 'give-cancel') +
+    '<div class="points-modal-body">' +
+      '<p class="points-hint">把同样的物品放进每位所选玩家的背包，同一种叠加数量；还不在列表里的玩家也可以添加，胜点为 0</p>' +
+      '<div class="bag-give-sec"><div class="bag-give-label">物品</div><div class="bag-give-items"></div></div>' +
+      '<div class="bag-give-sec"><div class="bag-give-label">玩家<span class="bag-give-count"></span></div>' +
+        '<div class="points-toolbar">' + pointsFinderHtml('give') + '</div><div class="bag-give-players"></div></div>' +
+    '</div>' +
+    '<div class="points-modal-foot">' +
+      '<span id="bag-give-msg" class="points-msg"></span>' +
+      '<button class="dash-btn dash-btn-small" type="button" data-act="give-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消</span></button>' +
+      '<button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="give-apply"><svg class="ui-icon btn-icon"><use href="#i-check"/></svg><span class="btn-label">执行添加</span></button>' +
+    '</div>';
+  bagRenderGiveItems();
+  bagRenderGivePlayers();
+}
+
+function bagRenderGiveItems() {
+  const g = bagGive;
+  document.querySelector('#bag-give .bag-give-items').innerHTML =
+    (g.items.length ? '<div class="sort-list">' + g.items.map((it, i) => bagItemRow(it, i)).join('') + '</div>' : '') + bagAddBar(g, '加入物品');
+}
+
+/* 每位所选玩家的状态:还不在列表里的是 new,背包放不下要添加的物品的是 full(同后端:种类与每种数量的上限) */
+function bagGiveStates() {
+  const max = pointsData.shop_max;
+  const bags = new Map(pointsData.players.map(p => [p.openid, p.items]));
+  return bagGive.players.map(p => {
+    const bag = bags.get(p.openid);
+    if (!bag) return 'new';
+    const held = bagGive.items.map(it => bag.find(x => x.kind === it.kind && x.value === it.value && x.name === it.name.trim()));
+    const over = bagGive.items.some((it, i) => (held[i] ? held[i].count : 0) + (Number(it.count) || 0) > max.count);
+    return over || bag.length + held.filter(x => !x).length > max.items ? 'full' : '';
+  });
+}
+
+/* 所选玩家排成胶囊,标出新玩家与放不下的 */
+function bagRenderGivePlayers() {
+  const g = bagGive;
+  const states = bagGiveStates();
+  const tags = {new: '新玩家', full: '放不下'};
+  document.querySelector('#bag-give .bag-give-players').innerHTML = g.players.length
+    ? g.players.map((p, i) => '<span class="bag-give-player ' + states[i] + '" title="' + escapeHtml(p.openid) + '">' +
+        (p.avatar ? '<img class="points-avatar" src="' + escapeHtml(p.avatar) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<span class="points-avatar"></span>') +
+        '<span class="points-name' + (p.name ? '' : ' unknown') + '">' + escapeHtml(p.name || '昵称未知') + '</span>' +
+        (states[i] ? '<span class="bag-give-tag">' + tags[states[i]] + '</span>' : '') +
+        '<button type="button" class="bag-give-remove" data-act="give-remove" data-idx="' + i + '" title="移除"><svg class="ui-icon"><use href="#i-x"/></svg></button></span>').join('')
+    : '<p class="points-hint">还没有选择玩家：在玩家列表勾选后加入，或按昵称 / OpenID 添加，昵称搜到的可以连续点选</p>';
+  const n = states.filter(s => s === 'full').length;
+  document.querySelector('#bag-give .bag-give-count').textContent = g.players.length ? '已选 ' + g.players.length + ' 人' + (n ? '，其中 ' + n + ' 人放不下' : '') : '';
+}
+
+/* 候选里点一下选中,再点一次取消 */
+function bagGivePick(u) {
+  const i = bagGive.players.findIndex(p => p.openid === u.openid);
+  if (i >= 0) bagGive.players.splice(i, 1);
+  else if (pointsJoin(bagGive.players, [u]).length) pointsShowMsg('bag-give-msg', pointsLimitMsg('选择'), 'warn');
+  bagRenderGivePlayers();
+}
+
+async function bagGiveApply(btn) {
+  const g = bagGive;
+  const items = bagCollect(g.items);
+  const n = bagGiveStates().filter(s => s === 'full').length;
+  const err = typeof items === 'string' ? items : !items.length ? '还没有加入物品，请先点「加入物品」' : !g.players.length ? '请至少选择一位玩家' : n ? '有 ' + n + ' 人的背包放不下，请移除他们或减少数量' : '';
+  if (err) {
+    pointsShowMsg('bag-give-msg', err, 'err');
+    return;
+  }
+  const what = items.map(it => '「' + it.name + '」×' + it.count).join('、');
+  if (!await dashConfirm('确认把以下物品放进 ' + g.players.length + ' 位玩家的背包？\n\n' + what + '\n\n' + pointsLines(g.players.map(pointsLabel)), {level: 'warn', okText: '添加'})) return;
+  setBtnBusy(btn, '添加中……');
+  try {
+    const data = await pointsPost(POINTS_GIVE_ROUTE, {openids: g.players.map(p => p.openid), items});
+    if (!data.success) {
+      pointsShowMsg('bag-give-msg', data.message || '添加失败', 'err');
+      return;
+    }
+    bagGive = null;
+    pointsApplyData(data);
+    pointsShowMsg('points-msg', data.message, 'ok');
+  } catch (e) {
+    pointsShowMsg('bag-give-msg', '请求失败：' + e.message, 'err');
+  } finally {
+    clearBtnBusy(btn);
+  }
+}
+
+async function bagOnGiveClick(ev) {
+  const el = ev.target.closest('[data-act]');
+  const g = bagGive;
+  if (!el || el.disabled || !g) return;
+  const act = el.dataset.act;
+  if (act === 'bag-add') {
+    const err = bagAddItem(g);
+    pointsShowMsg('bag-give-msg', err, 'err');
+    if (err) return;
+    bagRenderGiveItems();
+    bagRenderGivePlayers();
+  } else if (act === 'bag-del') {
+    g.items.splice(+el.closest('.sort-row').dataset.row, 1);
+    bagRenderGiveItems();
+    bagRenderGivePlayers();
+  } else if (act === 'give-remove') {
+    g.players.splice(+el.dataset.idx, 1);
+    bagRenderGivePlayers();
+  } else if (act === 'give-cancel') {
+    await bagCloseGive();
+  } else if (act === 'give-apply') {
+    await bagGiveApply(el);
+  }
+}
+
+/* 改物品的数量或名称后重算谁放不下;换了要加入的物品才重绘物品一栏(自定义的要多一个名称框) */
+function bagOnGiveInput(ev) {
+  const g = bagGive;
+  const f = ev.target.dataset.field;
+  if (!g || !f) return;
+  const row = ev.target.closest('.sort-row');
+  if (row) {
+    g.items[+row.dataset.row][f] = ev.target.value;
+    bagRenderGivePlayers();
+  } else {
+    g[f] = ev.target.value;
+    if (f === 'pick' && ev.type === 'change') bagRenderGiveItems();
   }
 }
 
@@ -932,16 +1174,20 @@ async function pointsOnListClick(ev) {
     pointsShownPlayers().slice(0, POINTS_ROWS_SHOWN).forEach(p => (el.checked ? pointsChecked.add(p.openid) : pointsChecked.delete(p.openid)));
     pointsRenderPlayers();
   } else if (act === 'bag-edit') {
-    bagOpenEdit(el.dataset.id);
-  } else if (act === 'batch-checked') {
+    const p = pointsData.players.find(x => x.openid === el.dataset.id);
+    if (p) bagOpenEdit(p);
+  } else if (act === 'batch-checked' || act === 'give-checked') {
     const picked = pointsData.players.filter(p => pointsChecked.has(p.openid));
-    pointsBatchOpen = true;
-    const rest = pointsBatchAdd(picked);
+    const give = act === 'give-checked';
+    if (give) bagOpenGive();
+    else pointsBatchOpen = true;
+    const rest = give ? pointsJoin(bagGive.players, picked) : pointsBatchAdd(picked);
     /* 超出上限没能加入的继续勾着,执行完这一批再加入 */
     pointsChecked = new Set(rest.map(p => p.openid));
     pointsRenderPlayers();
-    pointsRenderBatch();
-    if (rest.length) pointsShowMsg('points-batch-msg', pointsBatchLimitMsg() + '，' + rest.length + ' 位未加入，仍在列表中勾选', 'warn');
+    if (give) bagRenderGivePlayers();
+    else pointsRenderBatch();
+    if (rest.length) pointsShowMsg(give ? 'bag-give-msg' : 'points-batch-msg', pointsLimitMsg(give ? '选择' : '调整') + '，' + rest.length + ' 位未加入，仍在列表中勾选', 'warn');
   }
 }
 
@@ -955,12 +1201,25 @@ document.addEventListener('DOMContentLoaded', () => {
     return;
   }
   document.getElementById('points-bag-section').addEventListener('click', pointsOnListClick);
-  /* 捕获阶段注册,别处 stopPropagation 也挡不住收起;点昵称或气泡本身不收,方便选中复制 */
+  box.addEventListener('click', pointsOnFinderClick);
+  box.addEventListener('keydown', ev => {
+    const wrap = ev.key === 'Enter' && ev.target.tagName === 'INPUT' ? ev.target.closest('.points-add-wrap') : null;
+    if (!wrap) return;
+    ev.preventDefault();
+    pointsFind(wrap);
+  });
+  /* 捕获阶段注册,别处 stopPropagation 也挡不住收起;点昵称或气泡本身不收,方便选中复制;点找玩家框以外的地方收起候选 */
   const pop = document.getElementById('points-pop');
   document.addEventListener('click', ev => {
     if (!ev.target.closest('.points-name-pop, #points-pop')) pop.hidden = true;
+    if (!ev.target.closest('.points-add-wrap')) pointsHideResults();
   }, true);
-  window.addEventListener('scroll', () => { pop.hidden = true; }, true);
+  /* 滚动事件不冒泡,在捕获阶段接住页面与弹窗里的滚动;候选自己滚动时不用重新定位 */
+  window.addEventListener('scroll', ev => {
+    pop.hidden = true;
+    if (!(ev.target instanceof Element && ev.target.classList.contains('points-add-results'))) pointsPlaceResults();
+  }, true);
+  window.addEventListener('resize', pointsPlaceResults);
   document.getElementById('points-filter').addEventListener('input', pointsRenderPlayers);
   document.getElementById('shop-edit-open').addEventListener('click', shopOpenEdit);
   const shopBox = document.getElementById('shop-edit');
@@ -983,6 +1242,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('points-config-open').addEventListener('click', pointsOpenConfig);
   document.getElementById('points-batch-open').addEventListener('click', pointsOpenBatch);
+  document.getElementById('bag-give-open').addEventListener('click', bagOpenGive);
 
   const config = document.getElementById('points-config');
   config.addEventListener('click', pointsOnConfigClick);
@@ -991,16 +1251,11 @@ document.addEventListener('DOMContentLoaded', () => {
   batch.addEventListener('click', pointsOnBatchClick);
   batch.addEventListener('input', pointsOnBatchInput);
   batch.addEventListener('change', pointsOnBatchInput);
-  batch.addEventListener('keydown', ev => {
-    if (ev.key === 'Enter' && ev.target.id === 'points-add-q') {
-      ev.preventDefault();
-      pointsBatchSearch(batch.querySelector('[data-act="batch-add"]'));
-    }
-  });
-  /* 滚动事件不冒泡,在捕获阶段接住弹窗里的滚动 */
-  batch.addEventListener('scroll', ev => { if (ev.target !== document.getElementById('points-add-results')) pointsPlaceResults(); }, true);
-  window.addEventListener('resize', pointsPlaceResults);
-  for (const [id, close] of [['points-config-backdrop', pointsCloseConfig], ['points-batch-backdrop', pointsCloseBatch], ['shop-edit-backdrop', shopCloseEdit], ['bag-edit-backdrop', bagCloseEdit]]) {
+  const give = document.getElementById('bag-give');
+  give.addEventListener('click', bagOnGiveClick);
+  give.addEventListener('input', bagOnGiveInput);
+  give.addEventListener('change', bagOnGiveInput);
+  for (const [id, close] of [['points-config-backdrop', pointsCloseConfig], ['points-batch-backdrop', pointsCloseBatch], ['shop-edit-backdrop', shopCloseEdit], ['bag-edit-backdrop', bagCloseEdit], ['bag-give-backdrop', bagCloseGive]]) {
     const backdrop = document.getElementById(id);
     backdrop.addEventListener('mousedown', ev => {
       if (ev.target === backdrop) close();
@@ -1008,14 +1263,13 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   /* Esc 先收起候选,再关弹窗;公共确认框开着时归它处理。捕获阶段注册:main.js 的冒泡监听会先把确认框关掉,晚了就判断不出来 */
   document.addEventListener('keydown', ev => {
-    if (ev.key === 'Escape') pop.hidden = true;
-    if (ev.key !== 'Escape' || (!pointsConfigEdit && !pointsBatchOpen && !shopEdit && !bagEdit)) return;
-    if (!document.getElementById('dash-modal-backdrop').classList.contains('hidden')) return;
-    const results = document.getElementById('points-add-results');
-    if (results && !results.hidden) pointsHideResults();
-    else if (shopEdit) shopCloseEdit();
+    if (ev.key !== 'Escape') return;
+    pop.hidden = true;
+    if (!document.getElementById('dash-modal-backdrop').classList.contains('hidden') || pointsHideResults()) return;
+    if (shopEdit) shopCloseEdit();
     else if (bagEdit) bagCloseEdit();
+    else if (bagGive) bagCloseGive();
     else if (pointsConfigEdit) pointsCloseConfig();
-    else pointsCloseBatch();
+    else if (pointsBatchOpen) pointsCloseBatch();
   }, true);
 });

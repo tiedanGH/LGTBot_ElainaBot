@@ -7,6 +7,8 @@
   · 购买:按序号或名称买,胜点不够不扣、不放;买到的放进背包,同一种叠加数量
   · 使用:头衔包按范围开出头衔并扣掉一个,不重复模式下已集齐也照样开出重复的;不能使用、没有可获得的头衔都不扣;分类包只开该分类,颜色包只开该颜色,都开不出限定头衔
   · 胜利获得的头衔包:与买到的同一种就叠加,没获得或今日次数用完时背包不变,放不下时标 full
+  · 自定义奖章:和自定义物品一样不能使用,同名也各算一种;背包图里画成花边奖章,自定义与认不出的物品画问号
+  · 批量添加:同样的物品放进多位玩家的背包,同一种叠加,没有胜点与背包的玩家也可以;有一位放不下或物品不合法时谁的都不写
   · 上限:商店最多 100 件商品;背包最多 100 种物品,每种最多 99 个,买不下时不扣胜点;读到超过 99 个的按 99 算
   · 限定包:只有限定头衔的分类是限定包,只开这个分类的限定头衔;分类里加了库内头衔立刻变成活动包;类型与能否使用都实时判断
   · 改名:颜色 / 分类改名后商品与背包里的头衔包一起换,默认名称跟着换、自己起的不变;背包里成了同一种的合并数量,商品会重名时保留原名称;改名前打开的页面写不回旧名
@@ -231,6 +233,52 @@ def test_pages_opened_before_a_rename_cannot_put_the_old_name_back():
     assert shop.set_backpack(U1, [_item(value='赛季')]) is None and shop.backpack(U1) == [_item(value='赛季')]
 
 
+def test_custom_medals_are_unusable_and_kept_apart_from_items():
+    """★ 自定义奖章和自定义物品一样不能使用、不扣数量,只和同名的奖章叠加,和同名的物品各算一种。"""
+    medal, item = {'kind': 'medal', 'value': '', 'name': '冠军', 'count': 2}, {'kind': 'custom', 'value': '', 'name': '冠军', 'count': 1}
+    assert shop.set_backpack(U1, [dict(medal, value='ignored'), item]) is None
+    assert shop.give([U1, U2], [dict(medal, count=1)])[1] is None
+    assert shop.backpack(U1) == [dict(medal, count=3), item] and shop.backpack(U2) == [dict(medal, count=1)]
+    assert shop.describe(medal) == dict(medal, flavor='', usable=False)
+    assert shop.use(U1, '1')[1] == 'unusable' and shop.backpack(U1)[0]['count'] == 3
+
+
+def test_give_puts_the_same_items_in_every_backpack():
+    """★ 批量添加:每位玩家都放进同样的物品,同一种叠加、其余排到最后,重复选的玩家只算一次;没有胜点与背包的玩家照样放进去;谁的胜点都不变。"""
+    badge = {'kind': 'custom', 'value': '', 'name': '徽章', 'count': 1}
+    key = {'kind': 'custom', 'value': '', 'name': '钥匙', 'count': 4}
+    assert shop.set_backpack(U1, [_item(count=3), badge]) is None
+    _give(U1, 7)
+    assert shop.give([U1, U2, U1], [_item(count=2), dict(key, name=' 钥匙 ')]) == ({'openids': [U1, U2], 'items': [_item(count=2), key]}, None)
+    assert shop.backpack(U1) == [_item(count=5), badge, key] and shop.backpack(U2) == [_item(count=2), key]
+    assert points.all_points() == {U1: 7}
+
+
+def test_give_writes_nothing_when_anyone_has_no_room(monkeypatch):
+    """★ 有一位放不下就谁的都不写,并说明是谁、哪个物品;刚好放满可以,种类已满时已有的那种照样能叠加。"""
+    monkeypatch.setattr(titles.userinfo, 'get_name', lambda uid: {U1: '铁蛋'}.get(uid, ''))
+    full, new = [{'kind': 'custom', 'value': '', 'name': f'物品{i}', 'count': 1} for i in range(100)], 'A' * 32
+    assert shop.set_backpack(U1, [_item(count=97)]) is None and shop.set_backpack(U2, full) is None
+    before = shop.all_backpacks()
+    assert shop.give([new, U1], [_item(count=3)]) == (None, f'铁蛋 ({U1}) 的「长期头衔包」加上后超过 99 个')
+    assert shop.give([new, U2], [_item()]) == (None, f'{U2} 的背包已有 100 种物品，放不下「长期头衔包」')
+    assert shop.all_backpacks() == before
+    assert shop.give([new, U1], [_item(count=2)])[1] is None and shop.backpack(U1) == [_item(count=99)] and shop.backpack(new) == [_item(count=2)]
+    assert shop.give([U2], [dict(full[0], count=98)])[1] is None and shop.backpack(U2)[0]['count'] == 99
+
+
+def test_give_refuses_bad_players_items_and_gone_packs():
+    many = [f'{i:032X}' for i in range(201)]
+    for openids, items, err in (('x', [_item()], '请至少选择一位玩家'), ([], [_item()], '请至少选择一位玩家'), (['bad'], [_item()], 'OpenID 应为 32 位字母或数字'), ([[U1]], [_item()], 'OpenID 应为 32 位字母或数字'),
+                                (many, [_item()], '一次最多选择 200 位玩家'), ([U1], [], '请至少加入一个物品'), ([U1], None, '背包格式错误'), ([U1], [_item(count=100)], '第 1 个物品的数量应为 1–99 的整数')):
+        assert shop.give(openids, items) == (None, err)
+    assert shop.all_backpacks() == {}
+    shop._backpacks.save({U1: [_item(value='赛季')]})                              # 分类已经不在的,背包里原本有也不能再添加
+    assert shop.give([U1], [_item(), _item(value='赛季')]) == (None, '第 2 个物品的分类已改名或删除，请刷新后再编辑')
+    assert shop.all_backpacks() == {U1: [_item(value='赛季')]}
+    assert shop.give(many[:200] + many[:1], [_item()])[1] is None and len(shop.all_backpacks()) == 201
+
+
 def test_set_backpack_validates_and_keeps_unknown_items_unusable():
     for items, err in (('x', '背包格式错误'), ([{'kind': 'category', 'value': '', 'name': 'X', 'count': 1}], '第 1 个物品格式错误'),
                        ([{'kind': 'custom', 'name': '', 'count': 1}], '第 1 个物品：物品名称不能为空'), ([{'kind': 'custom', 'name': 'X', 'count': 0}], '第 1 个物品的数量应为 1–99 的整数'),
@@ -387,3 +435,15 @@ def test_shop_and_backpack_images_grow_by_rows_of_four():
     items = [{'kind': 'mystery', 'value': '', 'name': '神秘物品', 'count': 3}, {'kind': 'color', 'value': '紫', 'name': '紫色头衔包', 'count': 1}]
     assert size(shop_image.render_backpack('', 0, 0, [shop.describe(it) for it in items], colors)) == (w4, h4 - shop_image.CELL_H + shop_image.BAG_CELL_H)
     assert [shop_image._tag(shop.describe(it)) for it in items + [{'kind': 'color', 'value': '蓝', 'name': '蓝色头衔包', 'count': 1}]] == ['不可使用', '无法使用', '']
+
+
+def test_medals_are_drawn_as_medals_instead_of_question_marks():
+    """★ 自定义奖章画成带红飘带的金色花边奖章,自定义与认不出的物品仍是同一个灰色问号方块,都标不可使用。"""
+    pytest.importorskip('PIL')
+    from plugins.LGTBot_ElainaBot.mod.users import shop_image
+    items = [shop.describe({'kind': k, 'value': '', 'name': '冠军', 'count': 1}) for k in ('custom', 'medal', 'mystery')]
+    square, medal, unknown = (shop_image.icon(it, {}, 100) for it in items)
+    assert unknown.tobytes() == square.tobytes() != medal.tobytes()
+    near = lambda p, rgb: max(abs(a - b) for a, b in zip(medal.getpixel(p), (*rgb, 255))) <= 3          # 缩小时有取整误差
+    assert near((38, 70), (192, 57, 43)) and near((62, 70), (231, 76, 60)) and near((70, 41), (245, 179, 1)) and near((61, 42), (232, 156, 0)) and near((50, 41), (255, 255, 255))      # 两条飘带、花边、牌面、五角星
+    assert [shop_image._tag(it) for it in items] == ['不可使用'] * 3

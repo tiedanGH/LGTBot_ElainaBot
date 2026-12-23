@@ -12,13 +12,14 @@
     <div id="shop-products" class="shop-products"></div>
   </section>
 
-  <!-- ──── 玩家背包:每张卡片写胜点与背包物品;标题右侧放胜点配置与批量调整,勾选的玩家可一键加入批量调整 ──── -->
+  <!-- ──── 玩家背包:每张卡片写胜点与背包物品;标题右侧放胜点配置、批量调整胜点与批量添加物品,勾选的玩家可一键加入后两者;还不在列表里的用右侧的「添加玩家」打开编辑背包 ──── -->
   <section id="points-bag-section" class="dash-section">
     <div class="dash-section-header">
       <div class="points-head-left">
         <h2 class="dash-section-title"><svg class="ui-icon title-icon"><use href="#i-users"/></svg><span>玩家背包</span><span id="points-player-count" class="title-count" title="有胜点或背包物品的玩家">0</span></h2>
         <button id="points-config-open" class="dash-btn dash-btn-small points-config-open" type="button"><svg class="ui-icon btn-icon"><use href="#i-sparkle"/></svg><span class="btn-label">胜点配置</span></button>
-        <button id="points-batch-open" class="dash-btn dash-btn-small" type="button"><svg class="ui-icon btn-icon"><use href="#i-list"/></svg><span class="btn-label">批量调整</span></button>
+        <button id="points-batch-open" class="dash-btn dash-btn-small" type="button"><svg class="ui-icon btn-icon"><use href="#i-list"/></svg><span class="btn-label">批量调整胜点</span></button>
+        <button id="bag-give-open" class="dash-btn dash-btn-small" type="button"><svg class="ui-icon btn-icon"><use href="#i-gift"/></svg><span class="btn-label">批量添加物品</span></button>
         <span id="points-config-summary" class="points-summary"></span>
       </div>
       <div class="points-head-actions">
@@ -33,6 +34,12 @@
       </div>
       <label class="points-check-all"><input type="checkbox" data-act="check-all" disabled><span>全选</span></label>
       <button class="dash-btn dash-btn-small" type="button" data-act="batch-checked" disabled><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">加入批量调整</span></button>
+      <button class="dash-btn dash-btn-small" type="button" data-act="give-checked" disabled><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">加入批量添加</span></button>
+      <div class="points-add-wrap" data-finder="player">
+        <input class="points-input" type="text" placeholder="输入昵称或 OpenID 添加玩家" autocomplete="off">
+        <button class="dash-btn dash-btn-small dash-btn-primary" type="button" data-act="find"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">添加玩家</span></button>
+        <div class="points-add-results" hidden></div>
+      </div>
     </div>
     <div id="points-players"></div>
   </section>
@@ -55,6 +62,11 @@
   <!-- 编辑背包弹窗:内容由 points.js 渲染 -->
   <div id="bag-edit-backdrop" class="points-modal-backdrop" hidden>
     <div id="bag-edit" class="points-modal bag-edit-modal" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- 批量添加弹窗:内容由 points.js 渲染 -->
+  <div id="bag-give-backdrop" class="points-modal-backdrop" hidden>
+    <div id="bag-give" class="points-modal bag-edit-modal" role="dialog" aria-modal="true"></div>
   </div>
 
   <!-- 点昵称浮出的 OpenID 气泡 -->

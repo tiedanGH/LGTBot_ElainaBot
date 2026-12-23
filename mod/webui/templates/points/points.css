@@ -3,7 +3,7 @@
 .points-msg:empty { display: none; }
 .points-head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
-/* 标题栏:标题与持有人数 + 胜点配置 / 批量调整按钮 + 配置摘要 */
+/* 标题栏:标题与持有人数 + 胜点配置 / 批量调整胜点 / 批量添加物品按钮 + 配置摘要 */
 .points-head-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .points-config-open { padding: 4px 12px; border: 2px solid var(--accent); color: var(--accent); }
 .points-config-open:hover:not(:disabled) {
@@ -27,6 +27,9 @@
 .points-add-wrap { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: 1 1 360px; min-width: 240px; }
 .points-add-wrap .points-input { flex: 1 1 auto; }
 .points-add-wrap .dash-btn { flex: 0 0 auto; white-space: nowrap; }
+/* 列表上方的添加玩家靠右,同头衔系统 */
+.points-add-wrap[data-finder="player"] { flex: 0 1 340px; margin-left: auto; }
+.points-add-wrap[data-finder="player"] .points-input { font-family: 'Consolas', 'Menlo', monospace; }
 .points-add-results[hidden] { display: none; }
 /* fixed 定位浮在弹窗上方,不被弹窗滚动区裁切 */
 .points-add-results {
@@ -40,6 +43,7 @@
   background: transparent; border: none; cursor: pointer; text-align: left; font-family: inherit; color: var(--text);
 }
 .points-add-result:hover { background: var(--hover); }
+.points-add-result.chosen { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .points-add-result .points-avatar { width: 28px; height: 28px; }
 .points-add-result .points-name { font-size: 13px; }
 .points-add-result .points-who-pts {
@@ -189,6 +193,32 @@
 .bag-add select { flex: 0 1 200px; }
 .bag-add-name { flex: 1 1 140px; min-width: 0; }
 
+/* ── 批量添加弹窗:上方物品,下方玩家排成胶囊,虚线隔开 ── */
+.bag-give-sec, .bag-give-items { display: flex; flex-direction: column; gap: 8px; }
+.bag-give-sec + .bag-give-sec { padding-top: 12px; border-top: 1px dashed var(--border); }
+.bag-give-label { display: flex; align-items: center; gap: 12px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.bag-give-count { font-weight: 400; color: var(--text-faint); }
+.bag-give-items .bag-edit-row { padding-left: 8px; }
+.bag-give-items .bag-add { padding-top: 0; border-top: none; }
+.bag-give-players { display: flex; flex-wrap: wrap; gap: 6px; }
+.bag-give-player {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 2px 2px 2px 3px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); font-size: 12px;
+}
+.bag-give-player .points-avatar { width: 22px; height: 22px; }
+.bag-give-player .points-name { max-width: 160px; }
+.bag-give-tag { flex: 0 0 auto; font-size: 11px; color: var(--text-faint); }
+/* 背包放不下所选物品的玩家 */
+.bag-give-player.full { border-color: color-mix(in srgb, var(--img) 45%, var(--border)); }
+.bag-give-player.full .bag-give-tag { color: var(--img); }
+.bag-give-remove {
+  flex: 0 0 auto; width: 22px; height: 22px; border-radius: 50%; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: none; color: var(--text-muted);
+}
+.bag-give-remove:hover { background: var(--hover); color: var(--text); }
+.bag-give-remove .ui-icon { width: 13px; height: 13px; }
+
 @media (max-width: 600px) {
   /* 编辑商品:名称占满第一行,类型、范围与价格换到第二行;编辑背包同理 */
   .shop-edit-row, .bag-edit-row { flex-wrap: wrap; row-gap: 4px; }
@@ -196,12 +226,13 @@
   .shop-edit-row .sort-grip, .bag-edit-row .sort-grip, .shop-edit-row .shop-icon, .bag-edit-row .shop-icon { order: -2; }
   .shop-edit-kind, .shop-edit-value { flex: 1 1 90px; }
   .bag-chips { padding-left: 0; }
-  /* 标题区:配置摘要另起一行,刷新放在它右侧 */
+  /* 标题区:刷新跟在批量添加物品后面,配置摘要另起一行 */
   .points .dash-section-header { justify-content: flex-start; }
   .points-head-left, .points-head-actions { display: contents; }
-  .points-summary { order: 1; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .points-head-actions [data-act="refresh"] { order: 1; }
+  .points-summary { order: 1; flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   #points-msg { order: 2; flex-basis: 100%; }
+  /* 筛选与添加玩家各占一行 */
+  .points-search-wrap, .points-add-wrap[data-finder="player"] { flex: 1 1 100%; }
   /* 统一操作一行放下:数值框占剩余宽度,应用全部留在右侧 */
   .points-fill { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr) max-content; flex: 1 1 100%; min-width: 0; white-space: nowrap; }
   .points-fill .points-value { width: auto; min-width: 0; }
