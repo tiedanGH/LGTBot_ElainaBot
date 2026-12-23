@@ -11,7 +11,7 @@
   · ``sets.json``:``[{"name": 名称, "kind": "set" | "series", "titles": [头衔名, ...]}, ...]``,套装 / 系列,成员都是库内头衔且同色同分类
   · ``draw.json``:获取配置,头衔获取(开关、每日次数、是否可重复、获取概率、活动头衔概率、各颜色概率)、``pack`` 头衔包获取(开关、每日次数、获取概率、哪一种头衔包)与共用的开放群聊及其注释;``draw_counts.json`` 记当天每人已获取头衔与头衔包的次数
 
-名字都唯一并直接按名引用(头衔库、限定库与套装 / 系列之间也不重复):颜色 / 分类改名连同两个库、玩家头衔与获取配置一起换名,还有头衔在用的不能删除;两个库里改名、改颜色分类同步到持有者。
+名字都唯一并直接按名引用(头衔库、限定库与套装 / 系列之间也不重复):颜色 / 分类改名连同两个库、玩家头衔与获取配置一起换名,还有头衔在用的不能删除;「长期」分类始终都在,数据里没有时补在最前,不能改名和删除;两个库里改名、改颜色分类同步到持有者。
 玩家头衔与头衔库同名即库内头衔,与限定库同名即限定头衔,颜色分类都跟随所在的库;限定头衔不会通过胜利直接获得,只在持有者的头衔列表里出现。
 排序一律先分类、再颜色;序号按展示顺序(限定在前、库内在后)计。展示时用 KaTeX 行内上色。
 套装按整套持有:持有全部成员就算持有这套,套数取成员里最小的数量;系列的成员各自持有。
@@ -113,7 +113,7 @@ _draw_counts = _JsonFile(os.path.join(_DIR, 'draw_counts.json'), dict)
 _lock = threading.Lock()
 
 SET_KINDS = {'set': '套装', 'series': '系列'}
-# 这个分类的头衔组成长期池,其余分类都是活动池
+# 这个分类的头衔组成长期池,其余分类都是活动池;按名字认,所以不能改名和删除
 LONG_CATEGORY = '长期'
 DRAW_DEFAULTS = {
     'enabled': True,
@@ -201,7 +201,7 @@ def _sorter(colors: list[dict], categories: list[dict]):
 # ──────── 颜色与分类 ──────────────────────────────────────────────────────
 
 def _presets_unlocked(kind: str) -> list[dict]:
-    """读到的预设规整成合法形状(丢掉坏项与重名);一个可用的都没有时退回默认。"""
+    """读到的预设规整成合法形状(丢掉坏项与重名);一个可用的都没有时退回默认,分类里没有「长期」时补在最前。"""
     cfg = _KINDS[kind]
     out, names = [], set()
     for p in globals()[cfg['file']].load():
@@ -217,7 +217,10 @@ def _presets_unlocked(kind: str) -> list[dict]:
                 continue
         names.add(item['name'])
         out.append(item)
-    return out or [dict(p) for p in cfg['defaults']]
+    out = out or [dict(p) for p in cfg['defaults']]
+    if kind == 'category' and all(p['name'] != LONG_CATEGORY for p in out):
+        out.insert(0, {'name': LONG_CATEGORY})
+    return out
 
 
 def colors() -> list[dict]:
@@ -314,6 +317,8 @@ def _set_presets(kind: str, rows) -> str | None:
                 renames[orig] = item['name']
             names.add(item['name'])
             out.append(item)
+        if kind == 'category' and (LONG_CATEGORY not in names or any((o == LONG_CATEGORY) != (n == LONG_CATEGORY) for o, n in renames.items())):
+            return f'分类「{LONG_CATEGORY}」不能改名或删除'
         # 被删掉的名字若又被新行用上,头衔就挂到新的那项上,不算失去颜色 / 分类
         for name, n in _usage_unlocked(kind).items():
             if name in current and renames.get(name, name) not in names:
@@ -338,7 +343,7 @@ def set_colors(rows) -> str | None:
 
 
 def set_categories(rows) -> str | None:
-    """面板保存:整份覆盖分类表,规则同 ``set_colors``。"""
+    """面板保存:整份覆盖分类表,规则同 ``set_colors``;「长期」不能改名和删除,可以调整先后。"""
     return _set_presets('category', rows)
 
 

@@ -159,10 +159,13 @@ async def test_color_and_category_handlers_save_audit_and_refuse_deleting_used_o
     assert resp.status == 400 and '在用' in _body(resp)['message']
 
     body = _body(await pt.categories_handler(_Req({'categories': _rows(titles.categories()) + [{'name': '活动'}]})))
-    assert body['success'] and body['categories'] == [{'name': '长期'}, {'name': '活动'}]
+    assert body['success'] and body['categories'] == [{'name': '长期'}, {'name': '活动'}] and body['long_category'] == '长期'
     assert audits[-1] == ('title', '编辑头衔分类', '新增 「活动」')
+    n = len(audits)
     resp = await pt.categories_handler(_Req({'categories': [{'name': '活动', 'orig': '活动'}]}))
-    assert resp.status == 400 and '在用' in _body(resp)['message']
+    assert resp.status == 400 and _body(resp)['message'] == '分类「长期」不能改名或删除' and len(audits) == n
+    body = _body(await pt.categories_handler(_Req({'categories': _rows(titles.categories())[::-1]})))
+    assert body['categories'] == [{'name': '活动'}, {'name': '长期'}] and audits[-1] == ('title', '编辑头衔分类', '调整排序')
 
 
 async def test_renaming_colours_and_categories_carries_the_shop_and_backpacks_along(pt):
@@ -173,7 +176,7 @@ async def test_renaming_colours_and_categories_carries_the_shop_and_backpacks_al
     assert shop.set_backpack(U1, [{'kind': 'category', 'value': '活动', 'name': '活动头衔包', 'count': 2}, {'kind': 'color', 'value': '蓝', 'name': '蓝色头衔包', 'count': 1}]) is None
     seen = lambda: ([(p['value'], p['name']) for p in shop.products()], [(x['value'], x['name'], x['count']) for x in shop.backpack(U1)])
     before = seen()
-    assert (await pt.categories_handler(_Req({'categories': [{'orig': '活动', 'name': '圣诞节'}]}))).status == 400 and seen() == before      # 长期还有头衔在用
+    assert (await pt.categories_handler(_Req({'categories': [{'orig': '活动', 'name': '圣诞节'}]}))).status == 400 and seen() == before      # 少了「长期」
     assert (await pt.categories_handler(_Req({'categories': [{'orig': '长期', 'name': '长期'}, {'orig': '活动', 'name': ' 圣诞节 '}, {'name': '活动'}]}))).status == 200
     assert (await pt.colors_handler(_Req({'colors': [dict(r, name='天蓝') if r['name'] == '蓝' else r for r in _rows(titles.colors())]}))).status == 200
     assert seen() == ([('圣诞节', '圣诞节头衔包'), ('天蓝', '天蓝色头衔包')], [('圣诞节', '圣诞节头衔包', 2), ('天蓝', '天蓝色头衔包', 1)])

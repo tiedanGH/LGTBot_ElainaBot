@@ -188,20 +188,22 @@ def test_limited_only_category_is_a_limited_pack_until_it_gets_library_titles(mo
 def test_packs_follow_category_and_colour_renames():
     """★ 分类 / 颜色改名后商品与每位玩家背包里的头衔包一起换,照样能用、买到的照样叠加;默认名称跟着换,自己起的名称不变;互换名字不串;自定义物品与不相关的不动。"""
     assert titles.set_draw_config(titles.draw_config()) is None
-    assert shop.set_products([_p('category', '活动', 50), _p('category', '活动', 60, '节日礼包'), _p('color', '蓝', 80), _p()]) is None
+    assert titles.set_categories([{'name': '长期'}, {'name': '活动'}, {'name': '赛季'}]) is None
+    assert titles.set_library(titles.library() + [_t('S', '红', '赛季')]) is None
+    assert shop.set_products([_p('category', '活动', 50), _p('category', '活动', 60, '节日礼包'), _p('color', '蓝', 80), _p('category', '赛季')]) is None
     badge = {'kind': 'custom', 'value': '', 'name': '活动头衔包', 'count': 1}
     assert shop.set_backpack(U1, [_item(value='活动', count=2), _item(value='活动', name='节日礼包'), badge, _item('color', '蓝')]) is None
-    assert shop.set_backpack(U2, [_item(), _item('color', '蓝', '蓝蓝礼包', 3)]) is None
+    assert shop.set_backpack(U2, [_item(value='赛季'), _item('color', '蓝', '蓝蓝礼包', 3)]) is None
     _rename('category', 活动='圣诞节')
     _rename('color', 蓝='天蓝')
-    assert shop.products() == [_p('category', '圣诞节', 50, '圣诞节头衔包'), _p('category', '圣诞节', 60, '节日礼包'), _p('color', '天蓝', 80, '天蓝色头衔包'), _p(name='长期头衔包')]
+    assert shop.products() == [_p('category', '圣诞节', 50, '圣诞节头衔包'), _p('category', '圣诞节', 60, '节日礼包'), _p('color', '天蓝', 80, '天蓝色头衔包'), _p('category', '赛季', name='赛季头衔包')]
     assert shop.backpack(U1) == [_item(value='圣诞节', count=2), _item(value='圣诞节', name='节日礼包'), badge, _item('color', '天蓝')]
-    assert shop.backpack(U2) == [_item(), _item('color', '天蓝', '蓝蓝礼包', 3)]
+    assert shop.backpack(U2) == [_item(value='赛季'), _item('color', '天蓝', '蓝蓝礼包', 3)]
     assert all(shop.describe(x)['usable'] for x in shop.products() + shop.backpack(U2))
     _give(U1, 50)
     assert shop.buy(U1, '圣诞节头衔包')[0]['count'] == 3 and shop.use(U1, '圣诞节头衔包')[1] == ''
-    _rename('category', 圣诞节='长期', 长期='圣诞节')
-    assert [(p['value'], p['name']) for p in shop.products()] == [('长期', '长期头衔包'), ('长期', '节日礼包'), ('天蓝', '天蓝色头衔包'), ('圣诞节', '圣诞节头衔包')]
+    _rename('category', 圣诞节='赛季', 赛季='圣诞节')
+    assert [(p['value'], p['name']) for p in shop.products()] == [('赛季', '赛季头衔包'), ('赛季', '节日礼包'), ('天蓝', '天蓝色头衔包'), ('圣诞节', '圣诞节头衔包')]
     assert shop.backpack(U2)[0] == _item(value='圣诞节')
 
 

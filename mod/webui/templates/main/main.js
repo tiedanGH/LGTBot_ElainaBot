@@ -218,11 +218,10 @@ function sortableRows(box, scrollSel, onDone) {
     row.classList.add('dragging');
     const place = () => {
       const next = [...list.children].find(r => r !== row && y < r.getBoundingClientRect().top + r.offsetHeight / 2);
-      if (next) {
-        if (row.nextElementSibling !== next) list.insertBefore(row, next);
-      } else if (list.lastElementChild !== row) {
-        list.appendChild(row);
-      }
+      if (next ? row.nextElementSibling === next : list.lastElementChild === row) return;
+      list.insertBefore(row, next || null);
+      /* 挪动节点会丢掉指针捕获,不重新捕获的话拖得快时收不到后面的移动与松手 */
+      grip.setPointerCapture(ev.pointerId);
     };
     let raf = 0;
     const tick = () => {

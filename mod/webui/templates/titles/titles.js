@@ -352,12 +352,14 @@ function titlesRenderPresetEditor() {
   const rows = e.rows.map((r, i) => {
     const hex = P.hex ? titlesNormHex(r.hex) : '';
     const used = r.orig ? (usage[r.orig] || 0) : 0;
-    const lock = used ? ' disabled title="被 ' + used + ' 个头衔使用，先给这些头衔换一个' + P.label + '"'
+    const fixed = e.kind === 'category' && r.orig === titlesData.long_category;
+    const lock = fixed ? ' disabled title="「' + escapeHtml(r.orig) + '」不能删除"'
+                      : used ? ' disabled title="被 ' + used + ' 个头衔使用，先给这些头衔换一个' + P.label + '"'
                       : e.rows.length <= 1 ? ' disabled title="至少保留一个' + P.label + '"' : ' title="删除"';
     return '<div class="sort-row titles-level-row" data-row="' + i + '">' + sortGrip() +
       (P.hex ? '<input type="color" class="titles-level-pick" value="' + (hex || '#808080').toLowerCase() + '" title="选择颜色">' : '') +
       '<input type="text" class="titles-level-name" maxlength="' + escapeHtml(titlesData.preset_name_max) + '" placeholder="' + P.label + '名称" autocomplete="off" spellcheck="false"' +
-        ' value="' + escapeHtml(r.name) + '"' + (hex ? ' style="color:' + hex + '"' : '') + '>' +
+        ' value="' + escapeHtml(r.name) + '"' + (hex ? ' style="color:' + hex + '"' : '') + (fixed ? ' disabled title="「' + escapeHtml(r.orig) + '」不能改名"' : '') + '>' +
       (P.hex ? '<input type="text" class="titles-level-hexinput" maxlength="7" placeholder="#RRGGBB" autocomplete="off" spellcheck="false" value="' + escapeHtml(r.hex) + '">' : '') +
       '<span class="titles-level-usage">' + (r.orig ? (used ? used + ' 个头衔' : '未使用') : '新增') + '</span>' +
       '<button class="dash-btn dash-btn-small titles-row-del" type="button" data-act="preset-del"' + lock + '><svg class="ui-icon btn-icon"><use href="#i-x"/></svg></button>' +

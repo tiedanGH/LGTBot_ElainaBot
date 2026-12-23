@@ -4,7 +4,7 @@
 
 被测行为:
   · 玩家头衔整份保存时逐项校验(32 位 OpenID / 名字字符 / 颜色与分类存在 / 重名 / 装备必须持有),清空等于删除,数量不设上限;与头衔库同名的颜色分类以库为准
-  · 颜色、分类按行序整份保存:头衔按名引用,改名连同头衔库与玩家头衔一起换(互换名字不串)、改色立即生效、在用的不能删、至少留一个
+  · 颜色、分类按行序整份保存:头衔按名引用,改名连同头衔库与玩家头衔一起换(互换名字不串)、改色立即生效、在用的不能删、至少留一个;「长期」分类不能改名和删除、可以换位置,数据里没有时自动补上
   · 头衔库整份保存:改名、改颜色分类同步到持有者(装备跟着换名),同名的限定头衔并入库内,删掉的头衔持有者照常保留成限定头衔
   · 批量授予:与头衔库同名的按库内样式发放,否则是限定头衔;已持有的跳过,原本没有头衔的顺带装备;不合法时不写盘
   · 排序先分类再颜色;装备 / 卸下按序号或名字,序号按展示顺序(限定在前、库内在后)计,越界再按名字找,一次可以写多个(空格隔开),有一个找不到就都不动;可以装备多个,equipped 存头衔名列表,旧格式的单个头衔名照样认,引擎启动前转成列表;旧代码读到列表当作没装备,不出错;颜色分类已不存在的头衔照常保留并兜底;坏文件改名留证
@@ -287,16 +287,44 @@ def test_colors_can_be_added_renamed_recoloured_and_reordered():
 
 
 def test_categories_follow_the_same_rules():
-    titles.set_record(U1, [_t('A')], None)
-    rows = _rows('category') + [{'name': '活动'}]
-    rows[0]['name'] = '长期款'
+    assert titles.set_categories(_rows('category') + [{'name': '活动'}]) is None
+    titles.set_record(U1, [_t('A', category='活动')], None)
+    rows = _rows('category')
+    rows[_pos(rows, '活动')]['name'] = '圣诞节'
     assert titles.set_categories(rows) is None
-    assert titles.categories() == [{'name': '长期款'}, {'name': '活动'}]
-    assert titles.get(U1)['titles'] == [_t('A', category='长期款')]
-    err = titles.set_categories([{'name': '活动', 'orig': '活动'}])
-    assert err and '长期款' in err and '1' in err                 # 还有头衔在用:不能删
+    assert titles.categories() == [{'name': '长期'}, {'name': '圣诞节'}]
+    assert titles.get(U1)['titles'] == [_t('A', category='圣诞节')]
+    err = titles.set_categories([{'name': '长期', 'orig': '长期'}])
+    assert err and '圣诞节' in err and '1' in err                 # 还有头衔在用:不能删
     assert titles.set_categories([]) and titles.set_categories([{'name': 'a\nb'}]) and titles.set_categories([{'name': 'X'}, {'name': ' X '}])
     assert len(titles.categories()) == 2
+
+
+def _keep(*names):
+    return [{'name': n, 'orig': n} for n in names]
+
+
+def test_long_category_cannot_be_renamed_or_deleted_but_can_be_moved():
+    """★ 「长期」没有头衔在用时也不能改名、删除,名字不能让给别的分类,整份拒绝;换位置、别的分类改名照常;颜色不受影响。"""
+    assert titles.set_categories(_keep('长期') + [{'name': '活动'}, {'name': '赛季'}]) is None
+    for rows in ([{'name': '常驻', 'orig': '长期'}] + _keep('活动', '赛季'), _keep('活动', '赛季'), [{'name': '长期', 'orig': '活动'}] + _keep('赛季'),
+                 [{'name': '活动', 'orig': '长期'}, {'name': '长期', 'orig': '活动'}] + _keep('赛季'), [{'name': '常驻', 'orig': '长期'}, {'name': '长期'}] + _keep('活动', '赛季')):
+        assert titles.set_categories(rows) == '分类「长期」不能改名或删除', rows
+    assert titles.categories() == [{'name': '长期'}, {'name': '活动'}, {'name': '赛季'}]
+    assert titles.set_categories([{'name': '圣诞节', 'orig': '活动'}] + _keep('赛季', '长期')) is None
+    assert titles.categories() == [{'name': '圣诞节'}, {'name': '赛季'}, {'name': '长期'}]
+    assert titles.set_colors(_rows('color') + [{'name': '长期', 'hex': '#000000'}]) is None
+    assert titles.set_colors([r for r in _rows('color') if r['name'] != '长期']) is None
+
+
+def test_missing_long_category_is_added_first_and_locked():
+    """★ 数据里没有「长期」时自动补在最前并锁定,头衔可以直接选它;补上的同样能换位置,保存后写进文件。"""
+    titles._categories.save([{'name': '常驻'}, {'name': '活动'}])
+    assert titles.categories() == [{'name': '长期'}, {'name': '常驻'}, {'name': '活动'}]
+    assert titles.set_categories(_keep('常驻', '活动')) == '分类「长期」不能改名或删除'
+    assert titles.save_title(dict(_lib('A'), limited=False))[1] is None and titles.library() == [_t('A')]
+    assert titles.set_categories(_keep('常驻', '长期', '活动')) is None
+    assert titles._categories.load() == titles.categories() == [{'name': '常驻'}, {'name': '长期'}, {'name': '活动'}]
 
 
 def test_presets_have_no_upper_limit():
@@ -458,7 +486,8 @@ def test_save_title_moves_between_libraries_and_delete_follows_the_kind():
 
 
 def test_styles_used_by_the_library_cannot_be_deleted_and_renames_reach_it():
-    titles.set_library([_lib('开发者', '红')])
+    titles.set_categories(_rows('category') + [{'name': '活动'}])
+    titles.set_library([_lib('开发者', '红', '活动')])
     titles.set_record(U1, [_t('开发者')], None)
     err = titles.set_colors([r for r in _rows('color') if r['name'] != '红'])
     assert err and '红' in err and '1' in err                     # 头衔库一项,持有者不重复计
@@ -466,9 +495,9 @@ def test_styles_used_by_the_library_cannot_be_deleted_and_renames_reach_it():
     rows[_pos(rows, '红')]['name'] = '大红'
     assert titles.set_colors(rows) is None
     rows = _rows('category')
-    rows[0]['name'] = '长期款'
+    rows[_pos(rows, '活动')]['name'] = '圣诞节'
     assert titles.set_categories(rows) is None
-    assert titles.library() == [_t('开发者', '大红', '长期款')] and titles.get(U1)['titles'] == [_t('开发者', '大红', '长期款')]
+    assert titles.library() == [_t('开发者', '大红', '圣诞节')] and titles.get(U1)['titles'] == [_t('开发者', '大红', '圣诞节')]
 
 
 def test_display_order_puts_custom_first_and_drives_equip_index():

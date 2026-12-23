@@ -43,6 +43,7 @@ def _payload() -> dict:
     return {
         'colors': titles.colors(),
         'categories': titles.categories(),
+        'long_category': titles.LONG_CATEGORY,
         'library': titles.library(),
         'limited': titles.limited(),
         'sets': titles.sets(),
@@ -254,7 +255,7 @@ async def colors_handler(request) -> 'web.Response':
 
 
 async def categories_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/titles/categories`` body ``{categories: [{orig?, name}]}`` —— 同颜色表。"""
+    """``POST /api/ext/lgtbot/titles/categories`` body ``{categories: [{orig?, name}]}`` —— 同颜色表,「长期」不能改名和删除。"""
     return await _presets_handler(request, 'categories', 'category', '分类', titles.categories, titles.set_categories)
 
 

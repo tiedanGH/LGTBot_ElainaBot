@@ -92,6 +92,7 @@
 }
 .titles-level-row input[type="text"]:focus { border-color: var(--accent); outline: none; }
 .titles-level-row input::placeholder { color: var(--text-faint); }
+.titles-level-row input:disabled { opacity: .6; cursor: not-allowed; }
 .titles-level-name { flex: 1 1 120px; font-weight: 600; }
 .titles-level-hexinput { flex: 0 0 88px; font-family: 'Consolas', 'Menlo', monospace; }
 .titles-level-usage { font-size: 12px; color: var(--text-faint); flex: 0 0 auto; min-width: 56px; }
@@ -161,7 +162,7 @@
 }
 .titles-set-pop[hidden] { display: none; }
 
-/* ── 工具栏:搜索 + 添加玩家 ── */
+/* ── 工具栏:左侧搜索与批量授予头衔,添加玩家靠右 ── */
 .titles-toolbar {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   margin-bottom: 12px;
@@ -173,7 +174,7 @@
 .titles-search-wrap .ui-icon {
   position: absolute; left: 9px; color: var(--text-faint); pointer-events: none;
 }
-.titles-add-wrap { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: 0 1 480px; min-width: 240px; }
+.titles-add-wrap { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: 0 1 340px; min-width: 240px; margin-left: auto; }
 .titles-toolbar input,
 .titles-grant input[type="text"],
 .titles-edit-q, .titles-title-name,
@@ -473,10 +474,10 @@ select.titles-level-select option { font-weight: 400; }
 @media (max-width: 600px) {
   .titles-list { grid-template-columns: 1fr; }
   .titles-card { padding: 10px 12px; }
-  .titles-search-wrap, .titles-add-wrap { flex: 1 0 100%; min-width: 0; }
-  /* 添加玩家输入框独占一行,「添加玩家」「批量授予」在下一行 */
-  .titles-add-wrap { flex-wrap: wrap; }
-  #titles-add-openid { flex: 1 0 100%; }
+  /* 搜索与批量授予头衔一行,添加玩家一行,提示排在最后 */
+  .titles-toolbar .titles-search-wrap { flex: 1 1 0; min-width: 0; }
+  .titles-add-wrap { flex: 1 0 100%; min-width: 0; }
+  .titles-toolbar .titles-msg { order: 1; flex: 1 0 100%; }
   .titles-level-actions { margin-left: 0; flex-wrap: wrap; flex-shrink: 1; min-width: 0; }
   /* 颜色 / 分类:标题与新增、编辑按钮一行,胶囊换到下一行 */
   .titles-level-bar { align-items: center; }
