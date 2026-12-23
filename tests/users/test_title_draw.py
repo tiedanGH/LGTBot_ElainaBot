@@ -3,7 +3,7 @@
 """头衔抽取与套装 / 系列测试 —— users.titles 的套装 / 系列与抽取配置读写校验、抽取规则、抽取提示,以及结算后在抽取群里给第一名抽取的流程。
 
 被测行为:
-  · 套装 / 系列:成员至少两个、都在头衔库、同色同分类,一个头衔只属于一个,名称不与头衔重名;头衔库改名同步成员,删成员、改坏颜色分类不放行;
+  · 套装 / 系列:成员至少两个、同色同分类,一个头衔只属于一个,名称不与头衔重名;可以整组在头衔库或限定库,成员不能单独换库;头衔改名同步成员,删成员、改坏颜色分类不放行;
     改套装成员同步给持有整套的玩家(新成员按套数发放,移出的收回),只有部分成员的、系列、改名不动玩家;批量授予整套,已有整套的跳过
   · 头衔数量:1–上限的整数,为 1 时不写进数据,读到不合法的当 1;头衔库改名保留数量
   · 抽取配置:缺省值(默认开启、可重复);次数为整数或不限、开关与模式为布尔、概率大于 0 且不超过 100%、颜色存在且不重复、颜色概率合计 100%、群为合法 OpenID 且可带行尾注释;颜色改名同步,保存过的配置里在用的颜色不能删;没有开关的旧配置里次数或概率为 0 的当作关闭
@@ -103,8 +103,8 @@ def test_sets_validate_members_and_take_the_members_style():
         assert titles.set_sets(rows), rows
     assert not os.path.exists(titles._sets.path)
     assert titles.set_sets([_set(' 星月 ', ['A', 'B']), _set('浪花', ['E', 'F'], 'series')]) is None
-    assert titles.sets() == [{'name': '星月', 'kind': 'set', 'titles': ['A', 'B'], 'color': '蓝', 'category': '长期'},
-                             {'name': '浪花', 'kind': 'series', 'titles': ['E', 'F'], 'color': '蓝', 'category': '活动'}]
+    assert titles.sets() == [{'name': '星月', 'kind': 'set', 'titles': ['A', 'B'], 'color': '蓝', 'category': '长期', 'limited': False},
+                             {'name': '浪花', 'kind': 'series', 'titles': ['E', 'F'], 'color': '蓝', 'category': '活动', 'limited': False}]
 
 
 def test_library_renames_reach_sets_and_set_members_stay_consistent():
@@ -123,6 +123,97 @@ def test_library_renames_reach_sets_and_set_members_stay_consistent():
     assert err and '颜色和分类须一致' in err
     assert titles.set_library(rows + [_lib('星月')])                  # 不能与套装重名
     assert [t['name'] for t in titles.library()] == ['D', 'A2', 'B', 'C', 'E', 'F']    # 紫排在蓝前
+
+
+def _names(ts):
+    return [t['name'] for t in ts]
+
+
+def _edit(saved, gone='', **edits):
+    """批量编辑的请求行:去掉 ``gone``,``edits`` 按头衔名改字段。"""
+    return [{**t, 'orig': t['name'], **edits.get(t['name'], {})} for t in saved if t['name'] != gone]
+
+
+def test_sets_live_in_either_library_and_take_their_members_along():
+    """★ 套装 / 系列整组在头衔库或限定库:保存时不在所选库里的成员一起移过去,持有者照常保留;不带 limited 的留在原来的库,新增的放头衔库。"""
+    _setup_library()
+    assert titles.add_titles([_t('L'), _t('M')], True)[1] is None
+    titles.set_record(U1, [_t('A'), _t('B')], ['B'])
+    before = (titles.library(), titles.limited())
+    for rows, err in (([dict(_set('星月', ['A', 'B']), limited=1)], '套装格式错误'), ([dict(_set('M', ['A', 'B']), limited=True)], '套装「M」和限定库里的头衔重名'),
+                      ([dict(_set('C', ['L', 'M']), limited=True)], '套装「C」和头衔库里的头衔重名'), ([dict(_set('星月', ['L', 'D']), limited=True)], '套装「星月」的头衔颜色和分类须一致')):
+        assert titles.set_sets(rows) == err
+    assert (titles.library(), titles.limited()) == before and titles.sets() == []
+    assert titles.set_sets([dict(_set('星月', ['A', 'B', 'L']), limited=True), _set('浪花', ['E', 'F'], 'series')]) is None
+    assert [(s['name'], s['titles'], s['color'], s['category'], s['limited']) for s in titles.sets()] == [('星月', ['A', 'B', 'L'], '蓝', '长期', True), ('浪花', ['E', 'F'], '蓝', '活动', False)]
+    assert _names(titles.library()) == ['D', 'C', 'E', 'F'] and sorted(_names(titles.limited())) == ['A', 'B', 'L', 'M']
+    assert titles.get(U1) == {'titles': [_t('A'), _t('B')], 'equipped': ['B']}
+    # 不带 limited:原样留着;系列移进限定库、套装移回头衔库可以同时做
+    assert titles.set_sets([_set('星月', ['A', 'B', 'L'], orig='星月'), _set('浪花', ['E', 'F'], 'series', orig='浪花')]) is None
+    assert [s['limited'] for s in titles.sets()] == [True, False]
+    assert titles.set_sets([dict(_set('星月', ['A', 'B'], orig='星月'), limited=False), dict(_set('浪花', ['E', 'F'], 'series', orig='浪花'), limited=True)]) is None
+    assert [s['limited'] for s in titles.sets()] == [False, True]
+    assert sorted(_names(titles.library())) == ['A', 'B', 'C', 'D'] and sorted(_names(titles._limited.load())) == ['E', 'F', 'L', 'M']      # 移出套装的 L 留在限定库,移走的不留在文件里
+    # 手改成一半在头衔库、一半在限定库的:按第一个成员所在的库算,不足两个就不算套装
+    titles._sets.save([{'name': '杂', 'kind': 'set', 'titles': ['A', 'E', 'B']}, {'name': '散', 'kind': 'set', 'titles': ['F', 'C']}])
+    assert [(s['name'], s['titles'], s['limited']) for s in titles.sets()] == [('杂', ['A', 'B'], False)]
+
+
+def test_batch_edits_move_whole_sets_and_guard_limited_members():
+    """★ 批量编辑里套装 / 系列整组移到另一个库照样算一组,成员改名跟着换;只移一部分、删成员、颜色不一致、单独换库、与它重名都不放行,限定库里的也一样。"""
+    _setup_library()
+    assert titles.set_sets([_set('星月', ['A', 'B']), _set('浪花', ['E', 'F'], 'series')]) is None
+    titles.set_record(U1, [_t('A'), _t('B')], ['A'])
+    move = {'move': True}
+    assert titles.set_library(_edit(titles.library(), A=move)) == '套装「星月」的头衔只能一起移动'
+    assert titles.set_library(_edit(titles.library(), A=dict(move, name='A2'), B=move)) is None
+    assert [(s['name'], s['titles'], s['limited']) for s in titles.sets()] == [('星月', ['A2', 'B'], True), ('浪花', ['E', 'F'], False)]
+    assert _names(titles.library()) == ['D', 'C', 'E', 'F'] and _names(titles.limited()) == ['A2', 'B']
+    assert titles.get(U1) == {'titles': [_t('A2'), _t('B')], 'equipped': ['A2']}
+    lib, lim = titles.library(), titles.limited()
+    for save, rows, err in ((titles.set_limited, _edit(lim, B=move), '套装「星月」的头衔只能一起移动'), (titles.set_limited, _edit(lim, 'B'), '头衔「B」在套装「星月」里，先把它移出套装再删除'),
+                            (titles.set_limited, _edit(lim, B={'color': '紫'}), '套装「星月」的头衔颜色和分类须一致，先调整套装再修改'), (titles.set_limited, _edit(lim, A2=dict(move, name='星月'), B=move), '头衔「星月」和套装重名'),
+                            (titles.set_library, _edit(lib, C={'name': '星月'}), '头衔「星月」和套装重名'), (titles.set_limited, _edit(lim) + [_lib('浪花')], '头衔「浪花」和系列重名')):
+        assert save(rows) == err
+    assert titles.save_title(dict(_lib('B', orig='B'), limited=False)) == (None, '头衔「B」在套装「星月」里，只能随套装一起移动')
+    assert titles.delete_title('B') == (None, '头衔「B」在套装「星月」里，先把它移出套装再删除')
+    assert titles.add_titles([_t('星月')], False) == (None, '头衔「星月」和套装重名')
+    assert (titles.library(), titles.limited()) == (lib, lim)
+    # 限定库里改名同步到套装;整组移回头衔库
+    assert titles.save_title(dict(_lib('B2', orig='B'), limited=True))[1] is None and titles.sets()[0]['titles'] == ['A2', 'B2']
+    assert titles.set_limited(_edit(titles.limited(), A2={'name': 'A'})) is None and titles.sets()[0]['titles'] == ['A', 'B2']
+    assert titles.set_limited(_edit(titles.limited(), A=move, B2=move)) is None
+    assert titles.sets()[0] == {'name': '星月', 'kind': 'set', 'titles': ['A', 'B2'], 'color': '蓝', 'category': '长期', 'limited': False} and titles.limited() == []
+
+
+def test_set_members_are_listed_together():
+    """★ 同一个套装 / 系列的成员在头衔库、限定库与我的头衔里都排在一起,放在最靠前的成员的位置,装备序号跟着这个顺序。"""
+    _setup_library()
+    assert titles.add_titles([_t('L'), _t('M'), _t('N')], True)[1] is None
+    assert titles.set_sets([_set('星月', ['A', 'C']), dict(_set('浪花', ['L', 'N'], 'series'), limited=True)]) is None
+    assert _names(titles.library()) == ['D', 'A', 'C', 'B', 'E', 'F'] and _names(titles.limited()) == ['L', 'N', 'M']
+    titles.set_record(U1, [_t(n) for n in 'NMLBCA'], None)
+    b = titles.board(U1)
+    assert _names(b['mine']) == ['N', 'L', 'M', 'A', 'C', 'B'] and _names(b['custom']) == ['N', 'L', 'M'] and b['library'] == titles.library()
+    assert [titles.equip(U1, str(i))[0]['titles'][0]['name'] for i in (2, 5)] == ['L', 'C']
+
+
+def test_limited_sets_come_whole_out_of_limited_packs_but_never_from_wins():
+    """★ 限定库的套装 / 系列不参与胜利获取;限定头衔包里整体算一个:套装开出整套,系列开出一个成员。"""
+    _setup_library()
+    titles.set_categories([dict(c, orig=c['name']) for c in titles.categories()] + [{'name': '节日'}])
+    assert titles.add_titles([_t(n, '紫', '节日') for n in 'PQRST'] + [_t('U', category='节日')], True)[1] is None
+    assert titles.set_sets([dict(_set('礼花', ['P', 'Q']), limited=True), dict(_set('彩灯', ['R', 'S'], 'series'), limited=True)]) is None
+    _config(daily_limit=None, chance=100, repeat=False, colors=[{'color': '紫', 'percent': 100}])
+    assert _names(titles.draw(U1, _Rng(0.0, 0.0))['titles']) == ['D'] and titles.draw(U1, _Rng(0.0))['complete']      # 库里紫色只有 D
+    assert titles.pack_state('category', '节日') == ('limited', True)
+    res = titles.open_pack(U1, 'category', '节日', _Rng(0.0, picks=[1]))      # 单位依次是 T、礼花、彩灯
+    assert _names(res['titles']) == ['P', 'Q'] and res['flavor'] == 'limited' and res['group'] == {'name': '礼花', 'kind': 'set', 'owned': 2, 'total': 2, 'count': 1}
+    res = titles.open_pack(U1, 'category', '节日', _Rng(0.0, picks=[1, 1]))      # 不重复:剩 T、彩灯
+    assert _names(res['titles']) == ['S'] and res['group'] == {'name': '彩灯', 'kind': 'series', 'owned': 1, 'total': 2, 'count': 0}
+    assert _names(titles.get(U1)['titles']) == ['D', 'P', 'Q', 'S']
+    # 4 个单位机会相等:紫色 3 个、蓝色 1 个
+    assert [_names(titles.open_pack(U2, 'category', '节日', _Rng(r))['titles']) for r in (0.76, 0.74)] == [['U'], ['T']]
 
 
 def test_editing_set_members_syncs_players_holding_the_whole_set():
@@ -149,6 +240,11 @@ def test_grant_gives_whole_sets_and_skips_players_holding_them():
     assert res['granted'] == [U1, U3] and res['held'] == [U2] and res['equipped'] == [U3]
     assert titles.get(U1) == {'titles': [_t('A'), _t('B')], 'equipped': ['A']} and titles.get(U3) == {'titles': [_t('A'), _t('B')], 'equipped': ['A']}
     assert titles.grant([U1], {'set': '浪花'}) == (None, '套装不存在，请刷新后再选')       # 系列的成员各自授予
+    assert titles.set_sets([dict(_set('星月', ['A', 'B', 'C'], orig='星月'), limited=True)]) is None      # 整套移进限定库:照样整套授予
+    res, err = titles.grant([U3], [{'set': '星月'}])
+    assert err is None and res['picked'][0]['custom'] is True and res['held'] == [U3] and _names(titles.get(U1)['titles']) == ['A', 'B', 'C']
+    titles.delete(U3)
+    assert titles.grant([U3], [{'set': '星月'}])[0]['granted'] == [U3] and titles.get(U3) == {'titles': [_t('A'), _t('B'), _t('C')], 'equipped': ['A']}
     assert titles.grant([U1], {'set': '没有'}) == (None, '套装不存在，请刷新后再选')
 
 

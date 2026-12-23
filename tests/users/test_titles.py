@@ -471,10 +471,10 @@ def test_save_title_moves_between_libraries_and_guards_set_members():
     assert err is None and res['before'] == dict(_t('A'), limited=False) and res['after'] == dict(_t('A2', '红'), limited=True)
     assert titles.library() == [] and [t['name'] for t in titles.limited()] == ['A2', 'L']
     assert titles.get(U1)['titles'] == [_t('A2', '红'), _t('L', '粉', '活动')]
-    # 套装 / 系列的成员不能移进限定库,颜色分类也须与其他成员一致;不能与套装同名;改名同步到套装
+    # 套装 / 系列的成员不能单独换库,颜色分类也须与其他成员一致;不能与套装同名;改名同步到套装
     titles.set_library([_lib('B'), _lib('C')])
     assert titles.set_sets([{'name': '星月', 'kind': 'set', 'titles': ['B', 'C']}]) is None
-    assert '先把它移出套装' in titles.save_title({'orig': 'B', 'limited': True, 'name': 'B', 'color': '蓝', 'category': '长期'})[1]
+    assert titles.save_title({'orig': 'B', 'limited': True, 'name': 'B', 'color': '蓝', 'category': '长期'}) == (None, '头衔「B」在套装「星月」里，只能随套装一起移动')
     assert '颜色和分类须与其他成员一致' in titles.save_title({'orig': 'B', 'limited': False, 'name': 'B', 'color': '红', 'category': '长期'})[1]
     assert titles.save_title({'orig': '', 'limited': True, 'name': '星月', 'color': '蓝', 'category': '长期'})[1] == '头衔「星月」和套装重名'
     assert titles.save_title({'orig': 'B', 'limited': False, 'name': 'B2', 'color': '蓝', 'category': '长期'})[1] is None
@@ -514,14 +514,14 @@ def test_batch_edits_move_titles_between_the_two_libraries():
 
 
 def test_batch_edits_refuse_bad_moves_and_deleting_held_limited_titles():
-    """★ 套装成员不能移走,限定库有人持有的不能删,名字在两个库、留下的与移走的、套装之间都不能重复;不合法时两个库与玩家都不变。"""
+    """★ 套装成员不能只移走一部分,限定库有人持有的不能删,名字在两个库、留下的与移走的、套装之间都不能重复;不合法时两个库与玩家都不变。"""
     titles.set_library([_lib('A'), _lib('B'), _lib('C')])
     assert titles.set_sets([{'name': '星月', 'kind': 'set', 'titles': ['A', 'B']}]) is None
     assert titles.add_titles([_t('L'), _t('M')], True)[1] is None
     titles.set_record(U1, [_t('L')], ['L'])
     rows = lambda saved, gone='', **edits: [{**t, 'orig': t['name'], **edits.get(t['name'], {})} for t in saved if t['name'] != gone]
     lib, lim = titles.library(), titles.limited()
-    for save, sent, err in ((titles.set_library, rows(lib, A={'move': True}), '头衔「A」在套装「星月」里，先把它移出套装再移入限定库'), (titles.set_library, rows(lib, 'A'), '头衔「A」在套装「星月」里，先把它移出套装再删除'),
+    for save, sent, err in ((titles.set_library, rows(lib, A={'move': True}), '套装「星月」的头衔只能一起移动'), (titles.set_library, rows(lib, 'A'), '头衔「A」在套装「星月」里，先把它移出套装再删除'),
                             (titles.set_library, rows(lib, C={'move': True, 'name': 'L'}), '头衔「L」已在限定库里'), (titles.set_library, rows(lib, C={'move': True, 'name': 'B'}), '头衔「B」重复'),
                             (titles.set_library, rows(lib, C={'move': True, 'name': '星月'}), '头衔「星月」和套装重名'), (titles.set_library, rows(lib, C={'move': 1}), '头衔格式错误'),
                             (titles.set_limited, rows(lim, M={'move': True, 'name': 'A'}), '头衔「A」已在头衔库里'), (titles.set_limited, rows(lim, M={'move': True, 'name': '星月'}), '头衔「星月」和套装重名'),
@@ -689,6 +689,21 @@ async def test_sets_show_as_one_cell_in_the_list_and_tag_their_members_in_mine(r
     await _send('头衔 列表')
     secs = dict(renders[-1]['sections'])
     assert [(c['name'], c['equipped']) for c in secs['长期'] + secs['活动']] == [('X', False), ('星月', True), ('C', False), ('浪花', True)]
+
+
+async def test_limited_sets_show_as_one_cell_only_to_their_holders(renders):
+    """★ 限定库里的套装 / 系列在头衔列表的「限定」里同样合成一格,一个成员都没有的玩家看不到;我的头衔里成员各自一格,挂上它的名称。"""
+    titles.set_library([_lib('X')])
+    assert titles.add_titles([_t(n) for n in 'LABEF'], True)[1] is None
+    assert titles.set_sets([{'name': '星月', 'kind': 'set', 'titles': ['A', 'B'], 'limited': True}, {'name': '浪花', 'kind': 'series', 'titles': ['E', 'F'], 'limited': True}]) is None
+    titles.set_record(U1, [_t('B'), _t('L'), _t('A'), _t('E')], ['A'])
+    await _send('头衔 列表')
+    assert [(c['name'], c['owned'], c['equipped'], c['tag'], c['count']) for c in dict(renders[-1]['sections'])['限定']] == [('星月', True, True, '套装 2个', 1), ('L', True, False, '', 1), ('浪花', True, False, '系列 1 / 2', 0)]
+    assert renders[-1]['sub'].endswith('已收集 0 / 1 · 限定 4')
+    await _send('头衔 我的')
+    assert [(c['name'], c['index'], c['tag']) for c in dict(renders[-1]['sections'])['限定']] == [('B', 1, '星月'), ('A', 2, '星月'), ('L', 3, ''), ('E', 4, '浪花')]
+    await _send('头衔 列表', uid=U2)
+    assert dict(renders[-1]['sections'])['限定'] == []
 
 
 async def test_title_list_groups_by_category_in_five_columns_without_labels(renders):

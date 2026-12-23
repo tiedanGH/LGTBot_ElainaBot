@@ -125,17 +125,17 @@ def _library_diff(before: list, rows: list, move_label: str, gone_note) -> str:
 
 
 def _set_label(s: dict) -> str:
-    return f'{titles.SET_KINDS[s["kind"]]}「{s["name"]}」（{"、".join(s["titles"])}）'
+    return f'{"限定" if s["limited"] else ""}{titles.SET_KINDS[s["kind"]]}「{s["name"]}」（{"、".join(s["titles"])}）'
 
 
-def _sets_diff(before: list, rows: list) -> str:
-    """套装 / 系列审计详情:新增 / 删除 / 修改;``rows`` 是已通过校验的请求行(``orig`` 为原名,新增的为空)。"""
-    b = {s['name']: {'name': s['name'], 'kind': s['kind'], 'titles': s['titles']} for s in before}
-    pairs = [(r.get('orig') or '', {'name': r['name'].strip(), 'kind': r['kind'], 'titles': list(r['titles'])}) for r in rows]
-    origs = {o for o, _ in pairs}
+def _sets_diff(before: list, after: list, origs: list, lim_names: set) -> str:
+    """套装 / 系列审计详情:新增 / 删除 / 修改,以及跟着换了库的头衔;``origs[i]`` 是 ``after[i]`` 原来的名称,新增的为空,``lim_names`` 是保存前限定库里的头衔名。"""
+    b, pairs = {s['name']: s for s in before}, list(zip(origs, after))
+    moved = lambda limited: [_title_label(dict(s, name=t)) for s in after if s['limited'] == limited for t in s['titles'] if (t in lim_names) != limited]
     parts = [_join('新增', [_set_label(s) for o, s in pairs if o not in b]),
              _join('删除', [_set_label(s) for n, s in b.items() if n not in origs]),
-             _join('修改', [f'{_set_label(b[o])} → {_set_label(s)}' for o, s in pairs if o in b and b[o] != s])]
+             _join('修改', [f'{_set_label(b[o])} → {_set_label(s)}' for o, s in pairs if o in b and b[o] != s]),
+             _join('移入限定库', moved(True)), _join('移回头衔库', moved(False))]
     return '；'.join(p for p in parts if p) or '无变化'
 
 
@@ -327,16 +327,16 @@ async def title_delete_handler(request) -> 'web.Response':
 
 
 async def sets_handler(request) -> 'web.Response':
-    """``POST /api/ext/lgtbot/titles/sets`` body ``{sets: [{orig?, name, kind, titles}]}`` —— 整份覆盖套装 / 系列,不带 orig 的行是新增;内容没变不记审计。"""
+    """``POST /api/ext/lgtbot/titles/sets`` body ``{sets: [{orig?, name, kind, titles, limited?}]}`` —— 整份覆盖套装 / 系列,不带 orig 的行是新增;``limited`` 决定整组放进头衔库还是限定库,不带时留在原来的库;内容没变不记审计。"""
     body = await _json_body(request)
     if body is None:
         return _fail('请求体不是 JSON 对象')
     rows = body.get('sets')
-    before = titles.sets()
+    before, lim_names = titles.sets(), {t['name'] for t in titles.limited()}
     err = titles.set_sets(rows)
     if err:
         return _fail(err)
-    diff = _sets_diff(before, rows)
+    diff = _sets_diff(before, titles.sets(), [r.get('orig') or '' for r in rows], lim_names)
     if diff != '无变化':
         audit.record('title', '编辑套装与系列', diff)
     return web.json_response({'success': True, 'message': '套装与系列已保存', **_payload()})
@@ -369,7 +369,8 @@ async def grant_handler(request) -> 'web.Response':
         return _fail(err)
     granted, equipped, held = res['granted'], res['equipped'], res['held']
     if granted:
-        labels = '、'.join(_title_label(p['title']) + ('（限定）' if p['custom'] else '（套装）' if p['kind'] == 'set' else '') for p in res['picked'])
+        kinds = [('限定' if p['custom'] else '') + ('套装' if p['kind'] == 'set' else '') for p in res['picked']]
+        labels = '、'.join(_title_label(p['title']) + (f'（{k}）' if k else '') for p, k in zip(res['picked'], kinds))
         detail = f'{labels}，共 {len(granted)} 人：' + '、'.join(titles.player_label(u) for u in granted)
         if equipped:
             detail += f'；其中 {len(equipped)} 人没有头衔，已自动装备'

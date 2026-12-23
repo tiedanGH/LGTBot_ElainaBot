@@ -120,8 +120,17 @@
 .titles-libedit-row .titles-row-del { padding: 2px 5px; }
 .titles-libedit-row .dash-btn:disabled { cursor: not-allowed; }
 .titles-libedit-move { flex: 0 0 auto; padding: 2px 8px; white-space: nowrap; }
-/* 保存时移到另一个库的整行高亮 */
-.titles-libedit-row.moving { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel-2)); }
+/* 套装 / 系列的成员并成一块,左侧共用一个通高的大把手 */
+.titles-libedit-block {
+  display: flex; gap: 6px; min-width: 0;
+  padding: 2px 6px 2px 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2);
+}
+.titles-libedit-block > .sort-grip { height: auto; border-radius: 4px; background: var(--hover); }
+.titles-libedit-block > .sort-grip .ui-icon { flex: 0 0 auto; width: 26px; height: 26px; margin: 0 -4px; }
+.titles-libedit-members { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.titles-libedit-members .titles-libedit-row { padding: 0; border: 0; background: none; }
+/* 保存时移到另一个库的整行、整块高亮 */
+.titles-libedit-row.moving, .titles-libedit-block.moving { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel-2)); }
 
 /* ── 头衔胶囊(头衔库、玩家卡片、编辑弹窗):同样按 --c 调淡底色 / 描边 ── */
 .titles-chip {
@@ -352,9 +361,11 @@ select.titles-level-select option { font-weight: 400; }
 .titles-edit-actions [data-act="cancel"], .titles-edit-actions [data-act="preset-cancel"],
 .titles-edit-actions [data-act="title-cancel"], .titles-edit-actions [data-act="lib-cancel"] { margin-left: auto; }
 
-/* ── 头衔弹窗:上方所在的库与说明,下面每行名称、颜色、分类(新增时可多行) ── */
+/* 头衔弹窗与套装弹窗上方:所在的库与说明 */
+.titles-kindrow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+/* ── 头衔弹窗:每行名称、颜色、分类(新增时可多行) ── */
 .titles-title { max-width: 600px; }
-.titles-title-kindrow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .titles-title-rows { display: flex; flex-direction: column; gap: 8px; }
 .titles-title-name { flex: 1 1 180px; max-width: 260px; font-weight: 600; }
 /* 限定头衔的名字框也用虚线,和胶囊呼应 */
@@ -421,6 +432,7 @@ select.titles-level-select option { font-weight: 400; }
   font: inherit; font-size: 12px; line-height: 1.5; color: var(--c);
   background: color-mix(in srgb, var(--c) 9%, var(--panel)); border: 1px solid color-mix(in srgb, var(--c) 32%, var(--border));
 }
+.titles-pick.custom { border-style: dashed; }
 .titles-pick:hover:not([disabled]) { border-color: var(--c); }
 .titles-pick.on { background: var(--c); border-color: var(--c); color: #fff; font-weight: 600; }
 /* 不能选的(在别的套装 / 系列里,或与已选的不同色不同分类)变灰 */
@@ -509,6 +521,7 @@ select.titles-level-select option { font-weight: 400; }
   .titles-libedit-row input[type="text"] { flex: 1 1 200px; height: 30px; }
   .titles-libedit-row select.titles-level-select, .titles-libedit-row select.titles-plain-select { order: 1; flex: 1 1 80px; height: 30px; }
   .titles-libedit-row select.titles-level-select { margin-left: 24px; }
+  .titles-libedit-members select.titles-level-select { margin-left: 0; }
   .titles-libedit-meta { order: 1; flex: 0 1 auto; }
   /* 提示单独占一行,按钮留在同一行 */
   .titles-edit-actions .titles-edit-msg { order: 1; flex-basis: 100%; }

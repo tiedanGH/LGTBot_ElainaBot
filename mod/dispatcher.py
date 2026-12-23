@@ -1715,7 +1715,7 @@ async def _title_list(event) -> None:
         return
     owned = {t['name']: t.get('count', 1) for t in b['mine']}
     have = sum(t['name'] in owned for t in b['library'])
-    sections = [('限定', _title_cells(b['custom'], b, owned))]
+    sections = [('限定', _list_cells(b['custom'], b, owned))]
     sections += [(cat, _list_cells([t for t in b['library'] if t['category'] == cat], b, owned)) for cat in b['categories']]
     sections.append((titles.UNKNOWN_CATEGORY, _list_cells([t for t in b['library'] if t['category'] not in b['categories']], b, owned)))
     sub = f'{_whose(uid)}已收集 {have} / {len(b["library"])}' + (f' · 限定 {len(b["custom"])}' if b['custom'] else '')

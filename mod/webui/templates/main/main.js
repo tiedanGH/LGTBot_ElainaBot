@@ -197,7 +197,7 @@ window.addEventListener('mouseup', () => {
 });
 
 /* ──── 拖动排序(头衔与胜点商店的弹窗共用) ────
-   行首放 sortGrip() 把手,行带 sort-row 与 data-row(行号),同一组行包在 sort-list 里。按住把手整行变成跟着指针走的虚影,原来的行变成虚线空位,
+   行首放 sortGrip() 把手,行带 sort-row 与 data-row(行号;几行并成一块一起拖时用逗号隔开),同一组行包在 sort-list 里。按住把手整行变成跟着指针走的虚影,原来的行变成虚线空位,
    其余行随虚影的位置平移让开,松手落进空位,Esc 放弃;鼠标与触屏通用,只在所在的 sort-list 里排,贴近 scrollSel 滚动区的上下边缘时自动滚动。
    拖动中不改动节点顺序,松手后位置变了才按新的行号顺序回调 onDone,由调用方重绘 */
 function sortGrip() {
@@ -268,9 +268,8 @@ function sortableRows(box, scrollSel, onDone) {
       row.classList.remove('sort-slot');
       rows.forEach(r => { r.style.transform = ''; });
       if (!drop || to === from || !list.isConnected) return;
-      const nums = rows.map(r => +r.dataset.row);
-      nums.splice(to, 0, ...nums.splice(from, 1));
-      onDone([...box.querySelectorAll('.sort-list')].flatMap(l => l === list ? nums : [...l.children].map(r => +r.dataset.row)));
+      rows.splice(to, 0, ...rows.splice(from, 1));
+      onDone([...box.querySelectorAll('.sort-list')].flatMap(l => l === list ? rows : [...l.children]).flatMap(r => r.dataset.row.split(',').map(Number)));
     };
     const mine = fn => e => { if (e.pointerId === ev.pointerId) fn(e); };
     const on = [

@@ -288,7 +288,7 @@ async def test_sets_handler_saves_and_audits(pt, audits):
     resp = await pt.sets_handler(_Req({'sets': [{'name': '星月', 'kind': 'set', 'titles': ['A', 'C']}]}))
     assert resp.status == 400 and '颜色和分类' in _body(resp)['message'] and audits == []
     body = _body(await pt.sets_handler(_Req({'sets': [{'name': '星月', 'kind': 'set', 'titles': ['A', 'B']}]})))
-    assert body['success'] and body['sets'] == [{'name': '星月', 'kind': 'set', 'titles': ['A', 'B'], 'color': '蓝', 'category': '长期'}]
+    assert body['success'] and body['sets'] == [{'name': '星月', 'kind': 'set', 'titles': ['A', 'B'], 'color': '蓝', 'category': '长期', 'limited': False}]
     assert audits[-1] == ('title', '编辑套装与系列', '新增 套装「星月」（A、B）')
     body = _body(await pt.sets_handler(_Req({'sets': [{'orig': '星月', 'name': '星辰', 'kind': 'series', 'titles': ['A', 'B']}]})))
     assert audits[-1][2] == '修改 套装「星月」（A、B） → 系列「星辰」（A、B）'
@@ -297,6 +297,23 @@ async def test_sets_handler_saves_and_audits(pt, audits):
     assert len(audits) == n
     await pt.sets_handler(_Req({'sets': []}))
     assert audits[-1][2] == '删除 系列「星辰」（A、B）'
+
+
+async def test_sets_move_between_the_libraries_with_the_moved_titles_audited(pt, audits):
+    """★ 套装弹窗选另一个库:审计写明套装在哪个库、哪些头衔跟着换了库;批量编辑整组移动照常记,批量授予标「限定套装」。"""
+    assert titles.set_library([_t('A'), _t('B')]) is None and titles.add_titles([_t('L')], True)[1] is None
+    row = {'name': '星月', 'kind': 'set', 'titles': ['A', 'B', 'L'], 'limited': True}
+    body = _body(await pt.sets_handler(_Req({'sets': [row]})))
+    assert body['success'] and body['library'] == [] and [t['name'] for t in body['limited']] == ['L', 'A', 'B'] and body['sets'][0]['limited'] is True
+    assert audits == [('title', '编辑套装与系列', '新增 限定套装「星月」（A、B、L）；移入限定库 「A · 蓝 · 长期」、「B · 蓝 · 长期」')]
+    body = _body(await pt.grant_handler(_Req({'openids': [U1], 'titles': [{'set': '星月'}]})))
+    assert body['success'] and audits[-1][2] == f'「星月 · 蓝 · 长期」（限定套装），共 1 人：铁蛋 ({U1})；其中 1 人没有头衔，已自动装备'
+    body = _body(await pt.sets_handler(_Req({'sets': [dict(row, orig='星月', titles=['A', 'B'], limited=False)]})))
+    assert body['success'] and [t['name'] for t in body['library']] == ['A', 'B'] and [t['name'] for t in body['limited']] == ['L']
+    assert audits[-1][2] == '修改 限定套装「星月」（A、B、L） → 套装「星月」（A、B）；移回头衔库 「A · 蓝 · 长期」、「B · 蓝 · 长期」'
+    body = _body(await pt.library_handler(_Req({'limited': False, 'titles': [dict(r, move=True) for r in _rows(titles.library())]})))
+    assert body['success'] and body['library'] == [] and body['sets'][0]['limited'] is True
+    assert audits[-1] == ('title', '编辑头衔库', '移入限定库 「A · 蓝 · 长期」、「B · 蓝 · 长期」')
 
 
 async def test_draw_handler_saves_and_audits_as_a_config_change(pt, audits):
