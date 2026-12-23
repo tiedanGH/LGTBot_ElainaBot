@@ -102,17 +102,17 @@ async def test_bad_bodies_are_rejected(pp):
 
 
 def test_payload_sorts_players_and_counts_today(pp):
-    """首屏数据:背包里有物品的玩家排前面,再按胜点从高到低,同分按 OpenID;带今日第一的次数,另带胜点配置。"""
-    u3, u4 = 'A' * 32, 'B' * 32
+    """首屏数据:玩家按物品种类数(不看数量)从多到少,再按胜点从高到低,同分按 OpenID;带今日第一的次数,另带胜点配置。"""
+    u3, u4, u5 = 'A' * 32, 'B' * 32, 'C' * 32
     points.award_win(U1)
     points.award_win(U2)
     points.award_win(U2)
     assert points.apply_changes([{'openid': u3, 'op': 'set', 'value': 2}])[1] is None
-    for uid in (U1, u4):
-        assert shop.set_backpack(uid, [{'kind': 'custom', 'value': '', 'name': '徽章', 'count': 1}]) is None
+    for uid, counts in ((U1, (1,)), (u4, (99,)), (u5, (1, 1))):
+        assert shop.set_backpack(uid, [{'kind': 'custom', 'value': '', 'name': f'物品{i}', 'count': n} for i, n in enumerate(counts)]) is None
     data = json.loads(pp.get_data())
     assert data['config'] == points.config()
-    assert [(p['openid'], p['points'], p['today']) for p in data['players']] == [(U1, 1, 1), (u4, 0, 0), (u3, 2, 0), (U2, 2, 2)]
+    assert [(p['openid'], p['points'], p['today']) for p in data['players']] == [(u5, 0, 0), (U1, 1, 1), (u4, 0, 0), (u3, 2, 0), (U2, 2, 2)]
 
 
 def _t(name, color='蓝', category='长期'):

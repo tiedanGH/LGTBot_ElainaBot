@@ -417,8 +417,15 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
 .sort-grip:hover { color: var(--text-muted); }
 .sort-grip .ui-icon { width: 16px; height: 16px; }
 .sort-list { display: flex; flex-direction: column; gap: 4px; }
-.sort-row.dragging { position: relative; z-index: 1; border-color: var(--accent); box-shadow: 0 4px 14px rgba(0, 0, 0, .18); }
-.sort-row.dragging .sort-grip { cursor: grabbing; color: var(--accent); }
+/* 拖动中:虚影跟着指针走,原来的行变成虚线空位,其余行平移让开 */
+.sort-list.sorting .sort-row { transition: transform .15s ease; }
+.sort-row.sort-slot { border: 1px dashed var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.sort-row.sort-slot > * { opacity: 0; }
+.sort-row.sort-ghost {
+  position: fixed; left: 0; top: 0; z-index: 20; box-sizing: border-box; pointer-events: none;
+  opacity: .85; border-color: var(--accent); box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+}
+html.sorting, html.sorting * { cursor: grabbing !important; user-select: none !important; }
 
 /* ───── 危险按钮 ─────
    .dash-btn-danger:红色调,用于不可逆 / 破坏性操作,与 warn 区分开 */

@@ -45,10 +45,10 @@ def _pack_options() -> dict:
 
 
 def _payload() -> dict:
-    """首屏与各接口共用的完整 payload;玩家是有胜点或背包里有东西的,背包里有东西的排前面,再按胜点从高到低,同分按 OpenID;商品与物品带 ``shop.describe`` 的字段,``pack_flavors`` 是可选分类此刻的头衔包类型。"""
+    """首屏与各接口共用的完整 payload;玩家是有胜点或背包里有东西的,按物品种类数(不看数量)从多到少,再按胜点从高到低,同分按 OpenID;商品与物品带 ``shop.describe`` 的字段,``pack_flavors`` 是可选分类此刻的头衔包类型。"""
     pts, counts, bags, opts = points.all_points(), points.today_counts(), shop.all_backpacks(), _pack_options()
     players = [_player(uid, points=pts.get(uid, 0), today=counts.get(uid, 0), items=[shop.describe(it) for it in bags.get(uid, [])]) for uid in {**pts, **bags}]
-    players.sort(key=lambda p: (not p['items'], -p['points'], p['openid']))
+    players.sort(key=lambda p: (-len(p['items']), -p['points'], p['openid']))
     return {
         'config': points.config(),
         'values_max': points.VALUES_MAX,

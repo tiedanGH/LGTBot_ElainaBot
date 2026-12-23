@@ -197,59 +197,103 @@ window.addEventListener('mouseup', () => {
 });
 
 /* ──── 拖动排序(头衔与胜点商店的弹窗共用) ────
-   行首放 sortGrip() 把手,行带 sort-row 与 data-row(行号),同一组行包在 sort-list 里;按住把手上下拖,鼠标与触屏通用,只在所在的 sort-list 里移动,
-   贴近 scrollSel 滚动区的上下边缘时自动滚动;松手后顺序变了才按新的行号顺序回调 onDone */
+   行首放 sortGrip() 把手,行带 sort-row 与 data-row(行号),同一组行包在 sort-list 里。按住把手整行变成跟着指针走的虚影,原来的行变成虚线空位,
+   其余行随虚影的位置平移让开,松手落进空位,Esc 放弃;鼠标与触屏通用,只在所在的 sort-list 里排,贴近 scrollSel 滚动区的上下边缘时自动滚动。
+   拖动中不改动节点顺序,松手后位置变了才按新的行号顺序回调 onDone,由调用方重绘 */
 function sortGrip() {
   return '<span class="sort-grip" title="拖动排序"><svg class="ui-icon"><use href="#i-grip"/></svg></span>';
 }
 
 function sortableRows(box, scrollSel, onDone) {
+  const root = document.documentElement;
   box.addEventListener('pointerdown', ev => {
     const grip = ev.target.closest('.sort-grip');
-    if (!grip || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
+    if (!grip || root.classList.contains('sorting') || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
+    ev.preventDefault();
     const row = grip.closest('.sort-row');
     const list = row.parentElement;
+    const rows = [...list.children];
+    const from = rows.indexOf(row);
     const scroller = box.querySelector(scrollSel);
-    const order = () => [...box.querySelectorAll('.sort-row')].map(r => +r.dataset.row);
-    const before = order().join();
-    let y = ev.clientY;
-    ev.preventDefault();
-    grip.setPointerCapture(ev.pointerId);
-    row.classList.add('dragging');
+    const gap = parseFloat(getComputedStyle(list).rowGap) || 0;
+    const rects = rows.map(r => r.getBoundingClientRect());
+    const {left, top, width, height} = rects[from];
+    /* 各行的中线,按滚动区的内容算,自动滚动后不用重量 */
+    const mids = rects.map(r => r.top + r.height / 2 + scroller.scrollTop);
+    const dx = ev.clientX - left, dy = ev.clientY - top;
+    let x = ev.clientX, y = ev.clientY, to = from, raf = 0;
+
+    const ghost = row.cloneNode(true);
+    /* 克隆不带下拉框当前选的项 */
+    const selects = row.querySelectorAll('select');
+    ghost.querySelectorAll('select').forEach((s, i) => { s.value = selects[i].value; });
+    ghost.classList.add('sort-ghost');
+    Object.assign(ghost.style, {width: width + 'px', height: height + 'px'});
+    box.appendChild(ghost);
+    root.classList.add('sorting');
+    list.classList.add('sorting');
+    row.classList.add('sort-slot');
+
+    /* 虚影的下边越过下面一行的中线就排到它后面,上边越过上面一行的中线就排到它前面 */
     const place = () => {
-      const next = [...list.children].find(r => r !== row && y < r.getBoundingClientRect().top + r.offsetHeight / 2);
-      if (next ? row.nextElementSibling === next : list.lastElementChild === row) return;
-      list.insertBefore(row, next || null);
-      /* 挪动节点会丢掉指针捕获,不重新捕获的话拖得快时收不到后面的移动与松手 */
-      grip.setPointerCapture(ev.pointerId);
+      ghost.style.transform = 'translate(' + (x - dx) + 'px, ' + (y - dy) + 'px)';
+      const head = y - dy + scroller.scrollTop, tail = head + height;
+      let n = from;
+      while (n < rows.length - 1 && tail > mids[n + 1]) n++;
+      while (n <= from && n > 0 && head < mids[n - 1]) n--;
+      if (n === to) return;
+      to = n;
+      let slot = 0;
+      rows.forEach((r, i) => {
+        if (i === from) return;
+        const dir = i > from && i <= to ? -1 : i < from && i >= to ? 1 : 0;
+        r.style.transform = dir ? 'translateY(' + dir * (height + gap) + 'px)' : '';
+        slot -= dir * (rects[i].height + gap);
+      });
+      row.style.transform = slot ? 'translateY(' + slot + 'px)' : '';
     };
-    let raf = 0;
     const tick = () => {
-      const b = scroller.getBoundingClientRect();
+      const b = scroller.getBoundingClientRect(), old = scroller.scrollTop;
       const d = y < b.top + 40 ? y - b.top - 40 : y > b.bottom - 40 ? y - b.bottom + 40 : 0;
-      if (d) {
-        scroller.scrollTop += Math.max(-16, Math.min(16, d / 2));
-        place();
-      }
+      if (d) scroller.scrollTop += Math.max(-16, Math.min(16, d / 2));
+      if (scroller.scrollTop !== old) place();
       raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    const move = e => {
-      y = e.clientY;
-      place();
-    };
-    const end = () => {
+    const end = drop => {
       cancelAnimationFrame(raf);
-      grip.removeEventListener('pointermove', move);
-      grip.removeEventListener('pointerup', end);
-      grip.removeEventListener('pointercancel', end);
-      row.classList.remove('dragging');
-      const after = order();
-      if (after.join() !== before) onDone(after);
+      for (const [type, fn] of on) window.removeEventListener(type, fn, true);
+      ghost.remove();
+      root.classList.remove('sorting');
+      list.classList.remove('sorting');
+      row.classList.remove('sort-slot');
+      rows.forEach(r => { r.style.transform = ''; });
+      if (!drop || to === from || !list.isConnected) return;
+      const nums = rows.map(r => +r.dataset.row);
+      nums.splice(to, 0, ...nums.splice(from, 1));
+      onDone([...box.querySelectorAll('.sort-list')].flatMap(l => l === list ? nums : [...l.children].map(r => +r.dataset.row)));
     };
-    grip.addEventListener('pointermove', move);
-    grip.addEventListener('pointerup', end);
-    grip.addEventListener('pointercancel', end);
+    const mine = fn => e => { if (e.pointerId === ev.pointerId) fn(e); };
+    const on = [
+      ['pointermove', mine(e => {
+        /* 在窗口外松开收不到松手,回来时按键已经松了 */
+        if (e.pointerType === 'mouse' && !(e.buttons & 1)) return end(true);
+        x = e.clientX;
+        y = e.clientY;
+        place();
+      })],
+      ['pointerup', mine(() => end(true))],
+      ['pointercancel', mine(() => end(false))],
+      ['keydown', e => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        end(false);
+      }],
+    ];
+    for (const [type, fn] of on) window.addEventListener(type, fn, true);
+    grip.setPointerCapture(ev.pointerId);
+    place();
+    raf = requestAnimationFrame(tick);
   });
 }
 
