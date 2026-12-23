@@ -14,10 +14,10 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime
 
 from aiohttp import web
 
+from ...messaging import at_all
 from ...ops import audit, scheduler
 from . import dashboard as page_dashboard
 
@@ -134,10 +134,8 @@ async def at_all_cancel_handler(request) -> 'web.Response':
     body = await _json_body(request)
     if body is None:
         return _fail('请求体不是 JSON 对象')
-    rid = body.get('id')
-    hit = scheduler.cancel_at_all(rid) if isinstance(rid, str) else None
-    if hit is None:
+    try:
+        at_all.cancel(str(body.get('id') or ''), audit.SRC_PANEL)
+    except at_all.AtAllError:
         return _fail('预约已发出或已取消，请刷新后再操作')
-    when = datetime.fromtimestamp(hit['send_at']).strftime('%Y-%m-%d %H:%M')
-    audit.record('schedule', '取消 @全体预约', f'群 {hit["gid"]}，{when}')
     return _ok('已取消预约')

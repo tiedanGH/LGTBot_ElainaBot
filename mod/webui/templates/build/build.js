@@ -397,8 +397,10 @@ async function buildCopyApiToken() {
       '\n编译端点：POST ' + (ep.compile || '') +
       '\n中断编译：POST ' + (ep.terminate || '') +
       '\n立即重启：POST ' + (ep.restart || '') +
-      '\n计划重启：POST ' + (ep.planned || '') + '（{"enable", "auto", "reason"}）' +
-      '\n群@全体：POST ' + (ep.at_all || '') + '（{"group_openid", "content", "send_at"}）' +
+      '\n计划重启：POST ' + (ep.planned || '') + '（enable, auto, reason）' +
+      '\n群@全体：POST ' + (ep.at_all || '') + '（group_openid, content, send_at, keyboard）' +
+      '\n查询预约：GET ' + (ep.at_all_list || '') +
+      '\n取消预约：POST ' + (ep.at_all_cancel || '') + '（task_id）' +
       '\n认证方式：Authorization: Bearer <token>',
       {level: 'info'}
     );

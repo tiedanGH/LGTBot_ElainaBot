@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import time
+from datetime import datetime
 
 import pytest
 
@@ -99,7 +100,9 @@ async def test_subscription_time_change_and_cancel(ps):
     assert [r[1] for r in ps.records] == ['修改订阅时间', '取消订阅统计']
 
 
-async def test_cancelling_an_at_all_reservation(ps):
+async def test_cancelling_an_at_all_reservation(ps, monkeypatch):
+    audits = []
+    monkeypatch.setattr(ps.audit, 'record', lambda *a, **k: audits.append((*a, k['src'])))
     item = scheduler.add_at_all('G1', '晚上开赛', time.time() + 3600, 'API')
     data = _body(await ps.list_handler(_Req({})))
     assert [r['id'] for r in data['at_all']] == [item['id']]
@@ -107,4 +110,4 @@ async def test_cancelling_an_at_all_reservation(ps):
     assert data['success'] is True and data['at_all'] == []
     resp = await ps.at_all_cancel_handler(_Req({'id': item['id']}))
     assert resp.status == 400 and _body(resp)['message'] == '预约已发出或已取消，请刷新后再操作'
-    assert ps.records[0][1] == '取消 @全体预约'
+    assert audits == [('schedule', '取消 @全体预约', '群 G1，' + datetime.fromtimestamp(item['send_at']).strftime('%Y-%m-%d %H:%M:%S'), '面板')]

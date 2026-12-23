@@ -188,8 +188,10 @@ _BUILD_API_STATUS_ROUTE     = '/api/ext/lgtbot/build/status'
 # 重启 / 计划重启 API(同一枚 token;POST 与面板 GET /planned-restart 同路径不同方法)
 _RESTART_API_ROUTE          = '/api/ext/lgtbot/restart'
 _PLANNED_API_ROUTE          = '/api/ext/lgtbot/planned-restart'
-# @全体成员 API(同一枚 token)
+# @全体成员 API(同一枚 token):发送与预约 / 查询预约 / 取消预约
 _AT_ALL_API_ROUTE           = '/api/ext/lgtbot/at-all'
+_AT_ALL_LIST_API_ROUTE      = '/api/ext/lgtbot/at-all/list'
+_AT_ALL_CANCEL_API_ROUTE    = '/api/ext/lgtbot/at-all/cancel'
 # 外部消息 API(独立 token,auth=False)+ 面板「消息日志」的 API 管理(GET 读 / POST 改)与模拟发送
 _MSG_API_ROUTE          = '/api/ext/lgtbot/message'
 _MSG_API_SETTINGS_ROUTE = '/api/ext/lgtbot/message/settings'
@@ -767,6 +769,8 @@ def register():
     web_pages.register_route('POST', _RESTART_API_ROUTE, restart_api.restart_handler, auth=False)
     web_pages.register_route('POST', _PLANNED_API_ROUTE, restart_api.planned_restart_handler, auth=False)
     web_pages.register_route('POST', _AT_ALL_API_ROUTE, at_all_api.at_all_handler, auth=False)
+    web_pages.register_route('GET', _AT_ALL_LIST_API_ROUTE, at_all_api.list_handler, auth=False)
+    web_pages.register_route('POST', _AT_ALL_CANCEL_API_ROUTE, at_all_api.cancel_handler, auth=False)
     # 外部消息 API:auth=False,handler 自验独立 token(data/message_api.json)
     web_pages.register_route('POST', _MSG_API_ROUTE, message_api.message_handler, auth=False)
     web_pages.register_route('GET', _MSG_API_SETTINGS_ROUTE, message_api.settings_get_handler, auth=True)
@@ -838,6 +842,8 @@ def unregister():
     web_pages.unregister_route('POST', _RESTART_API_ROUTE)
     web_pages.unregister_route('POST', _PLANNED_API_ROUTE)
     web_pages.unregister_route('POST', _AT_ALL_API_ROUTE)
+    web_pages.unregister_route('GET', _AT_ALL_LIST_API_ROUTE)
+    web_pages.unregister_route('POST', _AT_ALL_CANCEL_API_ROUTE)
     web_pages.unregister_route('POST', _MSG_API_ROUTE)
     web_pages.unregister_route('GET', _MSG_API_SETTINGS_ROUTE)
     web_pages.unregister_route('POST', _MSG_API_SETTINGS_ROUTE)

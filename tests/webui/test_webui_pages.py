@@ -385,6 +385,8 @@ def test_build_and_restart_apis_registered_without_panel_auth(_clean_registry):
         '/api/ext/lgtbot/restart',
         '/api/ext/lgtbot/planned-restart',
         '/api/ext/lgtbot/at-all',
+        '/api/ext/lgtbot/at-all/list',
+        '/api/ext/lgtbot/at-all/cancel',
         '/api/ext/lgtbot/message',
         '/api/ext/lgtbot/sub/*',
         '/api/ext/lgtbot/public/*',

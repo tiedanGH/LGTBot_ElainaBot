@@ -87,11 +87,17 @@ function schedSubRow(s) {
     '</div></div>';
 }
 
+/* 预约带的按钮:个数,悬停看各按钮的文字 */
+function schedButtons(kb) {
+  const labels = (((kb || {}).content || {}).rows || []).flatMap(row => row.buttons.map(b => b.render_data.label));
+  return labels.length ? ' · <span title="' + escapeHtml(labels.join(' | ')) + '">' + escapeHtml(labels.length) + ' 个按钮</span>' : '';
+}
+
 function schedAtRow(r) {
   return '<div class="sched-row sched-at" data-id="' + escapeHtml(r.id) + '">' +
     '<div class="sched-main">' + schedGroup(r.gid) + '<div class="sched-content" title="' + escapeHtml(r.content) + '">' + escapeHtml(r.content) + '</div></div>' +
     '<div class="sched-status"><div>发送 <span class="sched-next">' + escapeHtml(schedFmt(r.send_at, true)) + '</span></div>' +
-      '<div>预约于 ' + escapeHtml(schedFmt(r.created_at, true)) + (r.src ? ' · ' + escapeHtml(r.src) : '') + '</div></div>' +
+      '<div>预约于 ' + escapeHtml(schedFmt(r.created_at, true)) + (r.src ? ' · ' + escapeHtml(r.src) : '') + schedButtons(r.keyboard) + '</div></div>' +
     '<div class="sched-actions"><button class="dash-btn dash-btn-small dash-btn-danger" type="button" data-act="at-cancel"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg><span class="btn-label">取消预约</span></button></div>' +
     '</div>';
 }

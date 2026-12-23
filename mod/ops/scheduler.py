@@ -135,8 +135,8 @@ def _norm_at_all(raw) -> list:
     out = []
     for r in raw if isinstance(raw, list) else []:
         if isinstance(r, dict) and all(isinstance(r.get(k), str) and r[k] for k in ('id', 'gid', 'content')) and _num(r.get('send_at')):
-            out.append({'id': r['id'], 'gid': r['gid'], 'content': r['content'], 'send_at': _num(r['send_at']),
-                        'created_at': _num(r.get('created_at')), 'src': str(r.get('src') or '')})
+            out.append({'id': r['id'], 'gid': r['gid'], 'content': r['content'], 'keyboard': r['keyboard'] if isinstance(r.get('keyboard'), dict) else None,
+                        'send_at': _num(r['send_at']), 'created_at': _num(r.get('created_at')), 'src': str(r.get('src') or '')})
     return sorted(out, key=lambda r: r['send_at'])
 
 
@@ -252,9 +252,9 @@ def subscription(gid: str) -> dict | None:
 
 # ──────── @全体成员预约 ───────────────────────────────────────────────────
 
-def add_at_all(gid: str, content: str, send_at: float, src: str) -> dict:
+def add_at_all(gid: str, content: str, send_at: float, src: str, keyboard: dict | None = None) -> dict:
     """记一条 @全体预约,返回它(带 ``id``)。次数与时间的校验在 messaging.at_all。"""
-    item = {'id': uuid.uuid4().hex[:12], 'gid': gid, 'content': content, 'send_at': float(send_at), 'created_at': time.time(), 'src': src}
+    item = {'id': uuid.uuid4().hex[:12], 'gid': gid, 'content': content, 'keyboard': keyboard, 'send_at': float(send_at), 'created_at': time.time(), 'src': src}
     with _lock():
         data = _load_unlocked()
         data['at_all'] = sorted(data['at_all'] + [item], key=lambda r: r['send_at'])
@@ -263,7 +263,9 @@ def add_at_all(gid: str, content: str, send_at: float, src: str) -> dict:
 
 
 def cancel_at_all(rid: str) -> dict | None:
-    """取消一条还没发出的预约,返回被取消的那条;找不到返回 None。"""
+    """取消一条还没发出的预约,返回被取消的那条;找不到或正在发送返回 None。"""
+    if f'at:{rid}' in _running():
+        return None
     with _lock():
         data = _load_unlocked()
         hit = next((r for r in data['at_all'] if r['id'] == rid), None)
@@ -299,7 +301,7 @@ async def _send_at_all(rid: str) -> tuple[bool, str]:
     else:
         from ..messaging import at_all
         try:
-            res = await at_all.send(hit['gid'], hit['content'], reservation_id=rid)
+            res = await at_all.send(hit['gid'], hit['content'], reservation_id=rid, keyboard=hit['keyboard'])
             ok, detail = True, f'已发送（当日 {res["used_today"]}/{res["daily_limit"]}）'
         except at_all.AtAllError as e:
             ok, detail = False, e.message

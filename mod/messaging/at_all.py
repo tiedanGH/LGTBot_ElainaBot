@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""@全体成员 —— 发送前校验(当日次数 / 主动消息额度 / 管理员身份 / 主动推送权限)+ 发送 + 记账,以及定时发送的预约,供 webui.api.at_all 调用。
+"""@全体成员 —— 发送前校验(当日次数 / 主动消息额度 / 管理员身份 / 主动推送权限)+ 发送 + 记账,以及定时发送的预约与取消。
 
 官方限制(群聊):机器人须是群管理员,每个群每个自然日只能 @全体 1 次,文本与 markdown 消息都支持。
 群聊 @全体 只有新版标签一种写法,不受 config.new_at_format 开关影响。
@@ -66,12 +66,13 @@ async def _check_bot_state(sender, gid: str) -> None:
         raise AtAllError(403, 'no_push_permission', '该群未开启主动消息权限')
 
 
-async def send(gid: str, content: str, reservation_id: str = '') -> dict:
+async def send(gid: str, content: str, reservation_id: str = '', keyboard: dict | None = None) -> dict:
     """向群 ``gid`` 发一条 @全体成员,正文是 ``content``;成功返回 ``{'used_today', 'daily_limit'}``,否则抛 AtAllError。
 
     ``content`` 里现成的 ``<qqbot-…>`` 标签一律拆掉:每次请求只 @ 一次全体,当日次数才对得上。
     次数与主动消息额度只看本地记账,先于 bot_state 查询,用完了就不必再打一次 QQ 接口。
     ``reservation_id`` 是定时任务执行预约时传的,算次数时不把这条预约自己算进去。
+    ``keyboard`` 是 QQ 官方的完整按钮 JSON,原样放进消息体;不走 ``buttons`` 参数,那样会改写点击权限。
     """
     from .. import callbacks       # 延迟取:ACTIVE_PUSH_DAILY_LIMIT 是 config 下发后的最新值
     if gid in _inflight:
@@ -92,7 +93,7 @@ async def send(gid: str, content: str, reservation_id: str = '') -> dict:
         page_logs.log_outgoing(gid, False, md)
         try:
             with log_attribution.mark_outbound():
-                ret = await sender.send_to_group(gid, md)
+                ret = await sender.send_to_group(gid, md, **({'keyboard': keyboard} if keyboard else {}))
         except Exception as e:
             log.warning(f'[@全体] 发送到群 {gid} 失败: {e}')
             raise AtAllError(502, 'send_failed', '发送失败') from e
@@ -109,7 +110,7 @@ async def send(gid: str, content: str, reservation_id: str = '') -> dict:
     return {'used_today': used, 'daily_limit': DAILY_LIMIT}
 
 
-async def reserve(gid: str, content: str, send_at: float) -> dict:
+async def reserve(gid: str, content: str, send_at: float, keyboard: dict | None = None) -> dict:
     """预约在 ``send_at`` 向群 ``gid`` 发 @全体成员,返回预约(带 ``id``);次数用完 / 机器人身份或权限不够时抛 AtAllError。
 
     先查 bot_state:身份和权限现在就不满足的预约到点也发不出去,当场拒绝;到点发送时还会再查一遍。``send_at`` 的范围由 API 校验。
@@ -123,10 +124,21 @@ async def reserve(gid: str, content: str, send_at: float) -> dict:
         if sender is None:
             raise AtAllError(503, 'bot_unavailable', '没有可用的机器人')
         await _check_bot_state(sender, gid)
-        item = scheduler.add_at_all(gid, content, send_at, audit.SRC_API)
+        item = scheduler.add_at_all(gid, content, send_at, audit.SRC_API, keyboard)
     finally:
         _inflight.discard(gid)
     when = datetime.fromtimestamp(send_at).strftime('%Y-%m-%d %H:%M:%S')
     audit.record('schedule', '预约 @全体成员', f'群 {gid}，{when}', src=audit.SRC_API)
     log.info(f'📣 [@全体] 已预约群 {gid} 在 {when} 发送 @全体成员')
+    return item
+
+
+def cancel(rid: str, src: str = audit.SRC_API) -> dict:
+    """取消一条还没发出的预约并记审计,返回被取消的那条,当天的次数随之释放;不存在、已发出或正在发送时抛 AtAllError。"""
+    item = scheduler.cancel_at_all(rid)
+    if item is None:
+        raise AtAllError(404, 'not_found', '预约不存在，或已发出、已取消')
+    when = datetime.fromtimestamp(item['send_at']).strftime('%Y-%m-%d %H:%M:%S')
+    audit.record('schedule', '取消 @全体预约', f'群 {item["gid"]}，{when}', src=src)
+    log.info(f'📣 [@全体] 已取消群 {item["gid"]} 在 {when} 的 @全体成员 预约')
     return item

@@ -14,17 +14,22 @@
   - [立即重启](#立即重启)
   - [计划重启](#计划重启)
 - [@全体成员](#全体成员)
+  - [发送 @全体成员](#发送-全体成员)
+  - [查询预约](#查询预约)
+  - [取消预约](#取消预约)
 - [外部消息](#外部消息)
 
-| 接口                | 方法与路径                                  | token     |
-|-------------------|----------------------------------------|-----------|
-| [编译目标](#编译目标)     | `POST /api/ext/lgtbot/build/compile`   | 自动化 token |
-| [中断编译](#中断编译)     | `POST /api/ext/lgtbot/build/terminate` | 自动化 token |
-| [编译服务状态](#编译服务状态) | `GET /api/ext/lgtbot/build/status`     | 自动化 token |
-| [立即重启](#立即重启)     | `POST /api/ext/lgtbot/restart`         | 自动化 token |
-| [计划重启](#计划重启)     | `POST /api/ext/lgtbot/planned-restart` | 自动化 token |
-| [@全体成员](#全体成员)    | `POST /api/ext/lgtbot/at-all`          | 自动化 token |
-| [外部消息](#外部消息)     | `POST /api/ext/lgtbot/message`         | 用户 token  |
+| 接口                   | 方法与路径                                  | token     |
+|----------------------|----------------------------------------|-----------|
+| [编译目标](#编译目标)        | `POST /api/ext/lgtbot/build/compile`   | 自动化 token |
+| [中断编译](#中断编译)        | `POST /api/ext/lgtbot/build/terminate` | 自动化 token |
+| [编译服务状态](#编译服务状态)    | `GET /api/ext/lgtbot/build/status`     | 自动化 token |
+| [立即重启](#立即重启)        | `POST /api/ext/lgtbot/restart`         | 自动化 token |
+| [计划重启](#计划重启)        | `POST /api/ext/lgtbot/planned-restart` | 自动化 token |
+| [发送 @全体成员](#发送-全体成员) | `POST /api/ext/lgtbot/at-all`          | 自动化 token |
+| [查询预约](#查询预约)        | `GET /api/ext/lgtbot/at-all/list`      | 自动化 token |
+| [取消预约](#取消预约)        | `POST /api/ext/lgtbot/at-all/cancel`   | 自动化 token |
+| [外部消息](#外部消息)        | `POST /api/ext/lgtbot/message`         | 用户 token  |
 
 ---
 
@@ -294,6 +299,10 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/planned-restart \
 
 ## @全体成员
 
+向群发送 @全体成员，可以立即发送或预约，预约可以查询与取消。
+
+### 发送 @全体成员
+
 `POST /api/ext/lgtbot/at-all` · 自动化 token
 
 向一个群发送 @全体成员，带 `send_at` 时改为定时发送。
@@ -302,7 +311,7 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/planned-restart \
 - 每群每天 1 次，计入该群的主动消息额度
 - 预约当天就占掉次数：同一天的其他 @全体成员（包括预约时刻之前的立即发送）按次数用完拒绝
 - 到点发送前再校验一次身份与权限；机器人不在线、错过发送时刻超过 10 分钟不补发
-- 预约记入操作审计，可以在面板「定时任务」查看与取消
+- 预约记入操作审计，可以通过[查询预约](#查询预约)与[取消预约](#取消预约)接口或面板「定时任务」查看与取消
 
 **请求体**
 
@@ -311,6 +320,7 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/planned-restart \
 | `group_openid` | string          | 是  | 群 openid，32 位字母或数字                                                             |
 | `content`      | string          | 是  | 消息内容，跟在 @全体成员 后面发出                                                             |
 | `send_at`      | number / string | 否  | 定时发送时间：Unix 秒，或 `YYYY-MM-DD HH:MM[:SS]`（也接受 ISO 8601 写法与时区后缀），最多提前 7 天；不传则立即发送 |
+| `keyboard`     | object          | 否  | 消息按钮，QQ 官方的完整按钮 JSON，格式见下方「按钮」；不传则不带按钮                                         |
 
 **示例**
 
@@ -320,6 +330,47 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/at-all \
   -H "Content-Type: application/json" \
   -d '{"group_openid": "<群 openid>", "content": "今晚 8 点开始比赛", "send_at": "2026-12-06 19:30"}'
 ```
+
+**按钮**
+
+`keyboard` 为 QQ 官方的完整按钮 JSON，原样随消息发出。最多 5 行，每行最多 5 个按钮：
+
+```json
+{
+  "content": {
+    "rows": [
+      {
+        "buttons": [
+          {
+            "id": "1",
+            "render_data": {"label": "报名", "visited_label": "报名", "style": 1},
+            "action": {"type": 2, "permission": {"type": 2}, "data": "/加入"}
+          },
+          {
+            "id": "2",
+            "render_data": {"label": "赛事说明", "visited_label": "赛事说明", "style": 0},
+            "action": {"type": 0, "permission": {"type": 2}, "data": "https://example.com"}
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+每个按钮的字段：
+
+| 字段                          | 类型     | 必填 | 说明                                                        |
+|-----------------------------|--------|----|-----------------------------------------------------------|
+| `id`                        | string | 否  | 按钮 ID，数字字符串，同一条消息内不能重复                                    |
+| `render_data.label`         | string | 是  | 按钮文字，官方限 10 字以内                                           |
+| `render_data.visited_label` | string | 否  | 点击后的文字，不传则不变                                              |
+| `render_data.style`         | number | 否  | 样式：`0` 灰色线框，`1` 蓝色线框，`3` 白底红字，`4` 蓝底白字                    |
+| `action.type`               | number | 是  | 点击效果：`0` 打开链接，`1` 相当于点击者把 `data` 发给机器人，`2` 把 `data` 填入输入框 |
+| `action.data`               | string | 是  | 链接地址或指令文字                                                 |
+| `action.permission.type`    | number | 是  | 可点击的人：`0` 指定用户（另需 `specify_user_ids`），`1` 群主与管理员，`2` 所有人  |
+
+`modal`、`group_id` 等其他字段可以照常使用，见 [QQ 官方文档](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_messages.post.html)。本接口只检查上表的必填字段、数量上限与 `id`，其他字段写错时由 QQ 拒绝整条消息（`send_failed`）。
 
 **成功响应**（200）
 
@@ -349,6 +400,7 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/at-all \
 |------|----------------------|--------------------------------------------------------------------|
 | 400  | `bad_request`        | 请求体不是 JSON 对象，或缺少 `group_openid` / `content`，或 `group_openid` 格式无效 |
 | 400  | `bad_send_at`        | `send_at` 格式无效、已经过去，或超过最多提前的天数                                     |
+| 400  | `bad_keyboard`       | `keyboard` 缺少必填字段、超过数量上限，或按钮 `id` 不是数字字符串、有重复；`error` 写明是哪个按钮的哪个字段 |
 | 401  | `unauthorized`       | token 缺失或错误                                                        |
 | 403  | `not_admin`          | 机器人不是该群管理员                                                         |
 | 403  | `no_push_permission` | 该群未开启主动消息权限                                                        |
@@ -358,6 +410,108 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/at-all \
 | 502  | `bot_state_failed`   | 查询机器人在该群的状态失败                                                      |
 | 502  | `send_failed`        | 发送失败，或 QQ 拒绝了这条消息                                                  |
 | 503  | `bot_unavailable`    | 没有可用的机器人                                                           |
+
+### 查询预约
+
+`GET /api/ext/lgtbot/at-all/list` · 自动化 token
+
+查询待发送的预约与最近结束的预约，只读，不记审计。
+
+**URL 参数**（可省略）
+
+| 参数             | 必填 | 说明                          |
+|----------------|----|-----------------------------|
+| `group_openid` | 否  | 只查询该群的预约，32 位字母或数字；不传则查询全部群 |
+
+**示例**
+
+```bash
+curl "http://127.0.0.1:5200/api/ext/lgtbot/at-all/list?group_openid=<群 openid>" \
+  -H "Authorization: Bearer <token>"
+```
+
+**成功响应**（200）
+
+```json
+{
+  "success": true,
+  "reservations": [
+    {
+      "task_id": "<预约 ID>",
+      "group_openid": "<群 openid>",
+      "content": "今晚 8 点开始比赛",
+      "send_at": "2026-12-06 19:30:00",
+      "keyboard": null,
+      "created_at": "2026-12-05 20:15:30"
+    }
+  ],
+  "history": [
+    {
+      "task_id": "<预约 ID>",
+      "group_openid": "<群 openid>",
+      "content": "周末锦标赛开始报名",
+      "send_at": "2026-12-05 12:00:00",
+      "finished_at": "2026-12-05 12:00:18",
+      "sent": true,
+      "detail": "已发送（当日 1/1）"
+    }
+  ]
+}
+```
+
+| 字段             | 说明                                 |
+|----------------|------------------------------------|
+| `reservations` | 待发送的预约，按发送时间从早到晚                   |
+| `history`      | 最近结束的预约，从新到旧，全部群合计保留 20 条；已取消的不在其中 |
+| `task_id`      | 预约 ID                              |
+| `send_at`      | 预约的发送时间（服务器本地时间，下同）                |
+| `keyboard`     | 预约时提供的按钮 JSON，没有按钮时为 `null`        |
+| `created_at`   | 提交预约的时间                            |
+| `finished_at`  | 实际结束的时间                            |
+| `sent`         | 是否发送成功                             |
+| `detail`       | 结果说明，没有发送成功时为原因                    |
+
+**错误码**
+
+| HTTP | `code`         | 说明                  |
+|------|----------------|---------------------|
+| 400  | `bad_request`  | `group_openid` 格式无效 |
+| 401  | `unauthorized` | token 缺失或错误         |
+
+### 取消预约
+
+`POST /api/ext/lgtbot/at-all/cancel` · 自动化 token
+
+取消一条待发送的预约，该群当天的次数随之释放。取消记入操作审计。
+
+**请求体**
+
+| 字段        | 类型     | 必填 | 说明                                 |
+|-----------|--------|----|------------------------------------|
+| `task_id` | string | 是  | 预约 ID，预约成功时返回，也可以通过[查询预约](#查询预约)获取 |
+
+**示例**
+
+```bash
+curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/at-all/cancel \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"task_id": "<预约 ID>"}'
+```
+
+**成功响应**（200）
+
+```json
+{"success": true, "message": "已取消预约", "task_id": "<预约 ID>", "group_openid": "<群 openid>", "send_at": "2026-12-06 19:30:00"}
+```
+
+**错误码**
+
+| HTTP | `code`         | 说明                          |
+|------|----------------|-----------------------------|
+| 400  | `bad_request`  | 请求体不是 JSON 对象，或缺少 `task_id` |
+| 401  | `unauthorized` | token 缺失或错误                 |
+| 404  | `not_found`    | 预约不存在，或已发出（含正在发送）、已取消       |
 
 ---
 

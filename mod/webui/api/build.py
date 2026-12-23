@@ -282,6 +282,8 @@ def render_api_token() -> str:
             'restart': '/api/ext/lgtbot/restart',
             'planned': '/api/ext/lgtbot/planned-restart',
             'at_all': '/api/ext/lgtbot/at-all',
+            'at_all_list': '/api/ext/lgtbot/at-all/list',
+            'at_all_cancel': '/api/ext/lgtbot/at-all/cancel',
         },
     }
     body = json.dumps(payload, ensure_ascii=False)

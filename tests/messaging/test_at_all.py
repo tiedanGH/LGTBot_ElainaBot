@@ -1,17 +1,19 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""@全体成员:发送前校验(当日次数 / 主动消息额度 / 管理员身份 / 主动推送权限)、发送与记账、定时预约、API 的错误码。
+"""@全体成员:发送前校验(当日次数 / 主动消息额度 / 管理员身份 / 主动推送权限)、发送与记账、定时预约的查询与取消、消息按钮、API 的错误码。
 
-sender 全部替身:bot_state 返回给定的群状态,send_to_group 只记下发出去的内容。
+sender 全部替身:bot_state 返回给定的群状态,send_to_group 只记下发出去的内容与其他参数。
 """
 
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import os
 import shutil
 import time
+from datetime import datetime
 
 import pytest
 
@@ -31,6 +33,7 @@ class _Sender:
         self.state = {'member_role': role, 'allow_proactive_msg': push}
         self.send_ret = (True, {'id': 'M1'}, {})
         self.sent = []
+        self.extra = []
         self.state_calls = 0
 
     async def get_group_bot_state(self, gid, return_error=False):
@@ -39,6 +42,7 @@ class _Sender:
 
     async def send_to_group(self, gid, content, **kw):
         self.sent.append((gid, content))
+        self.extra.append(kw)
         return self.send_ret
 
 
@@ -234,8 +238,9 @@ def _api():
 
 
 class _Req:
-    def __init__(self, token=None, body=None, raw_invalid=False):
+    def __init__(self, token=None, body=None, raw_invalid=False, query=None):
         self.headers = {} if token is None else {'Authorization': f'Bearer {token}'}
+        self.query = query or {}
         self._body, self._raw_invalid = body, raw_invalid
         self.can_read_body = body is not None or raw_invalid
 
@@ -256,12 +261,12 @@ def _body(resp) -> dict:
     return json.loads(resp.text)
 
 
-async def test_api_requires_the_build_api_token(token):
+@pytest.mark.parametrize('handler', ['at_all_handler', 'list_handler', 'cancel_handler'])
+async def test_api_requires_the_build_api_token(token, handler):
     at_all_api, _b = _api()
-    resp = await at_all_api.at_all_handler(_Req(body={'group_openid': GID, 'content': 'x'}))
-    assert resp.status == 401 and _body(resp)['code'] == 'unauthorized'
-    resp = await at_all_api.at_all_handler(_Req(token='wrong', body={'group_openid': GID, 'content': 'x'}))
-    assert resp.status == 401
+    for wrong in (None, 'wrong'):
+        resp = await getattr(at_all_api, handler)(_Req(token=wrong, body={'group_openid': GID, 'content': 'x', 'task_id': 'x'}))
+        assert resp.status == 401 and _body(resp)['code'] == 'unauthorized'
 
 
 @pytest.mark.parametrize('body', [
@@ -292,7 +297,7 @@ async def test_api_sends_and_reports_today_usage(token, sender):
     data = _body(resp)
     assert data['success'] is True and data['group_openid'] == GID
     assert (data['used_today'], data['daily_limit']) == (1, 1)
-    assert sender.sent == [(GID, '<qqbot-at-everyone />\n明晚八点开赛')]
+    assert sender.sent == [(GID, '<qqbot-at-everyone />\n明晚八点开赛')] and sender.extra == [{}]
 
 
 @pytest.mark.parametrize('setup, status, code', [
@@ -310,14 +315,16 @@ async def test_api_maps_refusals_to_status_and_code(token, sender, setup, status
     assert data['success'] is False and data['error']
 
 
-def test_copied_token_lists_the_at_all_endpoint(token):
-    """「复制 API Token」的端点说明里有 @全体成员,且就是实际注册的路径。"""
+def test_copied_token_lists_the_at_all_endpoints(token):
+    """「复制 API Token」的端点说明里有 @全体成员 的三个接口,且就是实际注册的路径。"""
     import html
     _a, build_api = _api()
     from plugins.LGTBot_ElainaBot.mod.webui import main as wm
     frag = build_api.render_api_token()
     payload = json.loads(html.unescape(frag[len('<pre id="result">'):-len('</pre>')]))
-    assert payload['endpoints']['at_all'] == wm._AT_ALL_API_ROUTE == '/api/ext/lgtbot/at-all'
+    ep = payload['endpoints']
+    assert ep['at_all'] == wm._AT_ALL_API_ROUTE == '/api/ext/lgtbot/at-all'
+    assert (ep['at_all_list'], ep['at_all_cancel']) == (wm._AT_ALL_LIST_API_ROUTE, wm._AT_ALL_CANCEL_API_ROUTE)
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -336,7 +343,6 @@ async def test_reservation_takes_the_day_even_before_its_time(sender, one_day):
     assert scheduler.at_all_reserved(GID, '2026-11-29') == [item]
     err = await _refused()
     assert (err.status, err.code) == (429, 'at_all_limit') and '预约' in err.message
-    from datetime import datetime
     assert datetime.fromtimestamp(item['send_at']).strftime('%H:%M:%S') in err.message      # 预约可以指定到秒,提示里的时刻也写到秒
     with pytest.raises(at_all.AtAllError) as ei:
         await at_all.reserve(GID, '再来一条', time.time() + 7200)
@@ -346,7 +352,6 @@ async def test_reservation_takes_the_day_even_before_its_time(sender, one_day):
 
 async def test_reservation_audit_writes_the_send_time_to_the_second(sender, monkeypatch):
     """预约记一条审计,发送时间写到秒:API 可以把预约指定到秒。"""
-    from datetime import datetime
     audits = []
     monkeypatch.setattr(at_all.audit, 'record', lambda *a, **k: audits.append(a))
     send_at = int(time.time()) + 3600
@@ -411,7 +416,6 @@ async def test_cancelled_reservation_frees_the_day(sender, one_day):
 
 async def test_api_schedules_with_send_at(token, sender):
     """★ 带 send_at(本地时间字符串或 Unix 秒):200 + scheduled + task_id,当下不发送。"""
-    from datetime import datetime
     at_all_api, _b = _api()
     when = datetime.fromtimestamp(int(time.time()) + 2 * 86400)
     resp = await at_all_api.at_all_handler(_Req(token=token, body={
@@ -432,3 +436,174 @@ async def test_api_rejects_bad_send_at(token, sender, send_at):
     resp = await at_all_api.at_all_handler(_Req(token=token, body={'group_openid': GID, 'content': 'x', 'send_at': value}))
     assert resp.status == 400 and _body(resp)['code'] == 'bad_send_at'
     assert scheduler._read()['at_all'] == []
+
+
+async def test_reservation_saved_without_a_keyboard_field_is_still_sent(sender, one_day):
+    """schedule.json 里没有按钮字段的预约照常发出,不带按钮。"""
+    item = await at_all.reserve(GID, '晚上开赛', time.time() + 3600)
+    with open(scheduler.SCHEDULE_PATH, encoding='utf-8') as f:
+        data = json.load(f)
+    del data['at_all'][0]['keyboard']
+    with open(scheduler.SCHEDULE_PATH, 'w', encoding='utf-8') as f:
+        json.dump(data, f)
+    await _run_reservation(item)
+    assert sender.sent == [(GID, '<qqbot-at-everyone />\n晚上开赛')] and sender.extra == [{}]
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 消息按钮
+# ─────────────────────────────────────────────────────────────────────────
+
+KEYBOARD = {'content': {'rows': [{'buttons': [
+    {'id': '1', 'render_data': {'label': '报名', 'visited_label': '已报名', 'style': 1}, 'action': {'type': 2, 'permission': {'type': 1}, 'data': '/加入', 'enter': True}},
+    {'id': '2', 'render_data': {'label': '赛事说明', 'style': 0}, 'action': {'type': 0, 'permission': {'type': 2}, 'data': 'https://example.com'}},
+]}]}}
+_ROWS = ('content', 'rows')
+_SECOND = _ROWS + (0, 'buttons', 1)
+
+
+def _changed(path, value) -> dict:
+    """``KEYBOARD`` 的一份副本,``path`` 处的值换成 ``value``。"""
+    kb = copy.deepcopy(KEYBOARD)
+    node = kb
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+    return kb
+
+
+async def test_api_sends_the_keyboard_unchanged(token, sender):
+    """★ 按钮 JSON 一字不改地放进消息:点击权限等字段不会变成默认值。"""
+    at_all_api, _b = _api()
+    resp = await at_all_api.at_all_handler(_Req(token=token, body={'group_openid': GID, 'content': '开赛', 'keyboard': copy.deepcopy(KEYBOARD)}))
+    assert resp.status == 200
+    assert sender.extra == [{'keyboard': KEYBOARD}]
+
+
+async def test_reserved_keyboard_is_sent_when_due(token, sender, one_day):
+    """★ 预约时给的按钮随预约存盘,到点原样发出。"""
+    at_all_api, _b = _api()
+    resp = await at_all_api.at_all_handler(_Req(token=token, body={
+        'group_openid': GID, 'content': '开赛', 'keyboard': copy.deepcopy(KEYBOARD), 'send_at': int(time.time()) + 3600}))
+    assert resp.status == 200 and sender.sent == []
+    await _run_reservation({'id': _body(resp)['task_id']})
+    assert sender.sent == [(GID, '<qqbot-at-everyone />\n开赛')] and sender.extra == [{'keyboard': KEYBOARD}]
+
+
+@pytest.mark.parametrize('keyboard, error', [
+    ([[{'text': '报名', 'data': '/加入'}]], 'keyboard 应为 QQ 官方的完整按钮 JSON'),
+    ({}, 'keyboard 应为 QQ 官方的完整按钮 JSON'),
+    (KEYBOARD['content'], 'keyboard 应为 QQ 官方的完整按钮 JSON'),
+    (_changed(_ROWS, []), 'keyboard 应有 1～5 行按钮'),
+    (_changed(_ROWS, KEYBOARD['content']['rows'] * 6), 'keyboard 应有 1～5 行按钮'),
+    (_changed(_ROWS + (0,), []), 'keyboard 第 1 行应有 1～5 个按钮'),
+    (_changed(_ROWS + (0, 'buttons'), []), 'keyboard 第 1 行应有 1～5 个按钮'),
+    (_changed(_ROWS + (0, 'buttons'), KEYBOARD['content']['rows'][0]['buttons'] * 3), 'keyboard 第 1 行应有 1～5 个按钮'),
+    (_changed(_SECOND, '赛事说明'), 'keyboard 第 1 行第 2 个按钮的 render_data.label'),
+    (_changed(_SECOND + ('render_data', 'label'), ' '), 'keyboard 第 1 行第 2 个按钮的 render_data.label'),
+    (_changed(_SECOND + ('action', 'type'), '0'), 'keyboard 第 1 行第 2 个按钮的 action.type'),
+    (_changed(_SECOND + ('action', 'type'), True), 'keyboard 第 1 行第 2 个按钮的 action.type'),
+    (_changed(_SECOND + ('action', 'data'), ''), 'keyboard 第 1 行第 2 个按钮的 action.data'),
+    (_changed(_SECOND + ('action', 'permission'), {}), 'keyboard 第 1 行第 2 个按钮的 action.permission.type'),
+    (_changed(_SECOND + ('id',), 'lgt.join'), 'keyboard 第 1 行第 2 个按钮的 id 应为数字字符串'),
+    (_changed(_SECOND + ('id',), 2), 'keyboard 第 1 行第 2 个按钮的 id 应为数字字符串'),
+    (_changed(_SECOND + ('id',), '1'), 'keyboard 第 1 行第 2 个按钮的 id 不能与其他按钮重复'),
+])
+async def test_api_rejects_a_broken_keyboard_up_front(token, sender, keyboard, error):
+    """★ 按钮 JSON 缺字段或超过上限:立即发送和预约都当场拒绝并指出是哪个按钮的哪个字段,不发送也不留预约。"""
+    at_all_api, _b = _api()
+    for extra in ({}, {'send_at': int(time.time()) + 86400}):
+        resp = await at_all_api.at_all_handler(_Req(token=token, body={'group_openid': GID, 'content': 'x', 'keyboard': keyboard, **extra}))
+        data = _body(resp)
+        assert resp.status == 400 and data['code'] == 'bad_keyboard' and data['error'].startswith(error)
+    assert sender.sent == [] and scheduler._read()['at_all'] == []
+
+
+async def test_api_leaves_other_button_fields_to_qq(token, sender):
+    """必填字段齐全、没超上限就放行:不带 id、没见过的类型与字段都原样交给 QQ。"""
+    at_all_api, _b = _api()
+    button = {'render_data': {'label': '订阅'}, 'action': {'type': 4, 'permission': {'type': 2}, 'subscribe_data': {}}, 'new_field': 1}
+    keyboard = {'content': {'rows': [{'buttons': [button] * 5}] * 5, 'style': {'font_size': 'small'}}}
+    resp = await at_all_api.at_all_handler(_Req(token=token, body={'group_openid': GID, 'content': 'x', 'keyboard': keyboard}))
+    assert resp.status == 200 and sender.extra == [{'keyboard': keyboard}]
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 查询与取消预约
+# ─────────────────────────────────────────────────────────────────────────
+
+def _when(ts) -> str:
+    return datetime.fromtimestamp(ts).strftime('%Y-%m-%d %H:%M:%S')
+
+
+async def test_api_lists_pending_and_finished_reservations(token, sender):
+    """★ 待发送的按时间先后列出(带按钮 JSON),结束的带成败与原因;带群 openid 时只看这个群。"""
+    at_all_api, _b = _api()
+    now = time.time()
+    first = await at_all.reserve(GID, '第一条', now + 86400)
+    other = await at_all.reserve(OTHER_GID, '别的群', now + 3 * 86400)
+    second = await at_all.reserve(GID, '第二条', now + 2 * 86400, KEYBOARD)
+    await _run_reservation(first)
+    pending = [{'task_id': second['id'], 'group_openid': GID, 'content': '第二条', 'send_at': _when(second['send_at']), 'keyboard': KEYBOARD, 'created_at': _when(second['created_at'])},
+               {'task_id': other['id'], 'group_openid': OTHER_GID, 'content': '别的群', 'send_at': _when(other['send_at']), 'keyboard': None, 'created_at': _when(other['created_at'])}]
+    sent = {'task_id': first['id'], 'group_openid': GID, 'content': '第一条', 'send_at': _when(first['send_at']),
+            'finished_at': _when(scheduler._read()['history'][0]['ts']), 'sent': True, 'detail': '已发送（当日 1/1）'}
+    resp = await at_all_api.list_handler(_Req(token=token))
+    assert resp.status == 200 and _body(resp) == {'success': True, 'reservations': pending, 'history': [sent]}
+
+    sender.state['member_role'] = 'member'
+    await _run_reservation(other)
+    data = _body(await at_all_api.list_handler(_Req(token=token, query={'group_openid': f' {OTHER_GID} '})))
+    assert data['reservations'] == [] and [h['task_id'] for h in data['history']] == [other['id']]
+    assert data['history'][0]['sent'] is False and '管理员' in data['history'][0]['detail']
+    data = _body(await at_all_api.list_handler(_Req(token=token, query={'group_openid': GID})))
+    assert data['reservations'] == pending[:1] and data['history'] == [sent]
+
+
+async def test_api_list_rejects_a_bad_group_openid(token):
+    at_all_api, _b = _api()
+    resp = await at_all_api.list_handler(_Req(token=token, query={'group_openid': GID[:31]}))
+    assert resp.status == 400 and _body(resp)['code'] == 'bad_request'
+
+
+async def test_api_cancels_a_reservation_once(token, sender, monkeypatch):
+    """★ 取消后移出队列并记一条来源为 API 的审计;再取消同一条回 404。"""
+    at_all_api, _b = _api()
+    item = await at_all.reserve(GID, '晚上开赛', time.time() + 86400)
+    audits = []
+    monkeypatch.setattr(at_all.audit, 'record', lambda *a, **k: audits.append((*a, k['src'])))
+    resp = await at_all_api.cancel_handler(_Req(token=token, body={'task_id': f' {item["id"]} '}))
+    when = _when(item['send_at'])
+    assert resp.status == 200 and _body(resp) == {'success': True, 'message': '已取消预约', 'task_id': item['id'], 'group_openid': GID, 'send_at': when}
+    assert scheduler._read()['at_all'] == [] and audits == [('schedule', '取消 @全体预约', f'群 {GID}，{when}', 'API')]
+    resp = await at_all_api.cancel_handler(_Req(token=token, body={'task_id': item['id']}))
+    assert resp.status == 404 and _body(resp)['code'] == 'not_found' and len(audits) == 1
+
+
+@pytest.mark.parametrize('body', [None, {}, {'task_id': 5}, {'task_id': ' '}])
+async def test_api_cancel_rejects_bad_requests(token, body):
+    at_all_api, _b = _api()
+    req = _Req(token=token, raw_invalid=True) if body is None else _Req(token=token, body=body)
+    resp = await at_all_api.cancel_handler(req)
+    assert resp.status == 400 and _body(resp)['code'] == 'bad_request'
+
+
+async def test_a_reservation_being_sent_cannot_be_cancelled(token, sender, one_day, monkeypatch):
+    """★ 消息已经在发就不能回取消成功:回 404,消息照常发出并留下历史。"""
+    at_all_api, _b = _api()
+    item = await at_all.reserve(GID, '晚上开赛', time.time() + 3600)
+    gate = asyncio.Event()
+    real_send = sender.send_to_group
+
+    async def slow_send(gid, content, **kw):
+        await asyncio.wait_for(gate.wait(), timeout=2.0)
+        return await real_send(gid, content, **kw)
+    monkeypatch.setattr(sender, 'send_to_group', slow_send)
+
+    sending = asyncio.get_running_loop().create_task(_run_reservation(item))
+    await asyncio.sleep(0.01)
+    resp = await at_all_api.cancel_handler(_Req(token=token, body={'task_id': item['id']}))
+    assert resp.status == 404 and _body(resp)['code'] == 'not_found'
+    gate.set()
+    await asyncio.wait_for(sending, timeout=2.0)
+    assert len(sender.sent) == 1 and [h['ok'] for h in scheduler._read()['history']] == [True]
