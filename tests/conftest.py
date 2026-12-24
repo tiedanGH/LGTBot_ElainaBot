@@ -121,6 +121,11 @@ def _clean_runtime_state():
     _persistent['nickname_review_flagged'].clear()
     _persistent['account_login_fails'].clear()
     _persistent['public_hits'].clear()
+    _identity = sys.modules.get('plugins.LGTBot_ElainaBot.mod.identity')
+    if _identity is not None:
+        for _k in ('user_ids', 'group_ids', 'user_rev', 'group_rev', 'bots'):
+            _identity._s[_k].clear()
+        _identity._s.update(pending=[], loaded=False, scheduled=False)
     # 按钮冷却记录是 dispatcher 的模块级 dict,不在 _persistent 里;清理来防止假用户会串进后面的用例
     _dispatcher = sys.modules.get('plugins.LGTBot_ElainaBot.mod.dispatcher')
     if _dispatcher is not None:
@@ -143,6 +148,15 @@ def _clean_runtime_state():
     _persistent['active_ref'].clear()
     _persistent['ref_waiters'].clear()
     _persistent['dm_borrow_block'].clear()
+
+
+@pytest.fixture
+def union_bind(monkeypatch):
+    """绑定 BOT 的统一 ID;返回登记一对映射的函数 ``learn(原生 ID, 统一 ID, group=False)``。"""
+    from plugins.LGTBot_ElainaBot.mod import helpers, identity, state
+    monkeypatch.setattr(helpers, 'get_bound_appid', lambda: 'BOT')
+    monkeypatch.setattr(state, 'bind_id_type', 'union_openid')
+    return lambda native, uni, group=False: identity._put(group, 'BOT', native, uni)
 
 
 @pytest.fixture

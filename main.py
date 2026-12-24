@@ -46,6 +46,7 @@ from plugins.LGTBot_ElainaBot.mod import callbacks         # C++ 回调（被 LG
 from plugins.LGTBot_ElainaBot.mod import config as _config
 from plugins.LGTBot_ElainaBot.mod.ops import scheduler as _scheduler  # 定时任务:每日备份 / 定期清理
 from plugins.LGTBot_ElainaBot.mod import game_switch as _game_switch  # 游戏开关:启动前跳过停用的游戏
+from plugins.LGTBot_ElainaBot.mod import identity as _identity          # 统一 ID:记录各机器人的 ID 映射
 from plugins.LGTBot_ElainaBot.mod.users import titles as _titles        # 玩家头衔:启动前转换旧格式数据
 from plugins.LGTBot_ElainaBot.mod.messaging import log_attribution as _log_attribution  # noqa: F401
 
@@ -58,6 +59,9 @@ log = get_logger(PLUGIN, 'LGTBot')
 async def _setup():
     # 给 MessageSender 的 push 打日志归属补丁(幂等);放在最早 —— 任何 send_to_* 之前必须就位
     _log_attribution.install_once()
+
+    # 引擎不可用也照常记录,换绑时才有映射可用
+    await _identity.start()
 
     # 预存 execv 自启参数到 C++ 桥接层 —— SIGABRT handler 在 heap 已坏时
     # 没法做任何分配,必须提前用 fixed buffer 固化 sys.executable + sys.argv。
@@ -122,6 +126,7 @@ async def _setup():
             log.warning('   ▸ 注意：本次不刷新游戏列表 / 配置项，需引擎重启后才生效')
             log.warning('=' * 60)
             _state.started = True   # 让新 dispatcher 正常派发消息
+            _state.engine_reused = True
             _scheduler.start()
             return
 
@@ -170,6 +175,7 @@ async def _setup():
 @on_unload
 async def _teardown():
     _scheduler.stop()
+    await _identity.stop()
     # 注销 Web 面板页面（无论引擎状态如何）
     try:
         webui.unregister()

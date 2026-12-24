@@ -5,6 +5,7 @@
 - [通用约定](#通用约定)
   - [地址](#地址)
   - [认证](#认证)
+  - [openid](#openid)
   - [请求与响应](#请求与响应)
 - [编译](#编译)
   - [编译目标](#编译目标)
@@ -56,6 +57,10 @@ X-API-Token: <token>
 ```
 
 token 缺失或错误时一律返回 401 `unauthorized`。两个 token 文件都不进数据备份。
+
+### openid
+
+接口里的 openid 都是 32 位字母或数字。仪表盘「机器人绑定」按统一 ID 绑定时，`group_openid` 填绑定机器人自己的群 openid 或统一 ID 都可以，返回的一律是统一 ID。
 
 ### 请求与响应
 
@@ -404,6 +409,7 @@ curl -X POST http://127.0.0.1:5200/api/ext/lgtbot/at-all \
 | 401  | `unauthorized`       | token 缺失或错误                                                        |
 | 403  | `not_admin`          | 机器人不是该群管理员                                                         |
 | 403  | `no_push_permission` | 该群未开启主动消息权限                                                        |
+| 404  | `group_unknown`      | 按统一 ID 绑定时，机器人还没有该群的记录，群里有人发过消息后才能发送                               |
 | 409  | `busy`               | 该群上一条 @全体成员 还在处理                                                   |
 | 429  | `at_all_limit`       | 该群当天的 @全体成员 次数已用完（含已有的预约）                                          |
 | 429  | `push_limit`         | 该群今日的主动消息已达上限（`active_push_daily_limit`）                           |

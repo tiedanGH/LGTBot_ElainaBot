@@ -9,6 +9,7 @@ Web 面板「插件管理」里可独立 toggle 的子模块,而这里**关闭�
     state             共享运行时状态容器(跨重载持久;via boot._get_persistent)
     config            ``data/config.yaml`` 读写 + 运行时下发
     helpers           通用工具(sender / target_key / mention 改写 / 主动推送权限)
+    identity          玩家与群的 ID 映射:记录各机器人的 openid 与统一 ID,绑定统一 ID 时收发两头转换
     callbacks         C++ 引擎回调(cb_* 入口 + 异步发送);模块路径被桥接层写死,不能挪
     dispatcher        ``@handler`` 注册(消息派发 + INTERACTION + 管理指令)
     game_switch       游戏开关:启动前拼出只含启用游戏的视图目录 + 运行中拦截开局

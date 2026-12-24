@@ -507,3 +507,157 @@ def test_scheduled_cache_cleanup_keeps_recent_days_in_all_three_caches(tmp_path,
         _sized(tmp_path / name / 'new.png', 1048576, days_ago=1)
     assert pd.cleanup_caches(3) == (True, '已保留近 3 天数据', 3, 3 * 1048576)
     assert all(os.listdir(tmp_path / name) == ['new.png'] for name in ('avatar', 'gen', 'match'))
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 机器人绑定:各机器人的 ID 能对上多少现有玩家、按哪种 ID 换绑
+# ─────────────────────────────────────────────────────────────────────────
+
+def _bot(users, logs=()):
+    return SimpleNamespace(log_service=SimpleNamespace(query_data=lambda sql, params=(): [{'user_id': u} for u in users], query=lambda *a, **k: list(logs)))
+
+
+@pytest.fixture
+def bind(monkeypatch, tmp_path):
+    """现有玩家 P0–P9;MAIN 的用户就是他们,BACK 关联了 MAIN 并记过 3 人(其中 1 人没有战绩),OTHER 没有关联,OFF 没加载。换绑只记下参数。"""
+    import sqlite3
+    from plugins.LGTBot_ElainaBot.mod import identity, state
+    pd = _pd()
+    db = tmp_path / 'lgtbot.db'
+    con = sqlite3.connect(db)
+    con.execute('CREATE TABLE user (user_id TEXT)')
+    con.executemany('INSERT INTO user VALUES (?)', [(f'P{i}',) for i in range(10)])
+    con.commit()
+    con.close()
+    monkeypatch.setattr(boot, 'DB_PATH', str(db))
+    # B3 是主框架按统一 ID 记的一行,不能算成 OpenID 对上了
+    bots = {'MAIN': _bot([f'P{i}' for i in range(8)] + ['X']), 'BACK': _bot(['B1', 'B2', 'P3']), 'OTHER': _bot(['O1', ''])}
+    monkeypatch.setattr(pd.helpers, 'list_framework_bots', lambda: [{'appid': a, 'qq': '', 'name': {'MAIN': '主机', 'BACK': '备用机'}.get(a, '')} for a in (*bots, 'OFF')])
+    monkeypatch.setattr(pd.helpers, 'get_bot', bots.get)
+    monkeypatch.setattr(pd.helpers, 'get_bound_appid', lambda: state.bind_bot_appid)
+    monkeypatch.setattr(pd.helpers, 'allowed_bots', lambda: None)
+    monkeypatch.setattr(identity, 'DB_PATH', str(tmp_path / 'identity.db'))
+    identity._backfilled.clear()
+    for native, uni in (('B1', 'P1'), ('B2', 'P2'), ('B3', 'P3'), ('B4', 'NEW')):
+        identity._put(False, 'BACK', native, uni)
+    identity._put(True, 'BACK', 'BG', 'PG')
+    for appid, st in (('MAIN', 'same'), ('BACK', 'linked'), ('OTHER', 'none')):
+        identity._s['bots'][appid] = {'state': st, 'miss': 0}
+    monkeypatch.setattr(state, 'bind_bot_appid', 'MAIN')
+    monkeypatch.setattr(state, 'bind_id_type', 'openid')
+    calls, audits = [], []
+
+    def persist(appid, id_type):
+        calls.append((appid, id_type))
+        monkeypatch.setattr(state, 'bind_bot_appid', appid)
+        monkeypatch.setattr(state, 'bind_id_type', id_type)
+        return True, '已绑定'
+    monkeypatch.setattr(pd._config, 'persist_bind', persist)
+    monkeypatch.setattr(pd.audit, 'record', lambda *a, **k: audits.append((a, k)))
+    return SimpleNamespace(pd=pd, calls=calls, audits=audits, bots=bots)
+
+
+async def _bind_call(b, **query):
+    import json
+    resp = await b.pd.bind_bot_handler(SimpleNamespace(query=query))
+    return resp.status, json.loads(resp.text)
+
+
+async def test_bind_match_counts_existing_players_per_id(bind):
+    """★ 换绑前看的数字:OpenID 比主框架见过的用户,统一 ID 比记录下来的映射;没加载的读不到 OpenID。"""
+    import json
+    resp = await bind.pd.bind_match_handler(None)
+    view = lambda st, users=0, groups=0: {'id_state': st, 'known_users': users, 'known_groups': groups}
+    assert json.loads(resp.text) == {'success': True, 'players': 10, 'bots': {
+        'MAIN': {'openid': 8, 'union': 0, **view('same')}, 'BACK': {'openid': 0, 'union': 3, **view('linked', 4, 1)},
+        'OTHER': {'openid': 0, 'union': 0, **view('none')}, 'OFF': {'openid': None, 'union': 0, **view('')}}}
+
+
+async def test_bind_match_fills_in_from_message_logs_first(bind):
+    """★ 打开面板就从消息日志补录:本插件从没收到过事件的机器人也看得到关联状态与匹配人数,可以直接换绑。"""
+    import json
+    native, uni = 'N' * 32, 'P' * 32
+    bind.bots['BACK2'] = _bot([], [{'top': 9, 'native': native, 'uni': uni, 'bot': 0, 'gid': None, 'uni_gid': None}])
+    bind.bots['MAIN'].log_service.query = lambda *a, **k: pytest.fail('主机器人的两种 ID 相同,不用读它的日志')
+    bind.pd.helpers.list_framework_bots = lambda: [{'appid': a, 'qq': '', 'name': ''} for a in ('MAIN', 'BACK2')]
+    body = json.loads((await bind.pd.bind_match_handler(None)).text)
+    assert body['success'] and body['bots']['BACK2'] == {'openid': 0, 'union': 0, 'id_state': 'linked', 'known_users': 1, 'known_groups': 0}
+    assert (await _bind_call(bind, appid='BACK2', id_type='union_openid'))[1]['success'] is True
+
+
+async def test_bind_match_without_any_matches_yet(bind, monkeypatch):
+    """全新部署还没有战绩库:现有玩家为 0,面板据此不提示数据对不上。"""
+    import json
+    monkeypatch.setattr(boot, 'DB_PATH', '/nonexistent/lgtbot.db')
+    assert json.loads((await bind.pd.bind_match_handler(None)).text)['players'] == 0
+
+
+def test_panel_data_lists_union_state_and_known_ids(bind):
+    rows = {b['appid']: (b['id_state'], b['known_users'], b['known_groups']) for b in bind.pd._bots_view()}
+    assert rows == {'MAIN': ('same', 0, 0), 'BACK': ('linked', 4, 1), 'OTHER': ('none', 0, 0), 'OFF': ('', 0, 0)}
+
+
+@pytest.mark.parametrize('query, word', [
+    ({}, 'appid'), ({'appid': 'NOPE'}, 'appid'), ({'appid': 'BACK', 'id_type': 'union'}, 'id_type'),
+    ({'appid': 'MAIN', 'id_type': 'union_openid'}, '相同'), ({'appid': 'OTHER', 'id_type': 'union_openid'}, '关联'), ({'appid': 'OFF', 'id_type': 'union_openid'}, '没有收到过'),
+])
+async def test_bind_refuses_bad_target(bind, query, word):
+    """★ 统一 ID 只给已关联主机器人的 bot:其余状态绑上去只会认不出任何人。"""
+    status, body = await _bind_call(bind, **query)
+    assert status == 400 and word in body['message'] and bind.calls == [] and bind.audits == []
+
+
+async def test_bind_to_a_bot_the_framework_does_not_allow(bind, monkeypatch):
+    """主框架没勾选的机器人发不来任何事件,绑过去插件就停了:拦下并说明去哪里勾选。"""
+    monkeypatch.setattr(bind.pd.helpers, 'allowed_bots', lambda: {'MAIN'})
+    status, body = await _bind_call(bind, appid='BACK', id_type='union_openid')
+    assert status == 400 and '插件模块' in body['message'] and bind.calls == []
+    assert (await _bind_call(bind, appid='MAIN'))[0] == 200
+
+
+async def test_bind_by_either_id(bind):
+    """审计写明换绑前后的机器人与 ID 类型,拿不到昵称的只写 appid。"""
+    assert (await _bind_call(bind, appid='BACK', id_type='union_openid'))[1] == {'success': True, 'warning': False, 'message': '已绑定'}
+    await _bind_call(bind, appid='OTHER')
+    assert bind.calls == [('BACK', 'union_openid'), ('OTHER', 'openid')]
+    assert [a[:3] for a, _k in bind.audits] == [('config', '换绑机器人', '主机 MAIN（OpenID） → 备用机 BACK（统一 ID）'), ('config', '换绑机器人', '备用机 BACK（统一 ID） → OTHER（OpenID）')]
+
+
+@pytest.mark.parametrize('current, before', [('MAIN', '未绑定（自动使用 主机 MAIN）'), ('AUTO', '未绑定（自动使用 AUTO）'), ('', '未绑定')])
+async def test_first_binding_is_audited_with_the_bot_used_so_far(bind, monkeypatch, current, before):
+    """没绑定过时写自动用着的那个;写盘失败的那次也记下从什么换到什么。"""
+    from plugins.LGTBot_ElainaBot.mod import state
+    monkeypatch.setattr(state, 'bind_bot_appid', '')
+    monkeypatch.setattr(bind.pd.helpers, 'get_bound_appid', lambda: current)
+    monkeypatch.setattr(bind.pd._config, 'persist_bind', lambda *a: (False, '写入失败'))
+    assert (await _bind_call(bind, appid='OTHER'))[1]['success'] is False
+    assert bind.audits == [(('config', '换绑机器人', f'{before} → OTHER（OpenID）; 写入失败'), {'ok': False, 'result': ''})]
+
+
+def test_panel_data_tells_which_bot_is_serving(bind, monkeypatch):
+    """二次确认要写明哪个机器人停止服务:没绑定时给出自动用着的那个,与「有没有绑定」分开。"""
+    import json
+    from plugins.LGTBot_ElainaBot.mod import state
+    monkeypatch.setattr(state, 'bind_bot_appid', '')
+    monkeypatch.setattr(bind.pd.helpers, 'get_bound_appid', lambda: 'AUTO')
+    data = json.loads(bind.pd.get_data().replace('<\\/', '</'))
+    assert (data['bind_configured'], data['bind_current']) == ('', 'AUTO')
+
+
+async def test_bind_warns_when_the_engine_still_calls_old_code(bind, monkeypatch):
+    """★ 热重载后沿用旧引擎:引擎发消息走的还是旧模块里的绑定,提示要重启引擎,审计记警告。"""
+    from plugins.LGTBot_ElainaBot.mod import state
+    monkeypatch.setattr(state, 'engine_reused', True)
+    _status, body = await _bind_call(bind, appid='BACK', id_type='union_openid')
+    assert body['success'] and body['warning'] is True and '重启引擎' in body['message']
+    assert bind.audits[0][1]['result'] == bind.pd.audit.WARN
+
+
+def test_group_remark_found_under_either_bots_openid(monkeypatch, union_bind):
+    """群备注由主框架按各机器人的群 OpenID 记:绑定统一 ID 时,绑定机器人名下的优先,主机器人名下的也认。"""
+    pd = _pd()
+    union_bind('N1', 'P1', group=True)
+    union_bind('N2', 'P2', group=True)
+    monkeypatch.setattr(pd, '_group_remarks', lambda: {'N1': {'name': '新备注'}, 'P1': {'name': '旧备注'}, 'P2': '老群'})
+    monkeypatch.setattr(pd.userinfo, 'get_group_names', lambda gids: {})
+    assert pd.group_names(['P1', 'P2', 'P3']) == {'P1': '新备注', 'P2': '老群'}

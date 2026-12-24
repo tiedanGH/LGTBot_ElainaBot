@@ -55,15 +55,18 @@
         <span id="dash-bot-caret" class="dash-bot-caret">▸</span>
         <svg class="ui-icon title-icon"><use href="#i-bot"/></svg><span>机器人绑定</span>
       </h2>
-      <span id="dash-bot-unbound" class="dash-badge dash-badge-warn" style="display:none">未绑定机器人</span>
+      <span id="dash-bot-hint" class="dash-badge dash-badge-warn" style="display:none"></span>
       <div id="dash-bot-summary" class="dash-bot-summary"></div>
     </div>
     <div id="dash-bot-body" class="dash-bot-body collapsed">
       <p class="dash-pluginconf-desc">
         本插件仅服务<b>绑定的机器人</b>：消息收发、全量群数据、邀请链接、错误推送均使用该 bot，其他 bot 的事件被静默忽略。<b>未绑定时暂用框架第一个已启动的 bot</b>。
       </p>
+      <p class="dash-pluginconf-desc">
+        <b>OpenID</b> 是机器人自己的玩家 ID；<b>统一 ID</b> 需先在 QQ 管理端关联主机器人，与主机器人的玩家 ID 一致，可沿用原有数据。
+      </p>
       <div id="dash-bot-list" class="dash-bot-list"></div>
-      <div id="dash-bot-msg" class="dash-cache-msg"></div>
+      <div id="dash-bot-msg" class="dash-bot-msg"></div>
     </div>
   </section>
 

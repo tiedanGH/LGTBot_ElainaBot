@@ -34,6 +34,7 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -45,7 +46,7 @@ import zipfile
 from aiohttp import web
 
 from core.base.logger import get_logger, PLUGIN
-from ... import boot, helpers, state
+from ... import boot, helpers, identity, state
 from ...ops import audit, prebuilt
 from ...users import userinfo
 from ... import config as _config
@@ -658,13 +659,18 @@ def _remark_name(val) -> str:
     return str(val) if val else ''
 
 
+def _remark_of(remarks: dict, gid: str) -> str:
+    """群的备注名。备注按各机器人的 OpenID 记,绑定统一 ID 时绑定机器人与主机器人名下的都认。"""
+    return _remark_name(remarks.get(identity.to_native(helpers.get_bound_appid(), gid, group=True))) or _remark_name(remarks.get(gid))
+
+
 def group_names(gids) -> dict:
     """群 openid → 展示名:备注名优先,没有则取群名称;两样都没有的不在结果里(前端显示 openid)。定时任务标签也用。"""
     gids = [g for g in dict.fromkeys(gids) if g]
     if not gids:
         return {}
     remarks = _group_remarks()
-    out = {g: _remark_name(remarks.get(g)) for g in gids}
+    out = {g: _remark_of(remarks, g) for g in gids}
     need = [g for g in gids if not out[g]]
     if need:
         out.update(userinfo.get_group_names(need))
@@ -690,7 +696,7 @@ def _rooms_view(records: list) -> list:
     # 仅在存在群局时才读备注文件 / 查群名,省掉纯私聊场景的磁盘 IO 与查询
     remarks = _group_remarks() if gids else {}
     # 备注名已覆盖的群不必再查名字(备注优先级更高)
-    need = [g for g in gids if not _remark_name(remarks.get(g))]
+    need = [g for g in gids if not _remark_of(remarks, g)]
     gnames = userinfo.get_group_names(need) if need else {}
     out = []
     for rec in matches:
@@ -699,7 +705,7 @@ def _rooms_view(records: list) -> list:
         if is_uid:
             name, src = (userinfo.display_name(tid) or ''), 'user'
         else:
-            name, src = _remark_name(remarks.get(tid)), 'remark'
+            name, src = _remark_of(remarks, tid), 'remark'
             if not name:
                 name, src = gnames.get(tid, ''), 'group'
         out.append({
@@ -724,6 +730,17 @@ def _waiting_rooms_view() -> list:
     return _rooms_view(list(state.waiting_rooms.values()))
 
 
+def _id_view(appid: str) -> dict:
+    """机器人的统一 ID 状态与已记录统一 ID 的玩家数、群数。"""
+    users, groups = identity.counts(appid)
+    return {'id_state': identity.bot_state(appid), 'known_users': users, 'known_groups': groups}
+
+
+def _bots_view() -> list:
+    """框架里的机器人:规模与 ``_id_view``。"""
+    return [dict(b, **_id_view(b['appid'])) for b in helpers.list_framework_bots()]
+
+
 def get_data() -> str:
     """返回可嵌入 ``<script id="dashboard-data">`` 的 JSON 字符串。
 
@@ -737,9 +754,10 @@ def get_data() -> str:
         'engine_running': bool(boot.is_engine_running()),
         'matches': _active_matches_view(),
         'waiting': _waiting_rooms_view(),
-        'bots': helpers.list_framework_bots(),
-        'bound_appid': helpers.get_bound_appid(),
+        'bots': _bots_view(),
         'bind_configured': state.bind_bot_appid or '',
+        'bind_id_type': state.bind_id_type,
+        'bind_current': helpers.get_bound_appid(),
         'update_hint': _get_update_hint(),
         'reload_reason': state.RELOAD_REASON_DEFAULT,
         'bridge': _bridge_repo_link(),
@@ -1629,26 +1647,98 @@ def render_clear_match_7d() -> str:
 # 机器人绑定 —— register_route 真路由(要接 ?appid= 参数,不走 fragment 协议)
 # ─────────────────────────────────────────────────────────────────────────
 
-async def bind_bot_handler(request: 'web.Request') -> 'web.Response':
-    """``GET /api/ext/lgtbot/bind-bot?appid=<appid>`` —— 面板换绑机器人。
+def _engine_players() -> set:
+    """lgtbot.db 里全部玩家的 ID;只读这一列,很快放开读锁。"""
+    if not os.path.isfile(boot.DB_PATH):
+        return set()
+    conn = sqlite3.connect(f'file:{boot.DB_PATH}?mode=ro', uri=True, timeout=2.0)
+    try:
+        return {str(r[0]) for r in conn.execute('SELECT user_id FROM user')}
+    finally:
+        conn.close()
 
-    校验 appid 必须在框架 bot.yaml 配置列表内,然后由
-    ``config.persist_bind_bot_appid`` 写回 config.yaml(行级替换保注释)并
-    即时应用:更新 ``state.bind_bot_appid`` + 从新绑定 bot 的 data.db 重载
-    全量群集合。绑定切换后,其他 bot 的事件立刻被 dispatcher 静默忽略。
+
+def bind_match() -> dict:
+    """各机器人的 ID 能对上多少名现有玩家,换绑前据此判断原有数据能不能接着用:``{'players': 现有玩家数, 'bots': {appid: {'openid': 人数, 'union': 人数, **_id_view}}}``。
+
+    先从消息日志补录一遍统一 ID。OpenID 取主框架见过的用户,主框架按统一 ID 记的那些不算在内;没加载的机器人读不到,``openid`` 为 None。
+    """
+    players = _engine_players()
+    out = {}
+    for b in helpers.list_framework_bots():
+        appid, bot = b['appid'], helpers.get_bot(b['appid'])
+        if bot is not None and identity.bot_state(appid) != identity.SAME:
+            identity.backfill(appid, userinfo.log_days(), bot.log_service.query)
+        known = identity.known_users(appid)
+        unions = set(known.values())
+        rows = bot.log_service.query_data('SELECT user_id FROM users') if bot is not None else []
+        natives = ({str(r.get('user_id') or '') for r in rows or []} | set(known)) - unions
+        out[appid] = {'openid': len(natives & players) if bot is not None else None, 'union': len(unions & players), **_id_view(appid)}
+    return {'players': len(players), 'bots': out}
+
+
+async def bind_match_handler(request: 'web.Request') -> 'web.Response':
+    """``GET /api/ext/lgtbot/bind-bot/match`` —— 展开「机器人绑定」时读取,数据见 ``bind_match``。"""
+    try:
+        return web.json_response({'success': True, **await asyncio.to_thread(bind_match)})
+    except Exception as e:
+        log.warning(f'比对现有玩家失败: {e}')
+        return web.json_response({'success': False, 'message': f'比对现有玩家失败: {e}'})
+
+
+# 按统一 ID 绑定的前提是已关联主机器人;其余状态各自的原因
+_UNION_REFUSED = {
+    identity.SAME: '该机器人的统一 ID 与 OpenID 相同，请按 OpenID 绑定',
+    identity.NONE: '该机器人的消息里没有统一 ID，请先在 QQ 管理端关联主机器人',
+    '': '还没有收到过该机器人的消息，无法确认是否已关联主机器人',
+}
+
+
+_ID_LABEL = {identity.OPENID: 'OpenID', identity.UNION: '统一 ID'}
+
+
+def _bot_label(names: dict, appid: str) -> str:
+    """操作审计里的机器人:昵称 + appid,拿不到昵称时只写 appid。``names`` 是 {appid: 昵称}。"""
+    return f'{names.get(appid) or ""} {appid}'.strip()
+
+
+def _binding_label(names: dict) -> str:
+    """现在的绑定,写进操作审计。"""
+    current = helpers.get_bound_appid()
+    if state.bind_bot_appid:
+        return f'{_bot_label(names, current)}（{_ID_LABEL[state.bind_id_type]}）'
+    return f'未绑定（自动使用 {_bot_label(names, current)}）' if current else '未绑定'
+
+
+async def bind_bot_handler(request: 'web.Request') -> 'web.Response':
+    """``GET /api/ext/lgtbot/bind-bot?appid=<appid>&id_type=openid|union_openid`` —— 面板换绑机器人。
+
+    appid 必须在框架 bot.yaml 配置列表内,``union_openid`` 只给已关联主机器人的;由 ``config.persist_bind`` 写回 config.yaml(行级替换保注释)并即时应用,
+    之后其他 bot 的事件立刻被 dispatcher 静默忽略。引擎沿用着热重载前的回调时,发消息仍走旧的绑定,响应带 ``warning`` 提示重启引擎。
     """
     appid = (request.query.get('appid') or '').strip()
-    valid = {b['appid'] for b in helpers.list_framework_bots()}
-    if not appid or appid not in valid:
-        return web.json_response(
-            {'success': False, 'message': f'appid 无效或不在框架 bot 列表中: {appid!r}'},
-            status=400,
-        )
-    ok, msg = _config.persist_bind_bot_appid(appid)
-    audit.record('config', '换绑机器人',
-                 f'→ {appid}' + ('' if ok else f'; {msg}'), ok=ok)
+    id_type = (request.query.get('id_type') or identity.OPENID).strip()
+    names, allowed = {b['appid']: b['name'] for b in helpers.list_framework_bots()}, helpers.allowed_bots()
+    err = ''
+    if appid and allowed is not None and appid not in allowed:
+        err = '该机器人未被允许触发本插件，请先在主框架「插件模块」里勾选它'
+    elif not appid or appid not in names:
+        err = 'appid 无效或不在框架 bot 列表中'
+    elif id_type not in identity.ID_TYPES:
+        err = f'id_type 应为 {" 或 ".join(identity.ID_TYPES)}'
+    elif id_type == identity.UNION and identity.bot_state(appid) != identity.LINKED:
+        err = _UNION_REFUSED[identity.bot_state(appid)]
+    if err:
+        return web.json_response({'success': False, 'message': err}, status=400)
+    before = _binding_label(names)
+    ok, msg = _config.persist_bind(appid, id_type)
+    warning = ok and state.engine_reused
+    if warning:
+        msg += '；引擎仍在使用热重载前的绑定发送消息，重启引擎后完整生效'
+    audit.record('config', '换绑机器人', f'{before} → {_bot_label(names, appid)}（{_ID_LABEL[id_type]}）' + ('' if ok else f'; {msg}'),
+                 ok=ok, result=audit.WARN if warning else '')
     return web.json_response({
         'success': ok,
+        'warning': warning,
         'message': msg,
-        'bound_appid': helpers.get_bound_appid(),
     })

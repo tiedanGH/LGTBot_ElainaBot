@@ -203,6 +203,8 @@ function pcfgSplitList(text) {
 function pcfgOptionLabel(o, known) {
   if (o === '') return '不启用';
   if (o === 'any') return '自动选择';
+  if (o === 'openid') return 'openid（机器人自己的 OpenID）';
+  if (o === 'union_openid') return 'union_openid（统一 ID）';
   return known ? o : o + '（未知）';
 }
 

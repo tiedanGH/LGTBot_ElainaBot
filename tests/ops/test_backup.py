@@ -269,6 +269,26 @@ def test_restore_backup_rejects_missing_file():
     assert '不存在' in result['message']
 
 
+def test_id_mappings_are_backed_up_and_merged_back(monkeypatch):
+    """★ 各机器人的 ID 映射随包备份;恢复后内存里比备份新的不丢,写回换上来的旧文件。"""
+    from plugins.LGTBot_ElainaBot.mod import identity
+    db = os.path.join(boot.DATA_DIR, 'identity.db')
+    monkeypatch.setattr(identity, 'DB_PATH', db)
+    identity._learn(False, 'BOT', 'N' * 32, 'U' * 32)
+    identity.flush()
+    result = backup.create_backup()
+    assert 'data/identity.db' in result['included']
+    identity._learn(False, 'BOT', 'M' * 32, 'V' * 32)
+    identity.flush()
+    assert backup.restore_backup(result['zip_name'])['success']
+    conn = sqlite3.connect(db)
+    try:
+        assert sorted(r[0] for r in conn.execute('SELECT native FROM user_ids')) == ['M' * 32, 'N' * 32]
+    finally:
+        conn.close()
+        os.remove(db)
+
+
 def test_restore_backup_replaces_files_with_backup_content():
     """restore_backup 应把 data/ 下的文件还原为备份内容。"""
     _make_dummy_sqlite(boot.DB_PATH, table='t_backup')

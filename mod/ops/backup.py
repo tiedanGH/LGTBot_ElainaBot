@@ -24,7 +24,7 @@ import zipfile
 from datetime import datetime
 
 from core.base.logger import get_logger, PLUGIN
-from .. import boot
+from .. import boot, identity
 from . import audit
 
 log = get_logger(PLUGIN, 'LGTBot')
@@ -54,6 +54,8 @@ def _collect_sources() -> list[tuple[str, str, str]]:
     candidates: list[tuple[str, str, str]] = [
         # SQLite 核心数据(战绩 / 成就)
         ('data/engine/lgtbot.db',     boot.DB_PATH,        'sqlite'),
+        # 各机器人的 ID 映射
+        ('data/identity.db',          identity.DB_PATH,    'sqlite'),
         # 引擎 JSON 配置
         ('data/engine/lgtbot.json',   boot.CONF_PATH,      'plain'),
         # 插件 yaml 配置
@@ -361,6 +363,8 @@ def _restore_backup(zip_name: str) -> dict:
                             except OSError as e:
                                 log.warning(f'[backup] 移走过期 sidecar {side} 失败: {e}')
 
+        if 'data/identity.db' in replaced:
+            identity.resync()
         log.info(f'[backup] ✅ 已恢复 {zip_name},替换 {len(replaced)} 文件,'
                  f'清理 {len(swept_sidecars)} 个过期 sidecar')
         return {

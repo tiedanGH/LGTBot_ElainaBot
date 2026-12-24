@@ -31,7 +31,7 @@ import yaml
 from aiohttp import web
 
 from core.base.logger import get_logger, PLUGIN
-from ... import boot, game_switch
+from ... import boot, game_switch, identity
 from ...helpers import join_note, split_note
 from ...ops import audit
 from ...announce import urgent
@@ -230,6 +230,7 @@ def _snapshot_runtime_tunables() -> dict:
     from ... import dispatcher as _dispatcher, helpers as _helpers, state as _state
     return {
         'bind_bot_appid': _state.bind_bot_appid or '',
+        'bind_id_type': _state.bind_id_type,
         'image_hosting': _uploader.SELECTED_BACKEND or '',
         'refresh_wait_timeout': float(_quota.REFRESH_WAIT_TIMEOUT),
         'button_cooldown': float(_dispatcher.BUTTON_COOLDOWN),
@@ -497,6 +498,10 @@ def _validate_config_yaml(text: str) -> tuple[list, list]:
             if isinstance(val, bool) or not isinstance(val, (int, float)):
                 errors.append(f'{key} 应为数值，当前是 {type(val).__name__}')
 
+    id_type = data.get('bind_id_type')
+    if isinstance(id_type, str) and id_type not in identity.ID_TYPES:
+        errors.append(f'bind_id_type 应为 {" 或 ".join(identity.ID_TYPES)}')
+
     # 值级规则(类型已过关的字段才检查)。'any' 恒合法(自动依次尝试);
     # 合法名单为空(模块未加载)时无法校验,放行给运行时兜底。
     backend = data.get('image_hosting')
@@ -541,7 +546,7 @@ def _field_kind(default) -> str:
 
 
 def _form_fields() -> list:
-    """可视化编辑的字段表,顺序与 DEFAULT_CONFIG 一致;拿得到图床名单时图床给下拉选项。"""
+    """可视化编辑的字段表,顺序与 DEFAULT_CONFIG 一致;绑定使用的 ID 给下拉选项,图床拿得到名单时也给。"""
     fields = []
     for key, default in _plugin_config.DEFAULT_CONFIG.items():
         field = {'key': key, 'label': _plugin_config.CONFIG_LABELS.get(key, key),
@@ -550,6 +555,8 @@ def _form_fields() -> list:
             backends = sorted(_valid_backends())
             if backends:
                 field.update(kind='select', options=['any', *backends, ''])
+        elif key == 'bind_id_type':
+            field.update(kind='select', options=list(identity.ID_TYPES))
         fields.append(field)
     return fields
 

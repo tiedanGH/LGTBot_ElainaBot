@@ -182,6 +182,7 @@ mod/quota: fix race                            # 不要带路径
 | `state`       | 共享可变全局状态容器（`pending_buttons` / `event_loop` / `started` 等）                                                                                                   |
 | `boot`        | C++ 扩展加载（顺序敏感：`chdir` + `RTLD_GLOBAL` + `ctypes.CDLL` 预加载）                                                                                                   |
 | `config`      | `data/config.yaml` 读写                                                                                                                                        |
+| `identity`    | 各机器人的 ID 映射记录 + 绑定统一 ID 时的转换。插件内部一律用内部 ID，凡是收事件、发消息、直接调主框架接口、查主框架的库、接收外部填写的 ID，都要经它换算（用法见模块 docstring）                                                       |
 | `helpers`     | 通用工具（sender / mention / target_key / 主动推送权限）                                                                                                                 |
 | `callbacks`   | C++ 引擎回调实现（`cb_*` 入口 + 异步发送）；模块路径被 `.cc` 崩溃恢复按名 import，不能挪                                                                                                   |
 | `dispatcher`  | `@handler` 注册（消息派发 + INTERACTION）                                                                                                                            |
@@ -288,6 +289,7 @@ PluginManager 文件保存触发热重载时：
 | 被动回复按场景限量：群聊同一 `msg_id` 5 条 / 60 分钟，单聊 4 条 / 60 分钟           | 倒数第 2 条起挂「🔄 刷新会话」按钮，最后一条改「⚠️ 最终刷新」；超量阻塞等待 ≤15s（`quota.ref_quota/ref_ttl/refresh_threshold` 按 key 前缀取值）     |
 | INTERACTION 事件的 `event_id` 独立计一轮配额（群聊私信都是 5 条），5 分钟过期        | 用户点按钮 → 新 event_id → 新一轮额度                                                                                  |
 | 群消息 `msg_id` 可私聊回复发送者：需好友关系，有效期与次数按群聊算、与群内回复共用               | 私信无可用引用时 `quota.borrow_group_ref` 借本人 60 分钟内的群消息 msg_id；非好友 / 越权被拒时 `release_ref` 退回、`block_borrow` 暂停 1 小时 |
+| 统一 ID（`union_openid`）只有消息、入群、加好友等事件带，按钮回调与 `mentions` 不带     | `identity` 在后台为每个机器人记下 ID 映射，按钮靠映射认人；认不出时拦下提示，绝不拿原生 ID 顶替                                                   |
 | 媒体消息（`msg_type=7`）不解析 `<@openid>`                            | 在 `helpers.humanize_mentions` 中转 `@昵称`                                                                      |
 | 媒体消息无法挂按钮（QQ 协议）                                             | 仅文本回复附按钮                                                                                                    |
 | Markdown 图片 URL 必须 QQ 开放平台报备的域名                              | 直发本地图片无法内嵌 markdown                                                                                         |

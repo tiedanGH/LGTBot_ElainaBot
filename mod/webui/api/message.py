@@ -19,7 +19,7 @@ from aiohttp import web
 
 from core.base.logger import get_logger, PLUGIN
 
-from ... import boot, config, helpers
+from ... import boot, config, helpers, identity
 from ...ops import audit
 from ...users import userinfo
 from .build import _err, request_token
@@ -108,7 +108,7 @@ def _who(uid: str, name: str) -> str:
 # ─────────────────────────────────────────────────────────────────────────
 
 def parse_message(body) -> 'tuple[str, str] | str':
-    """请求体 → ``(group_openid, content)``;不合规时返回说明。"""
+    """请求体 → ``(群的内部 ID, content)``;不合规时返回说明。"""
     if not isinstance(body, dict):
         return '请求体不是合法 JSON 对象'
     gid, content = body.get('group_openid') or '', body.get('content')
@@ -118,7 +118,7 @@ def parse_message(body) -> 'tuple[str, str] | str':
         return '缺少消息内容（content）'
     if len(content.strip()) > CONTENT_MAX:
         return f'消息内容最多 {CONTENT_MAX} 字'
-    return gid.strip(), content.strip()
+    return identity.accept(gid.strip(), group=True), content.strip()
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -157,6 +157,7 @@ async def simulate_handler(request: 'web.Request') -> 'web.Response':
     uid = uid.strip() if isinstance(uid, str) else ''
     if not helpers.valid_openid(uid):
         return _err(400, 'user_openid 应为 32 位字母或数字' if uid else '缺少发送者 openid（user_openid）', code='bad_request')
+    uid = identity.accept(uid)
     gid, content = parsed
     from ... import dispatcher
     from ..pages import dashboard as page_dashboard
@@ -215,6 +216,7 @@ async def settings_post_handler(request: 'web.Request') -> 'web.Response':
         openid = body['create'].strip() if isinstance(body['create'], str) else ''
         if not helpers.valid_openid(openid):
             return _fail('OpenID 应为 32 位字母或数字')
+        openid = identity.accept(openid)
         if any(u['openid'] == openid for u in users):
             return _fail('该玩家已有 Token，如需更换请重新生成')
         note = _note(body)

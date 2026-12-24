@@ -106,6 +106,13 @@ async def test_delete_removes_the_record_and_audits(pt, audits):
     assert audits[-1] == ('title', '删除头衔记录', f'{U9}：共 2 个头衔')
 
 
+async def test_lookup_returns_the_internal_id(pt, union_bind):
+    """绑定统一 ID 时按绑定机器人的 OpenID 查,返回统一 ID,后面的保存都用它。"""
+    union_bind('E' * 32, U1)
+    body = _body(await pt.lookup_handler(_Req(openid='E' * 32)))
+    assert (body['openid'], body['name']) == (U1, '铁蛋')
+
+
 async def test_lookup_requires_32_chars_and_list_sorts_named_first(pt):
     for bad in ('a b', 'U1', U1[:-1], U1 + 'A'):
         assert (await pt.lookup_handler(_Req(openid=bad))).status == 400, bad

@@ -31,7 +31,7 @@ import threading
 import time
 
 from core.base.logger import get_logger, PLUGIN
-from .. import boot
+from .. import boot, identity
 from ..helpers import sanitize_md_name, split_note, valid_openid
 from . import userinfo
 
@@ -1160,7 +1160,7 @@ def set_draw_config(cfg) -> str | None:
         return '至少要给一个颜色配置概率'
     if not isinstance(groups, list) or not all(isinstance(g, str) for g in groups):
         return '开放群聊格式错误'
-    rows = [split_note(g) for g in groups if g.strip()]
+    rows = [(identity.accept(g, group=True), note) for g, note in map(split_note, filter(str.strip, groups))]
     bad = next((i for i, (g, _note) in enumerate(rows, 1) if not valid_openid(g)), 0)
     if bad:
         return f'开放群聊第 {bad} 行不是有效的群 OpenID（应为 32 位字母或数字）'

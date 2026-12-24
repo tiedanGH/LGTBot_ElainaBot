@@ -18,6 +18,7 @@ import time
 
 from aiohttp import web
 
+from ... import identity
 from ...ops import audit
 from ...users import shop, titles, userinfo
 
@@ -182,6 +183,7 @@ async def lookup_handler(request) -> 'web.Response':
     openid = str(request.query.get('openid') or '').strip()
     if not titles.valid_openid(openid):
         return _fail('OpenID 应为 32 位字母或数字')
+    openid = identity.accept(openid)
     return web.json_response({'success': True, 'openid': openid, 'name': userinfo.get_name(openid),
                               'avatar': userinfo.avatar_url(openid), 'exists': titles.get(openid) is not None})
 

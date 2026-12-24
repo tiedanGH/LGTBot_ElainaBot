@@ -122,6 +122,9 @@ async def _call_backend(hosting, backend: str, data: bytes, filename: str,
         log.warning(f'image_hosting 模块无图床 {backend!r}(已移除或未安装),上传跳过')
         return None
     sender, _tm = _bound_sender_and_tm()
+    if target_id:
+        from .. import helpers, identity
+        target_id = identity.to_native(helpers.get_bound_appid(), target_id, group=not target_is_uid)
     kwargs = {
         'filename': filename,
         'file_name': filename,

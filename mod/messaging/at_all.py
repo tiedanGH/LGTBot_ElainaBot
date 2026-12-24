@@ -14,7 +14,7 @@ from datetime import datetime
 
 from core.base.logger import get_logger, PLUGIN
 
-from .. import helpers
+from .. import helpers, identity
 from . import log_attribution
 from ..ops import audit, scheduler
 from ..stats import metrics
@@ -55,6 +55,8 @@ async def _check_bot_state(sender, gid: str) -> None:
     """机器人须是该群管理员 / 群主,且该群开了主动推送权限。"""
     try:
         data, _err = await sender.get_group_bot_state(gid, return_error=True)
+    except identity.UnknownTarget as e:
+        raise AtAllError(404, 'group_unknown', '机器人还没有该群的记录，群里有人发过消息后才能发送') from e
     except Exception as e:
         log.warning(f'[@全体] 查询群 {gid} 的 bot_state 失败: {e}')
         data = None

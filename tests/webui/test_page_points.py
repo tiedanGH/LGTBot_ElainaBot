@@ -83,6 +83,13 @@ async def test_config_saves_valid_values_and_audits_only_changes(pp, audits):
     assert audits[-1][2] == f'移除开放群聊 {G1}（活动群）'
 
 
+async def test_search_by_openid_returns_the_internal_id(pp, union_bind):
+    union_bind('E' * 32, U1)
+    points.award_win(U1)
+    row, = _body(await pp.search_handler(_Req(openid='E' * 32)))['results']
+    assert (row['openid'], row['points'], row['exists']) == (U1, 1, True)
+
+
 async def test_search_by_name_or_openid_carries_points_and_whether_listed(pp):
     """找玩家:带当前胜点、今日第一的次数,以及在不在玩家列表里(有胜点或背包物品);两种查法一致。"""
     points.award_win(U1)

@@ -40,6 +40,7 @@ def _reset_tunables(monkeypatch):
     测试内随意下发,teardown 由 monkeypatch 自动还原,不串到其他测试文件。
     (uploader.SELECTED_BACKEND / URL_CACHE_TTL 由 conftest 的 autouse 复位。)"""
     monkeypatch.setattr(state, 'bind_bot_appid', '')
+    monkeypatch.setattr(state, 'bind_id_type', 'openid')
     monkeypatch.setattr(quota, 'REFRESH_WAIT_TIMEOUT', 15.0)
     monkeypatch.setattr(dispatcher, 'BUTTON_COOLDOWN', 3.0)
     monkeypatch.setattr(callbacks, 'NOTIFY_GROUPS', ())
@@ -122,6 +123,32 @@ def test_bind_bot_appid_bool_and_garbage_still_ignored():
     assert state.bind_bot_appid == ''
 
 
+def test_bind_id_type_accepts_only_known_values():
+    """★ 填错时保留现值而不是退回默认:按另一种 ID 收发会让原有数据全部对不上。缺字段 / 留空才按默认。"""
+    config._apply_runtime_tunables(_base_cfg(bind_id_type='union_openid'))
+    assert state.bind_id_type == 'union_openid'
+    for bad in ('union', 'UNION_OPENID', True, ['openid']):
+        config._apply_runtime_tunables(_base_cfg(bind_id_type=bad))
+        assert state.bind_id_type == 'union_openid', bad
+    config._apply_runtime_tunables(_base_cfg(bind_id_type=None))
+    assert state.bind_id_type == 'openid'
+
+
+def test_ids_of_the_bound_bot_become_internal_ids(monkeypatch, union_bind):
+    """★ 绑定统一 ID 时,管理员 / 通知群 / 直推用户填的是绑定机器人的 OpenID 也认,换成统一 ID 下发;认不出的原样。"""
+    union_bind('N1', 'U1')
+    union_bind('NG', 'UG', group=True)
+    cfg = _base_cfg(bind_id_type='union_openid', admin_uids=['N1', 'U2'], notify_groups=['NG', 'UG', 'G9'], sandbox_dm_users=['N1', 'U1'])
+    monkeypatch.setattr(config, '_get_ctx', lambda: None)
+    monkeypatch.setattr(config, 'DEFAULT_CONFIG', cfg)
+    monkeypatch.setattr(config, 'ADMIN_UIDS', ())
+    assert config.load_plugin_config() == 'U1,U2' and config.ADMIN_UIDS == ('U1', 'U2')
+    assert callbacks.NOTIFY_GROUPS == ('UG', 'G9')
+    assert callbacks.SANDBOX_DM_USERS == frozenset({'U1'})
+    config._apply_runtime_tunables(_base_cfg(sandbox_dm_users=['all'], bind_id_type='union_openid'))
+    assert callbacks.DM_PUSH_ALL is True
+
+
 def test_notify_groups_normalized_to_tuple_of_str():
     """多个群:strip + 去空 + 去重保序;裸数字群号(yaml 不带引号)按字符串收下。"""
     config._apply_runtime_tunables(
@@ -148,6 +175,13 @@ def test_validator_warns_not_errors_on_numeric_id_fields():
 
     errors2, _w2 = page_config._validate_config_yaml('image_hosting: 123')
     assert any('image_hosting' in e for e in errors2)
+
+
+def test_validator_rejects_unknown_id_type():
+    pytest.importorskip('aiohttp')
+    from plugins.LGTBot_ElainaBot.mod.webui.pages import config as page_config
+    for text, bad in (('bind_id_type: union', True), ('bind_id_type: 1', True), ('bind_id_type: union_openid', False), ('bind_id_type:', False)):
+        assert any('bind_id_type' in e for e in page_config._validate_config_yaml(text)[0]) is bad, text
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -360,7 +394,7 @@ def test_image_hosting_defaults_to_any():
 
 
 # ─────────────────────────────────────────────────────────────────────────
-# persist_bind_bot_appid —— 行级替换保注释
+# persist_bind —— 行级替换保注释
 # ─────────────────────────────────────────────────────────────────────────
 
 def _cfg_path():
@@ -390,23 +424,34 @@ def test_persist_bind_replaces_line_and_keeps_comments(_cfg_file):
                 "admin_uids:\n  - U1\n")
     with open(_cfg_file, 'w', encoding='utf-8') as f:
         f.write(original)
-    ok, msg = config.persist_bind_bot_appid('  NEW  ')
-    assert ok is True and isinstance(msg, str)
+    ok, msg = config.persist_bind('  NEW  ', 'union_openid')
+    assert ok is True and '统一 ID' in msg
     text = open(_cfg_file, encoding='utf-8').read()
-    assert "bind_bot_appid: 'NEW'" in text            # 已替换且去空格
+    assert "bind_bot_appid: 'NEW'\n" in text and "bind_id_type: 'union_openid'\n" in text     # 已替换且去空格
     assert 'OLD' not in text
     assert '# 我手写的注释' in text and 'admin_uids:' in text
-    assert state.bind_bot_appid == 'NEW'              # 运行时同步生效
+    assert (state.bind_bot_appid, state.bind_id_type) == ('NEW', 'union_openid')              # 运行时同步生效
+    assert config.persist_bind('NEW')[0] and "bind_id_type: 'openid'\n" in open(_cfg_file, encoding='utf-8').read()
+    assert state.bind_id_type == 'openid'
+
+
+def test_persist_bind_reports_scale_or_not_loaded(_cfg_file, monkeypatch):
+    """提示里写换绑后的规模;机器人还没加载时说明启动后才开始服务,不显示成 0 个群。"""
+    counts = {'users': 9, 'groups': 4, 'friends': 2, 'full': 3, 'push': 1}
+    monkeypatch.setattr(helpers, 'bot_counts', lambda appid: counts if appid == 'A1' else dict.fromkeys(counts))
+    assert config.persist_bind('A1', 'union_openid') == (True, '已按统一 ID 绑定 A1；群聊 4 个，全量 3 个，可主动推送 1 个')
+    assert config.persist_bind('OFF') == (True, '已按 OpenID 绑定 OFF；该机器人尚未加载，启动后开始服务')
 
 
 def test_persist_bind_appends_with_comment_when_key_absent(_cfg_file):
     """老配置文件没有这个 key → 带注释补进来(而不是静默丢弃),并按代码顺序排到 admin_uids 前面。"""
     with open(_cfg_file, 'w', encoding='utf-8') as f:
         f.write('admin_uids: []')                      # 末尾无换行
-    ok, _msg = config.persist_bind_bot_appid('A1')
+    ok, _msg = config.persist_bind('A1')
     assert ok is True
     text = open(_cfg_file, encoding='utf-8').read()
-    assert text == f"# {config.CONFIG_COMMENTS['bind_bot_appid']}\nbind_bot_appid: 'A1'\nadmin_uids: []\n"
+    assert text == (f"# {config.CONFIG_COMMENTS['bind_bot_appid']}\nbind_bot_appid: 'A1'\n"
+                    f"# {config.CONFIG_COMMENTS['bind_id_type']}\nbind_id_type: 'openid'\nadmin_uids: []\n")
 
 
 def test_rebind_invalidates_push_permission_cache(_cfg_file, monkeypatch):
@@ -414,7 +459,7 @@ def test_rebind_invalidates_push_permission_cache(_cfg_file, monkeypatch):
     否则新 bot 会沿用上一个 bot 的推送资格判定(该挂刷新按钮的群不挂,或反之)。"""
     from plugins.LGTBot_ElainaBot.mod import helpers
     helpers._push_cache()['G1'] = (True, 9e9)
-    config.persist_bind_bot_appid('NEWBOT')
+    config.persist_bind('NEWBOT')
     assert helpers._push_cache() == {}
 
     helpers._push_cache()['G1'] = (True, 9e9)
@@ -422,9 +467,20 @@ def test_rebind_invalidates_push_permission_cache(_cfg_file, monkeypatch):
     assert helpers._push_cache() == {}
 
 
+@pytest.mark.parametrize('rebind', [lambda: config.persist_bind('B'), lambda: config._apply_runtime_tunables(_base_cfg(bind_bot_appid='B'))])
+def test_rebind_drops_the_old_bots_passive_refs(_cfg_file, rebind):
+    """★ 面板换绑与改配置后热重载都要丢掉旧 bot 的被动引用,否则换绑后的回复会先走旧 bot;没绑定时不动。"""
+    quota.refresh_ref('g:G1', 'msg_id', 'OLD', 'A')
+    quota.refresh_ref('g:G1', 'msg_id', 'NEW', 'B')
+    config._apply_runtime_tunables(_base_cfg())
+    assert len(quota._active_ref['g:G1']) == 2
+    rebind()
+    assert [r['ref_value'] for r in quota._active_ref['g:G1']] == ['NEW']
+
+
 def test_persist_bind_creates_file_and_clears_binding(_cfg_file):
     """文件不存在照样落地;空串 = 解除绑定(回到自动第一个)。"""
-    ok, _msg = config.persist_bind_bot_appid('')
+    ok, _msg = config.persist_bind('')
     assert ok is True
     assert "bind_bot_appid: ''" in open(_cfg_file, encoding='utf-8').read()
     assert state.bind_bot_appid == ''
@@ -438,9 +494,9 @@ def test_persist_bind_reports_failure_without_touching_state(monkeypatch, _cfg_f
     def _boom(*a, **k):
         raise OSError('disk full')
     monkeypatch.setattr('builtins.open', _boom)
-    ok, msg = config.persist_bind_bot_appid('NEW')
+    ok, msg = config.persist_bind('NEW', 'union_openid')
     assert ok is False and 'config.yaml' in msg
-    assert state.bind_bot_appid == 'KEEP'
+    assert (state.bind_bot_appid, state.bind_id_type) == ('KEEP', 'openid')
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -744,6 +800,8 @@ def test_form_fields_follow_code_order_with_kinds(monkeypatch):
     assert kinds['text_at_as_mention'] == 'bool' and kinds['menu_game_buttons'] == 'list'
     assert kinds['active_push_daily_limit'] == 'int' and kinds['button_cooldown'] == 'float'
     assert kinds['bind_bot_appid'] == 'str'
+    id_type = next(f for f in fields if f['key'] == 'bind_id_type')
+    assert id_type['kind'] == 'select' and id_type['options'] == ['openid', 'union_openid']
     hosting = next(f for f in fields if f['key'] == 'image_hosting')
     assert hosting['kind'] == 'select' and hosting['options'] == ['any', 'cos', 'nature', '']
     assert all(f['label'] == config.CONFIG_LABELS[f['key']] and f['hint'] for f in fields)

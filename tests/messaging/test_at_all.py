@@ -560,6 +560,29 @@ async def test_api_lists_pending_and_finished_reservations(token, sender):
     assert data['reservations'] == pending[:1] and data['history'] == [sent]
 
 
+async def test_group_without_record_is_refused_with_its_own_code(token, sender, monkeypatch, union_bind):
+    """绑定统一 ID、机器人还没见过这个群:不占次数,用单独的错误码说明原因。"""
+    from plugins.LGTBot_ElainaBot.mod import identity
+    at_all_api, _b = _api()
+    monkeypatch.setattr(at_all.helpers, 'get_sender', lambda appid='': identity.outbound('BOT', sender))
+    resp = await at_all_api.at_all_handler(_Req(token=token, body={'group_openid': GID, 'content': 'x'}))
+    assert resp.status == 404 and _body(resp)['code'] == 'group_unknown'
+    assert sender.sent == [] and metrics.at_all_used(GID) == 0
+
+
+async def test_api_takes_the_group_openid_of_the_bound_bot(token, sender, union_bind):
+    """★ 绑定统一 ID 时,群填绑定机器人的 OpenID 也认:次数、预约与查询都按统一 ID 算,同一个群换个写法不能多发一次。"""
+    at_all_api, _b = _api()
+    native = 'D' * 32
+    union_bind(native, GID, group=True)
+    resp = await at_all_api.at_all_handler(_Req(token=token, body={'group_openid': native, 'content': 'x'}))
+    assert resp.status == 200 and _body(resp)['group_openid'] == GID and metrics.at_all_used(GID) == 1
+    assert _body(await at_all_api.at_all_handler(_Req(token=token, body={'group_openid': GID, 'content': 'x'})))['code'] == 'at_all_limit'
+    item = await at_all.reserve(GID, '明天', time.time() + 86400)
+    data = _body(await at_all_api.list_handler(_Req(token=token, query={'group_openid': native})))
+    assert [r['task_id'] for r in data['reservations']] == [item['id']]
+
+
 async def test_api_list_rejects_a_bad_group_openid(token):
     at_all_api, _b = _api()
     resp = await at_all_api.list_handler(_Req(token=token, query={'group_openid': GID[:31]}))

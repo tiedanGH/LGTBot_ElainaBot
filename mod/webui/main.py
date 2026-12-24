@@ -118,6 +118,7 @@ _BACKUP_DELETE_ROUTE   = '/api/ext/lgtbot/backup/delete'
 _BACKUP_DOWNLOAD_ROUTE = '/api/ext/lgtbot/backup/download'
 # 仪表盘「机器人绑定」换绑端点(要接 ?appid= 参数,同样走 register_route)
 _BIND_BOT_ROUTE       = '/api/ext/lgtbot/bind-bot'
+_BIND_MATCH_ROUTE     = '/api/ext/lgtbot/bind-bot/match'
 # 检查 / 执行更新(走 register_route 在工作线程里跑,见 _threaded;JS 侧 DASH_ROUTES)
 _DASH_CHECK_UPDATE_ROUTE     = '/api/ext/lgtbot/update/check'
 _DASH_DO_UPDATE_ROUTE        = '/api/ext/lgtbot/update/pull'        # 更新桥接层 (git pull --ff-only origin main)
@@ -252,7 +253,7 @@ _PUBLIC_ROUTE = accounts.PUBLIC_PREFIX + '*'
 
 # 子账号可用的面板路由,按所属标签;'restart' 归重启权限。不在这里的(页面设置、子账号与公开页面管理、消息 API 的 Token 与模拟发送)只有主管理员能用
 _SUB_ROUTE_TABS = {route: tab for tab, routes in (
-    ('dashboard', (_BIND_BOT_ROUTE, _DASH_CHECK_UPDATE_ROUTE, _DASH_DO_UPDATE_ROUTE, _DASH_DO_UPDATE_FORCE_ROUTE, _DASH_UPDATE_SUBMODULE_ROUTE, _DASH_RESET_SUBMODULE_ROUTE, _DASH_INIT_REPO_ROUTE,
+    ('dashboard', (_BIND_BOT_ROUTE, _BIND_MATCH_ROUTE, _DASH_CHECK_UPDATE_ROUTE, _DASH_DO_UPDATE_ROUTE, _DASH_DO_UPDATE_FORCE_ROUTE, _DASH_UPDATE_SUBMODULE_ROUTE, _DASH_RESET_SUBMODULE_ROUTE, _DASH_INIT_REPO_ROUTE,
                    _DASH_DOWNLOAD_UPDATE_ROUTE)),
     ('config', (_CONFIG_SAVE_ROUTE, _GAMES_LIST_ROUTE, _GAMES_SAVE_ROUTE)),
     ('prebuilt', (_PREBUILT_LIST_ROUTE, _PREBUILT_DOWNLOAD_ROUTE, _PREBUILT_TESTMIRRORS_ROUTE, _PREBUILT_MIRROR_ROUTE, _PREBUILT_UPLOAD_ROUTE)),
@@ -742,6 +743,7 @@ def register():
     web_pages.register_route('GET', _BACKUP_DELETE_ROUTE, page_backup.delete_handler, auth=True)
     web_pages.register_route('GET', _BACKUP_DOWNLOAD_ROUTE, page_backup.download_handler, auth=True)
     web_pages.register_route('GET', _BIND_BOT_ROUTE, page_dashboard.bind_bot_handler, auth=True)
+    web_pages.register_route('GET', _BIND_MATCH_ROUTE, page_dashboard.bind_match_handler, auth=True)
     web_pages.register_route('POST', _BUILD_TARGET_ROUTE, page_build.target_handler, auth=True)
     for route, fn in _THREADED_ROUTES:
         web_pages.register_route('GET', route, _threaded(fn, route in _UPDATE_REASON_ROUTES), auth=True)
@@ -818,6 +820,7 @@ def unregister():
     web_pages.unregister_route('GET', _BACKUP_DELETE_ROUTE)
     web_pages.unregister_route('GET', _BACKUP_DOWNLOAD_ROUTE)
     web_pages.unregister_route('GET', _BIND_BOT_ROUTE)
+    web_pages.unregister_route('GET', _BIND_MATCH_ROUTE)
     web_pages.unregister_route('POST', _BUILD_TARGET_ROUTE)
     for route, _fn in _THREADED_ROUTES:
         web_pages.unregister_route('GET', route)

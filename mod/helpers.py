@@ -9,7 +9,7 @@ import time
 import asyncio
 
 from core.base.logger import get_logger, PLUGIN
-from . import boot, state
+from . import boot, identity, state
 from .users import userinfo
 
 log = get_logger(PLUGIN, 'LGTBot')
@@ -211,7 +211,7 @@ def delta_suffix(cur, base) -> str:
 
 
 # ──── bot 绑定(config.yaml: bind_bot_appid) ──────────────────────────────
-# 本插件所有出站消息 / 数据库读取都固定走**绑定 bot**:配置了且在线用配置的,否则回退框架第一个 bot。
+# 本插件所有出站消息 / 数据库读取都固定走**绑定 bot**:配置了就只认它,没配置用框架第一个 bot。
 # 解析每次调用惰性完成(bot 列表在框架侧可能晚于插件加载就绪,启动时缓存会拿到空)。
 # 来自其他 bot 的入站事件由 ``is_foreign_event`` 在 dispatcher 各 handler 顶部静默挡掉。
 
@@ -219,57 +219,59 @@ def delta_suffix(cur, base) -> str:
 #   · is_full_access      全量消息权限 —— bot 收得到群里非 @ 的普通消息
 #   · allow_proactive_msg 主动推送权限 —— bot 可不依赖被动 msg_id 主动发消息
 # 已退群的记录不计:框架 _handle_group_del 只置 in_group=0,权限位原样残留。
-_SQL_GROUP_PERMS = (
-    'SELECT SUM(is_full_access = 1) AS full_n, '
-    '       SUM(allow_proactive_msg = 1) AS push_n '
+_SQL_BOT_COUNTS = (
+    'SELECT COUNT(*) AS groups_n, SUM(is_full_access = 1) AS full_n, SUM(allow_proactive_msg = 1) AS push_n, '
+    '       (SELECT COUNT(*) FROM users) AS users_n, (SELECT COUNT(*) FROM members) AS friends_n '
     'FROM groups_users WHERE COALESCE(in_group, 1) = 1'
 )
+_BOT_COUNT_KEYS = ('users', 'groups', 'friends', 'full', 'push')
 
 
-def _count_group_perms(appid: str) -> dict:
-    """统计指定 bot 的两类群权限数量,``{'full': int|None, 'push': int|None}``。
-
-    数据是框架按实际收到的事件落库的 per-bot 持久事实,不依赖运行时集合,
-    故每个 bot(含未绑定的)都能各自统计。bot 未加载 / 查询失败 → 两项均 None(前端显 —)。
-    """
-    none = {'full': None, 'push': None}
+def get_bot(appid: str):
+    """按 appid 取框架里已加载的 BotInstance,没有返回 None。"""
     try:
         from core.bot.manager import _bot_manager_ref
-        if _bot_manager_ref is None:
-            return none
-        bot = _bot_manager_ref._bots.get(appid)
-        if bot is None:
-            return none
-        rows = bot.log_service.query_data(_SQL_GROUP_PERMS)
-        if not rows:
-            return {'full': 0, 'push': 0}
-        # SUM 在空表上返回 NULL,是真的一个都没有
-        return {'full': int(rows[0].get('full_n') or 0), 'push': int(rows[0].get('push_n') or 0)}
+        return _bot_manager_ref._bots.get(appid) if _bot_manager_ref is not None else None
+    except Exception:
+        return None
+
+
+def allowed_bots() -> set | None:
+    """主框架「插件模块」里允许触发本插件的机器人,没有限定返回 None;不在里面的机器人,本插件收不到它的事件。"""
+    try:
+        from core.bot.manager import _bot_manager_ref
+        return set(_bot_manager_ref.plugin_manager.get_plugin_bots().get('LGTBot_ElainaBot') or ()) or None
+    except Exception:
+        return None
+
+
+def bot_counts(appid: str) -> dict:
+    """指定 bot 的规模:``users`` 用户、``groups`` 所在群、``friends`` 好友、``full`` 全量消息群、``push`` 主动推送群。
+
+    数据是框架按实际收到的事件落库的 per-bot 持久事实,每个 bot(含未绑定的)都能各自统计。未加载 / 查询失败时全部为 None(前端显 —)。
+    """
+    bot = get_bot(appid)
+    try:
+        rows = bot.log_service.query_data(_SQL_BOT_COUNTS) if bot is not None else None
+        if rows:
+            # SUM 在空表上返回 NULL,是真的一个都没有
+            return {k: int(rows[0].get(f'{k}_n') or 0) for k in _BOT_COUNT_KEYS}
     except Exception as e:
-        log.warning(f'查询 bot {appid} 群权限数失败: {e}')
-        return none
+        log.warning(f'查询 bot {appid} 的数据统计失败: {e}')
+    return dict.fromkeys(_BOT_COUNT_KEYS)
 
 
 def list_framework_bots() -> list[dict]:
-    """枚举主框架 bot.yaml 里配置的机器人,供面板选择。
-
-    ``[{'appid', 'qq', 'full_volume', 'proactive'}]``:后两项分别是该 bot 的
-    **全量消息**群数与**主动推送**群数(见 ``_count_group_perms`` —— 两种权限
-    由 QQ 后台分别开通,数量通常不等,面板要各显各的)。未加载 / 查询失败为 None。
-    """
+    """枚举主框架 bot.yaml 里配置的机器人,供面板选择:``[{'appid', 'qq', 'name', 'loaded', 'allowed', **bot_counts}]``;``name`` 是机器人昵称,未加载或还没拉到时为空,``allowed`` 见 ``allowed_bots``。"""
     try:
         from core.base.config import cfg as core_cfg
-        out = []
+        out, allowed = [], allowed_bots()
         for b in core_cfg.get_bot_configs() or []:
             appid = str(b.get('appid') or '').strip()
             if appid:
-                perms = _count_group_perms(appid)
-                out.append({
-                    'appid': appid,
-                    'qq': str(b.get('robot_qq') or '').strip(),
-                    'full_volume': perms['full'],
-                    'proactive': perms['push'],
-                })
+                bot = get_bot(appid)
+                name = str(getattr(bot, 'name', '') or '')
+                out.append({'appid': appid, 'qq': str(b.get('robot_qq') or '').strip(), 'name': '' if name == appid else name, 'loaded': bot is not None, 'allowed': allowed is None or appid in allowed, **bot_counts(appid)})
         return out
     except Exception as e:
         log.warning(f'枚举框架 bot 配置失败: {e}')
@@ -277,46 +279,50 @@ def list_framework_bots() -> list[dict]:
 
 
 def get_bound_appid() -> str:
-    """解析当前绑定 bot 的 appid。
+    """当前绑定 bot 的 appid:配置了就是它,没加载也不拿别的 bot 顶替 —— 各 bot 的 openid 互不通用,顶替会把别的 ID 写进数据。
 
-    优先级:``state.bind_bot_appid`` 配置了且该 bot 已加载 → 用配置;
-    否则框架第一个已加载 bot;无 bot 返回 ``''``。
+    没配置时用第一个已加载、且主框架允许触发本插件的 bot,一个都没有返回 ``''``。
     """
+    cfgd = (state.bind_bot_appid or '').strip()
+    if cfgd:
+        return cfgd
     try:
         from core.bot.manager import _bot_manager_ref
-        if _bot_manager_ref is None or not _bot_manager_ref._bots:
-            return ''
-        bots = _bot_manager_ref._bots
-        cfgd = (state.bind_bot_appid or '').strip()
-        if cfgd and cfgd in bots:
-            return cfgd
-        return next(iter(bots.keys()))
+        # 引擎线程与整页渲染不在主框架给的插件身份里,看得到全部 bot,要自己按限定挑
+        allowed = allowed_bots()
+        return next((a for a in _bot_manager_ref._bots if allowed is None or a in allowed), '')
     except Exception:
         return ''
 
 
 def get_bound_bot():
-    """返回绑定 bot 的 BotInstance;无可用 bot 返回 None。"""
-    try:
-        from core.bot.manager import _bot_manager_ref
-        appid = get_bound_appid()
-        if not appid or _bot_manager_ref is None:
-            return None
-        return _bot_manager_ref._bots.get(appid)
-    except Exception:
-        return None
+    """返回绑定 bot 的 BotInstance;没加载返回 None。"""
+    appid = get_bound_appid()
+    return get_bot(appid) if appid else None
+
+
+_OFFLINE_WARN_S = 600.0
+# 启动阶段各 bot 陆续就绪,头一分钟不提醒
+_offline_warn_at = time.monotonic() + 60.0
 
 
 def is_foreign_event(event) -> bool:
-    """事件是否来自**非绑定** bot —— True 时调用方应静默 return(不打日志)。
+    """事件是否来自**非绑定** bot —— True 时调用方应静默 return。
 
     多 bot 部署下,其他 bot 收到的消息也会进到本插件的 handler;绑定后本插件
-    只服务一个 bot,其余事件完全忽略(不回复、不计日志、不刷配额)。
+    只服务一个 bot,其余事件完全忽略(不回复、不计日志、不刷配额)。绑定的 bot 没加载时插件整个不响应,隔一阵记一条日志提醒。
     """
+    global _offline_warn_at
     bound = get_bound_appid()
     if not bound:
         return False   # 无 bot 可解析时不拦(单以防误伤;此时本来也无事件)
-    return (event.appid or '') != bound
+    if (event.appid or '') == bound:
+        return False
+    now = time.monotonic()
+    if now >= _offline_warn_at and get_bot(bound) is None:
+        _offline_warn_at = now + _OFFLINE_WARN_S
+        log.warning(f'⚠️ 绑定的机器人 {bound} 没有加载，其他机器人的消息不会处理；请检查它的启动日志，或在仪表盘「机器人绑定」换绑')
+    return True
 
 
 def get_bot_uin(appid: str = '') -> str:
@@ -352,15 +358,16 @@ def get_sender(appid: str = ''):
 
     appid 为空 / 未加载时返回**绑定 bot** 的 sender ——
     崩溃通知、补发道歉等无事件上下文的出站路径都固定从绑定 bot 发出。
+    绑定统一 ID 时返回的是会换算 ID 的包装(见 ``identity.outbound``),调用方一律传内部 ID。
     """
     try:
         from core.bot.manager import _bot_manager_ref
         if _bot_manager_ref is None or not _bot_manager_ref._bots:
             return None
-        if appid and appid in _bot_manager_ref._bots:
-            return _bot_manager_ref._bots[appid].sender
-        bot = get_bound_bot()
-        return bot.sender if bot is not None else None
+        if appid not in _bot_manager_ref._bots:
+            appid = get_bound_appid()
+        bot = _bot_manager_ref._bots.get(appid)
+        return identity.outbound(appid, bot.sender) if bot is not None else None
     except Exception as e:
         log.warning(f'获取 sender 失败: {e}')
         return None
@@ -374,6 +381,11 @@ _PUSH_CACHE_KEY = 'group_push_cache'
 _PUSH_TTL = 300.0        # 查到确切结果的缓存时长
 _PUSH_MISS_TTL = 30.0    # bot 未就绪 / 查不到该群:短 TTL,别把「未知」当「无权限」钉死
 _PUSH_CACHE_MAX = 512    # 超过则先清理过期项(活跃群数远小于此,正常不会触发)
+
+
+def _group_row_id(gid: str) -> str:
+    """群在绑定 bot 的框架库里的群号。"""
+    return identity.to_native(get_bound_appid(), gid, group=True)
 
 
 def _push_cache() -> dict:
@@ -448,12 +460,9 @@ def refresh_group_push_permission(gid: str) -> None:
                                         else _PUSH_PROBE_INTERVAL):
             return
         marks[gid] = now
-        bot = get_bound_bot()
+        sender = get_sender()
         loop = state.event_loop
-        if bot is None or loop is None or loop.is_closed():
-            return
-        sender = getattr(bot, 'sender', None)
-        if sender is None:
+        if sender is None or loop is None or loop.is_closed():
             return
         asyncio.run_coroutine_threadsafe(_do_probe(sender, gid), loop)
     except Exception as e:
@@ -515,7 +524,7 @@ def is_full_group(gid: str) -> bool:
         if hit is not None and now < hit[1]:
             return hit[0]
         bot = get_bound_bot()
-        rows = bot.log_service.query_data(_SQL_GROUP_FULL, (gid,)) if bot is not None else []
+        rows = bot.log_service.query_data(_SQL_GROUP_FULL, (_group_row_id(gid),)) if bot is not None else []
         ok = bool(rows) and bool(rows[0].get('is_full_access'))
         if len(cache) >= _PUSH_CACHE_MAX:
             for k in [k for k, v in cache.items() if v[1] <= now]:
@@ -556,7 +565,7 @@ def can_push_group(gid: str) -> bool:
             return False
         # query_data 失败时**返回 [] 而不抛**(框架 _base.query 吞掉异常),空结果也可能是查询出错,
         # 与"没有该群"一样按无权限 + 短 TTL 处理。
-        rows = bot.log_service.query_data(_SQL_GROUP_PUSH, (gid,))
+        rows = bot.log_service.query_data(_SQL_GROUP_PUSH, (_group_row_id(gid),))
         if not rows:
             cache[gid] = (False, now + _PUSH_MISS_TTL)
             refresh_group_push_permission(gid)     # 该群还没被框架查过,拉一次

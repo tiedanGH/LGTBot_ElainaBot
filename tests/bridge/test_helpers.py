@@ -48,9 +48,10 @@ class _FakeLogService:
 
 
 class _FakeBot:
-    def __init__(self, appid, robot_qq='', rows=None, raises=False):
+    def __init__(self, appid, robot_qq='', rows=None, raises=False, name=''):
         self.appid = appid
         self.robot_qq = robot_qq
+        self.name = name or appid
         self.sender = object()
         self.log_service = _FakeLogService(rows, raises)
 
@@ -205,13 +206,43 @@ def test_get_bound_appid_prefers_configured_when_loaded(monkeypatch):
     assert helpers.get_bound_appid() == 'B'
 
 
-def test_get_bound_appid_falls_back_to_first_when_config_offline(monkeypatch):
-    """配置的 bot 没加载 → 回退框架第一个(不是返回空,否则整插件失声)。"""
+def test_bound_bot_offline_is_never_replaced(monkeypatch):
+    """★ 绑定的 bot 没加载(没起来、被封、已删除)时不拿别的 bot 顶替:各 bot 的 openid 互不通用,顶替会把别的 ID 写进数据。没配置才用框架第一个。"""
     _set_bots(monkeypatch, {'A': _FakeBot('A'), 'B': _FakeBot('B')})
     state.bind_bot_appid = 'NOT_LOADED'
+    assert helpers.get_bound_appid() == 'NOT_LOADED'
+    assert helpers.get_bound_bot() is None and helpers.get_sender() is None and helpers.get_bot_uin() == ''
+    assert helpers.is_foreign_event(types.SimpleNamespace(appid='A')) is True
+    state.bind_bot_appid = ''
     assert helpers.get_bound_appid() == 'A'
-    state.bind_bot_appid = ''          # 未配置同样回退第一个
-    assert helpers.get_bound_appid() == 'A'
+
+
+def test_unbound_picks_a_bot_the_framework_allows(monkeypatch):
+    """★ 没填绑定、主框架只允许部分 bot 触发本插件时,只在允许的里面挑:挑到别的 bot,引擎的消息会从收不到指令的那个发出去。"""
+    ref = _set_bots(monkeypatch, {a: _FakeBot(a) for a in 'ABC'})
+    state.bind_bot_appid = ''
+    for bots, want in ((['C', 'B'], 'B'), (['NOT_LOADED'], ''), ([], 'A')):
+        ref.plugin_manager = types.SimpleNamespace(get_plugin_bots=lambda b=bots: {'LGTBot_ElainaBot': b})
+        assert helpers.get_bound_appid() == want, bots
+
+
+def test_offline_bound_bot_is_reported_now_and_then(monkeypatch):
+    """绑定的 bot 没加载时插件不响应任何消息:记日志提醒,不逐条刷屏;启动头一分钟各 bot 还在就绪,不提醒;正常加载时忽略别的 bot 不提醒。"""
+    warned = []
+    monkeypatch.setattr(helpers.log, 'warning', warned.append)
+    clock = [100.0]
+    monkeypatch.setattr(helpers.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(helpers, '_offline_warn_at', 160.0)
+    _set_bots(monkeypatch, {'A': _FakeBot('A')})
+    state.bind_bot_appid = 'B'
+    ev = types.SimpleNamespace(appid='A')
+    for clock[0], total in ((100.0, 0), (161.0, 1), (200.0, 1), (161.0 + helpers._OFFLINE_WARN_S, 2)):
+        assert helpers.is_foreign_event(ev) is True
+        assert len(warned) == total
+    assert 'B' in warned[0]
+    _set_bots(monkeypatch, {'A': _FakeBot('A'), 'B': _FakeBot('B')})
+    clock[0] += 9999
+    assert helpers.is_foreign_event(ev) is True and len(warned) == 2
 
 
 def test_get_bound_appid_empty_without_bots(monkeypatch):
@@ -286,51 +317,56 @@ def _set_bot_configs(monkeypatch, configs, raises=False):
     monkeypatch.setattr(_core_cfg.cfg, 'get_bot_configs', _get, raising=False)
 
 
-def test_list_framework_bots_counts_two_distinct_permissions(monkeypatch):
-    """每项 {appid, qq, full_volume, proactive}。★ 两个数来自 groups_users 的
-    **不同权限位**:全量消息(收得到群内全部消息)与主动推送(发得出主动消息)
-    由 QQ 后台分别开通,数量通常不等,不能合并成一个数。
-    未加载的 bot 也在列表里,只是两项都为 None。"""
+def test_list_framework_bots_reports_each_bots_scale(monkeypatch):
+    """每项 {appid, qq, name, users, groups, friends, full, push}。★ 全量消息(收得到群内全部消息)与主动推送(发得出主动消息)
+    是 QQ 后台分别开通的两种权限,数量通常不等,各算各的。未加载的 bot 也在列表里,各项都为 None;昵称还没拉到时框架用 appid 顶着,当作没有。"""
     _set_bot_configs(monkeypatch, [
         {'appid': 'A', 'robot_qq': '10001'},
         {'appid': 'B', 'robot_qq': '20002'},
+        {'appid': 'C'},
         {'appid': '  ', 'robot_qq': 'x'},        # 空 appid → 丢弃
     ])
-    _set_bots(monkeypatch, {'A': _FakeBot('A', rows={
-        'groups_users': [{'full_n': 7, 'push_n': 3}]})})
-    out = helpers.list_framework_bots()
-    assert [b['appid'] for b in out] == ['A', 'B']
-    assert out[0] == {'appid': 'A', 'qq': '10001',
-                      'full_volume': 7, 'proactive': 3}
-    assert out[1]['full_volume'] is None and out[1]['proactive'] is None
+    row = {'users_n': 40, 'groups_n': 12, 'friends_n': 5, 'full_n': 7, 'push_n': 3}
+    _set_bots(monkeypatch, {'A': _FakeBot('A', rows={'groups_users': [row]}, name='铁蛋'), 'C': _FakeBot('C', rows={'groups_users': [row]})})
+    a, b, c = helpers.list_framework_bots()
+    assert a == {'appid': 'A', 'qq': '10001', 'name': '铁蛋', 'loaded': True, 'allowed': True, 'users': 40, 'groups': 12, 'friends': 5, 'full': 7, 'push': 3}
+    assert b == {'appid': 'B', 'qq': '20002', 'name': '', 'loaded': False, 'allowed': True, 'users': None, 'groups': None, 'friends': None, 'full': None, 'push': None}
+    assert (c['name'], c['qq']) == ('', '')
 
 
-def test_group_perm_count_excludes_left_groups(monkeypatch):
-    """★ 计数 SQL 必须排除已退群:框架 _handle_group_del 只置 in_group=0,
-    is_full_access / allow_proactive_msg 原样残留,不排除会把早退掉的群算进去。"""
-    bot = _FakeBot('A', rows={'groups_users': []})
+def test_bots_not_allowed_by_the_framework_are_marked(monkeypatch):
+    """主框架给本插件限定了机器人时标出其余的;没限定、或只限定了别的插件时都算允许。"""
+    _set_bot_configs(monkeypatch, [{'appid': 'A'}, {'appid': 'B'}])
+    ref = _set_bots(monkeypatch, {'A': _FakeBot('A'), 'B': _FakeBot('B')})
+    for bindings, want in (({'LGTBot_ElainaBot': ['A']}, [True, False]), ({'LGTBot_ElainaBot': []}, [True, True]), ({'other': ['B']}, [True, True])):
+        ref.plugin_manager = types.SimpleNamespace(get_plugin_bots=lambda b=bindings: b)
+        assert [b['allowed'] for b in helpers.list_framework_bots()] == want, bindings
+
+
+def test_bot_counts_exclude_left_groups(monkeypatch):
+    """★ 计数必须排除已退群:框架 _handle_group_del 只置 in_group=0,权限位原样残留,不排除会把早退掉的群算进去。真的表上算一遍。"""
+    con = sqlite3.connect(':memory:')
+    con.row_factory = sqlite3.Row
+    con.executescript("""
+        CREATE TABLE users (user_id TEXT); CREATE TABLE members (user_id TEXT);
+        CREATE TABLE groups_users (group_id TEXT, is_full_access INTEGER, allow_proactive_msg INTEGER, in_group INTEGER);
+        INSERT INTO users VALUES ('U1'), ('U2'), ('U3'); INSERT INTO members VALUES ('U1');
+        INSERT INTO groups_users VALUES ('G1', 1, 1, 1), ('G2', 1, 0, NULL), ('G3', 1, 1, 0), ('G4', 0, 1, 1);""")
+    bot = _FakeBot('A')
+    bot.log_service.query_data = lambda sql, params=(): [dict(r) for r in con.execute(sql, params)]
     _set_bots(monkeypatch, {'A': bot})
-    helpers._count_group_perms('A')
-    sql = bot.log_service.queries[0]
-    assert 'in_group' in sql
-    assert 'is_full_access' in sql and 'allow_proactive_msg' in sql
+    assert helpers.bot_counts('A') == {'users': 3, 'groups': 3, 'friends': 1, 'full': 2, 'push': 2}
 
 
 def test_list_framework_bots_survives_query_failure(monkeypatch):
     """单个 bot 查询抛错 → 该项 None,不影响其它项,更不能整个列表塌成 []。"""
     _set_bot_configs(monkeypatch, [{'appid': 'A', 'robot_qq': ''}])
     _set_bots(monkeypatch, {'A': _FakeBot('A', raises=True)})
-    assert helpers.list_framework_bots() == [
-        {'appid': 'A', 'qq': '', 'full_volume': None, 'proactive': None}]
-    # 空结果集 → 0(而非 None):表存在但没有任何有权限的群
-    _set_bots(monkeypatch, {'A': _FakeBot('A', rows={'groups_users': []})})
-    assert helpers.list_framework_bots()[0]['full_volume'] == 0
-    # SUM 在空表上返回 NULL → 归 0(是「一个都没有」,不是「不知道」;
-    # 只有旧表里**根本没有那一列**才算未知,见 legacy 用例)
-    _set_bots(monkeypatch, {'A': _FakeBot('A', rows={
-        'groups_users': [{'full_n': None, 'push_n': None}]})})
-    got = helpers.list_framework_bots()[0]
-    assert got['full_volume'] == 0 and got['proactive'] == 0
+    got, = helpers.list_framework_bots()
+    assert got['full'] is None and got['push'] is None and got['users'] is None
+    # SUM 在空表上返回 NULL → 归 0:是「一个都没有」,不是「不知道」
+    _set_bots(monkeypatch, {'A': _FakeBot('A', rows={'groups_users': [{'users_n': 0, 'groups_n': 0, 'friends_n': 0, 'full_n': None, 'push_n': None}]})})
+    assert helpers.bot_counts('A') == {'users': 0, 'groups': 0, 'friends': 0, 'full': 0, 'push': 0}
 
 
 def test_list_framework_bots_empty_on_config_failure(monkeypatch):

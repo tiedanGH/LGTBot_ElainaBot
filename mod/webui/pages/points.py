@@ -18,6 +18,7 @@ import time
 
 from aiohttp import web
 
+from ... import identity
 from ...ops import audit
 from ...users import points, shop, titles, userinfo
 
@@ -113,6 +114,7 @@ async def search_handler(request) -> 'web.Response':
     if openid:
         if not titles.valid_openid(openid):
             return _fail('OpenID 应为 32 位字母或数字')
+        openid = identity.accept(openid)
         return web.json_response({'success': True, 'results': [_player(openid, **record(openid))]})
     q = str(request.query.get('q') or '').strip()
     if not q:

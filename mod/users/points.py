@@ -15,7 +15,7 @@ import re
 import threading
 from datetime import datetime, timedelta
 
-from .. import boot
+from .. import boot, identity
 from ..helpers import split_note, valid_openid
 from .titles import _JsonFile
 
@@ -89,7 +89,7 @@ def set_config(cfg) -> str | None:
         return f'每日胜点第 {bad} 个应为 0–{VALUE_MAX} 的整数'
     if not isinstance(groups, list) or not all(isinstance(g, str) for g in groups):
         return '开放群聊格式错误'
-    rows = [split_note(g) for g in groups if g.strip()]
+    rows = [(identity.accept(g, group=True), note) for g, note in map(split_note, filter(str.strip, groups))]
     bad = next((i for i, (g, _note) in enumerate(rows, 1) if not valid_openid(g)), 0)
     if bad:
         return f'开放群聊第 {bad} 行不是有效的群 OpenID（应为 32 位字母或数字）'

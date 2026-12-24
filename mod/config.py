@@ -4,16 +4,17 @@
 
 字段（按 yaml 中出现顺序）：
   · bind_bot_appid: str              绑定机器人 appid（留空 = 框架第一个 bot），其他 bot 的事件静默忽略
+  · bind_id_type: str                绑定机器人使用的 ID：openid / union_openid（统一 ID，见 identity）
   · image_hosting: str               markdown 图片内嵌使用的图床名（默认 any = 自动依次尝试；留空 = 禁用）
   · refresh_wait_timeout: float      被动消息配额耗尽后等待刷新按钮的秒数
   · button_cooldown: float           回调按钮按用户共用的冷却秒数（刷新按钮除外），0 = 关闭
   · image_upload_dedup_ttl: float    同份图片重复上传去重 TTL（秒），0 = 关闭去重
   · active_push_daily_limit: int     单个群 / 用户每日主动消息条数上限（0 = 不限）
+  · text_at_as_mention: bool        全量群里「@机器人名称」文本前缀是否算 @
   · admin_uids: list[str]            LGTBot 内部管理员 openid 列表
   · notify_groups: list[str]         通知群 openid 列表（崩溃报告 / 熔断告警 / 自动重启说明向全部群主动推送）
   · sandbox_dm_users: list[str]      沙箱测试用户 openid 列表（私信主动直推；["all"] = 全员直推模式）
   · blocked_commands: list[str]      追加屏蔽指令（与 dispatcher 内置屏蔽表共同生效，命中的消息不转发给引擎）
-  · text_at_as_mention: bool        全量群里「@机器人名称」文本前缀是否算 @
   · sponsor_enabled: bool            赞助功能总开关（默认 False = 完全隐藏赞助入口与「赞助支持」指令）
   · new_at_format: bool              群聊 @ 是否使用官方新版标签（临时开关，默认 False = 沿用 <@openid>）
   · menu_game_buttons: list[str]     欢迎菜单的游戏快捷按钮列表（自动按每行 3 个排版）
@@ -30,7 +31,7 @@ import re
 import yaml
 
 from core.base.logger import get_logger, PLUGIN
-from . import state, boot
+from . import state, boot, identity
 
 log = get_logger(PLUGIN, 'LGTBot')
 
@@ -43,32 +44,34 @@ _DEFAULT_MENU_GAMES = [
 # 字段顺序即 config.yaml 的字段顺序,也是面板「插件配置」两列逐行的排布(相邻两项一行)
 DEFAULT_CONFIG = {
     'bind_bot_appid': '',
+    'bind_id_type': 'openid',
     'image_hosting': 'any',
     'refresh_wait_timeout': 15.0,
     'button_cooldown': 3.0,
     'image_upload_dedup_ttl': 60.0,
     'active_push_daily_limit': 1000,
+    'text_at_as_mention': True,
     'admin_uids': [],
     'notify_groups': [],
     'sandbox_dm_users': [],
     'blocked_commands': [],
-    'text_at_as_mention': True,
     'sponsor_enabled': False,
     'new_at_format': False,
     'menu_game_buttons': list(_DEFAULT_MENU_GAMES),
 }
 CONFIG_COMMENTS = {
     'bind_bot_appid': '绑定机器人 appid（可在仪表盘配置）：绑定后仅处理该 bot 的消息，其他 bot 的事件静默忽略；留空 = 自动使用第一个 bot',
+    'bind_id_type': '绑定使用的 ID（可在仪表盘配置）：openid = 机器人自己的 OpenID；union_openid = 统一 ID，关联了主机器人的 bot 可沿用原有数据',
     'image_hosting': '游戏图片走 Markdown 内嵌时使用的图床：默认自动选择可用图床，单选提升效率。失败回退 msg_type=7；留空 = 不启用图床',
     'refresh_wait_timeout': '被动消息配额耗尽时，等待用户点击「刷新」按钮的最长秒数，超时后改走主动消息',
     'button_cooldown': '回调按钮的用户级冷却秒数（刷新按钮除外）：冷却中点任意回调按钮机器人不回复；设 0 = 关闭',
     'image_upload_dedup_ttl': '同份图片重复上传去重 TTL（秒）：并发请求会共享上传结果；设 0 = 关闭去重',
     'active_push_daily_limit': '单个群 / 用户每日主动消息条数上限（官方接口限制）：用满后退回「刷新按钮」被动机制，次日 0 点自动恢复；设 0 = 不限制',
+    'text_at_as_mention': '把复制粘贴出来的「@机器人名称」文本前缀也当成 @（仅影响全量群）；关闭则只认真实 @',
     'admin_uids': '每行填写一个 LGTBot 超级管理员 OpenID：这些用户可执行 LGTBot 管理命令（如 %帮助 等）',
     'notify_groups': '每行填写一个 LGTBot 重要通知群 OpenID：引擎崩溃 / 引擎告警 / 自动重启 会同时推送给全部群',
     'sandbox_dm_users': '每行填写一个沙箱用户 OpenID：列表内用户私信走主动消息直推；填 all（仅此一项）= 全员直推模式',
     'blocked_commands': '每行填写一个屏蔽指令：命中的消息不再转发给引擎，用于化解与其他插件的指令冲突',
-    'text_at_as_mention': '把复制粘贴出来的「@机器人名称」文本前缀也当成 @（仅影响全量群）；关闭则只认真实 @',
     'sponsor_enabled': '赞助功能总开关（默认关闭）：开启后启用「赞助支持」指令，更多功能 / 关于 / 更新公告 下添加「赞助支持」按钮。第三方部署请保持 false',
     'new_at_format': '群聊 @ 成员使用官方新版 <qqbot-at-user> 标签；关闭则沿用旧版 <@openid>',
     'menu_game_buttons': '每行填写一个游戏名称：欢迎菜单里「游戏快捷开局」按钮列表，游戏名需与 /游戏列表 输出一致',
@@ -76,16 +79,17 @@ CONFIG_COMMENTS = {
 # 面板可视化编辑的字段名;说明文字直接用 CONFIG_COMMENTS
 CONFIG_LABELS = {
     'bind_bot_appid': '绑定机器人',
+    'bind_id_type': '绑定使用的 ID',
     'image_hosting': '图床',
     'refresh_wait_timeout': '刷新等待（秒）',
     'button_cooldown': '按钮冷却（秒）',
     'image_upload_dedup_ttl': '图片去重（秒）',
     'active_push_daily_limit': '每日主动消息上限',
+    'text_at_as_mention': '文本 @ 视为 @',
     'admin_uids': 'LGTBot 管理员',
     'notify_groups': '通知群',
     'sandbox_dm_users': '私信直推用户',
     'blocked_commands': '屏蔽指令',
-    'text_at_as_mention': '文本 @ 视为 @',
     'sponsor_enabled': '赞助功能',
     'new_at_format': '使用新版 @ 接口',
     'menu_game_buttons': '欢迎菜单快捷开局',
@@ -343,19 +347,20 @@ def load_plugin_config() -> str:
         log.warning(f'加载配置异常，使用默认值: {e}')
         cfg = dict(DEFAULT_CONFIG)
 
+    # 每次 @on_load 都重新下发，改完 config.yaml 在 Web UI reload 插件即生效，无需重启进程
+    _apply_runtime_tunables(cfg)
+
     global ADMIN_UIDS
     uids = cfg.get('admin_uids', [])
     if not isinstance(uids, list):
         log.warning('config.yaml 中 admin_uids 应为列表，已忽略')
         uids = []
-    clean_uids = tuple(_entries(uids))
+    # 绑定机器人与 ID 类型已经下发,填的是绑定机器人 OpenID 的在这里换成内部 ID
+    clean_uids = tuple(identity.accept(u) for u in _entries(uids))
     ADMIN_UIDS = clean_uids
     admins_str = ','.join(clean_uids)
     if admins_str:
         log.info(f'LGTBot 管理员配置：{len(clean_uids)} 人')
-
-    # 每次 @on_load 都重新下发，改完 config.yaml 在 Web UI reload 插件即生效，无需重启进程
-    _apply_runtime_tunables(cfg)
 
     return admins_str
 
@@ -371,9 +376,9 @@ def _apply_runtime_tunables(cfg: dict):
     from . import dispatcher as _dispatcher
 
     # ── bind_bot_appid ────────────────────────────────────────────────────
-    # 这里只落配置原值到 state,真正解析(在线校验 / 回退第一个)由 helpers.get_bound_appid() 每次调用惰性完成。
+    # 这里只落配置原值到 state,没配置时用哪个由 helpers.get_bound_appid() 每次调用惰性决定。
     raw_bind = cfg.get('bind_bot_appid', '')
-    # appid 是纯数字,不带引号时 yaml 解析成 int —— 按字符串接受;若直接忽略,绑定会在重启后静默回退第一个 bot
+    # appid 是纯数字,不带引号时 yaml 解析成 int —— 按字符串接受;若直接忽略,重启后会静默改用第一个 bot
     if isinstance(raw_bind, int) and not isinstance(raw_bind, bool):
         raw_bind = str(raw_bind)
     if not isinstance(raw_bind, str):
@@ -385,8 +390,20 @@ def _apply_runtime_tunables(cfg: dict):
         new = bind_appid or '(自动第一个)'
         log.info(f'bind_bot_appid: {old} → {new}')
         state.bind_bot_appid = bind_appid
-    # 主动推送权限是 per-bot 的,绑定可能变化时把 helpers.can_push_group 的 TTL 缓存打掉
+
+    # ── bind_id_type ──────────────────────────────────────────────────────
+    id_type = cfg.get('bind_id_type') or identity.OPENID
+    if id_type not in identity.ID_TYPES:
+        # 填错时保留现值:按另一种 ID 收发会让原有数据对不上
+        log.warning(f'bind_id_type 应为 {" / ".join(identity.ID_TYPES)}，已忽略 (got {id_type!r})')
+        id_type = state.bind_id_type
+    if state.bind_id_type != id_type:
+        log.info(f'bind_id_type: {state.bind_id_type} → {id_type}')
+        state.bind_id_type = id_type
+    # 主动推送权限与被动引用都是 per-bot 的,绑定可能变化时把权限缓存打掉、丢掉旧 bot 的引用
     helpers.invalidate_push_cache()
+    if bind_appid:
+        quota.keep_only_bot(bind_appid)
 
     # ── image_hosting ─────────────────────────────────────────────────────
     # 图床名单**动态**取自主框架模块 status();模块未加载时无法校验,保留原值 ——
@@ -475,6 +492,21 @@ def _apply_runtime_tunables(cfg: dict):
                      + ('（不限制）' if limit_i == 0 else ''))
             _callbacks.ACTIVE_PUSH_DAILY_LIMIT = limit_i
 
+    # ── text_at_as_mention ────────────────────────────────────────────────
+    # 只认真正的布尔值,'true' / 1 这类近似值按非法忽略并保留现值。
+    raw_text_at = cfg.get('text_at_as_mention', None)
+    if raw_text_at is None:
+        text_at_on = True
+    elif isinstance(raw_text_at, bool):
+        text_at_on = raw_text_at
+    else:
+        log.warning(f'text_at_as_mention 应为布尔值 true / false，已忽略 (got {raw_text_at!r})')
+        text_at_on = _dispatcher.TEXT_AT_AS_MENTION
+    if _dispatcher.TEXT_AT_AS_MENTION != text_at_on:
+        log.info(f'text_at_as_mention: {"开启" if text_at_on else "关闭"}'
+                 f'（原 {"开启" if _dispatcher.TEXT_AT_AS_MENTION else "关闭"}）')
+        _dispatcher.TEXT_AT_AS_MENTION = text_at_on
+
     # ── notify_groups ─────────────────────────────────────────────────────
     # 崩溃报告 / 崩溃熔断告警 / 自动重启说明都向**全部**群推送(见 callbacks.broadcast_notify)。
     # 纯数字群 id 不带引号时 yaml 解析成 int,str() 统一收下(同 bind_bot_appid)。
@@ -482,7 +514,7 @@ def _apply_runtime_tunables(cfg: dict):
     groups: list = []
     if isinstance(raw_groups, list):
         seen_g: set = set()
-        for gid in _entries(raw_groups):
+        for gid in (identity.accept(g, group=True) for g in _entries(raw_groups)):
             if gid not in seen_g:
                 seen_g.add(gid)
                 groups.append(gid)
@@ -500,7 +532,7 @@ def _apply_runtime_tunables(cfg: dict):
     # 混入其他项时按普通白名单处理:字面 'all' 不匹配任何真实 openid,等于无效项。
     raw_sandbox = cfg.get('sandbox_dm_users', None)
     if isinstance(raw_sandbox, list):
-        cleaned = _entries(raw_sandbox)
+        cleaned = [identity.accept(u) for u in _entries(raw_sandbox)]
     else:
         if raw_sandbox is not None:
             log.warning(f'sandbox_dm_users 应为字符串列表，已忽略 (got {type(raw_sandbox).__name__})')
@@ -533,21 +565,6 @@ def _apply_runtime_tunables(cfg: dict):
         log.info(f'blocked_commands: {len(_dispatcher.BLOCKED_COMMANDS)} → {len(blocked_t)} 条'
                  + (f' {list(blocked_t)}' if blocked_t else ''))
         _dispatcher.BLOCKED_COMMANDS = blocked_t
-
-    # ── text_at_as_mention ────────────────────────────────────────────────
-    # 只认真正的布尔值,'true' / 1 这类近似值按非法忽略并保留现值。
-    raw_text_at = cfg.get('text_at_as_mention', None)
-    if raw_text_at is None:
-        text_at_on = True
-    elif isinstance(raw_text_at, bool):
-        text_at_on = raw_text_at
-    else:
-        log.warning(f'text_at_as_mention 应为布尔值 true / false，已忽略 (got {raw_text_at!r})')
-        text_at_on = _dispatcher.TEXT_AT_AS_MENTION
-    if _dispatcher.TEXT_AT_AS_MENTION != text_at_on:
-        log.info(f'text_at_as_mention: {"开启" if text_at_on else "关闭"}'
-                 f'（原 {"开启" if _dispatcher.TEXT_AT_AS_MENTION else "关闭"}）')
-        _dispatcher.TEXT_AT_AS_MENTION = text_at_on
 
     # ── sponsor_enabled ───────────────────────────────────────────────────
     # **默认关闭**:插件市场里的第三方部署看不到任何收款引导。
@@ -595,14 +612,23 @@ def _apply_runtime_tunables(cfg: dict):
         _buttons.MENU_GAMES = games
 
 
-def persist_bind_bot_appid(appid: str) -> tuple[bool, str]:
-    """把面板选择的绑定 bot 写回 ``data/config.yaml`` 并即时应用到运行时。
+def _set_yaml_value(text: str, key: str, value: str) -> str:
+    """行级替换一个字符串字段,注释与手写内容原样保留;key 不存在(老配置文件)时带注释补进来,再按代码顺序挪到该在的位置。"""
+    line = f"{key}: '{value}'"
+    if re.search(rf'(?m)^{key}:', text):
+        return re.sub(rf'(?m)^{key}:.*$', line, text, count=1)
+    if text and not text.endswith('\n'):
+        text += '\n'
+    return order_config_yaml(text + f'# {CONFIG_COMMENTS[key]}\n{line}\n')
 
-    用**行级文本替换**而非 yaml 全量重写 —— 保住 ensure_config 生成的注释和
-    用户手写内容。key 不存在(老配置文件)时带注释补进来,再按代码顺序挪到该在的位置。
-    写盘成功后同步 ``state.bind_bot_appid`` 并作废主动推送权限缓存。
+
+def persist_bind(appid: str, id_type: str = identity.OPENID) -> tuple[bool, str]:
+    """把面板选择的绑定 bot 与使用的 ID 写回 ``data/config.yaml`` 并即时应用到运行时,返回 ``(ok, 提示)``。
+
+    写盘成功后才同步 ``state``,并作废主动推送权限缓存、丢掉旧 bot 的被动引用。
     """
     from . import helpers
+    from .messaging import quota
 
     appid = (appid or '').strip()
     path = _config_path()
@@ -612,25 +638,20 @@ def persist_bind_bot_appid(appid: str) -> tuple[bool, str]:
                 text = f.read()
         else:
             text = ''
-        new_line = f"bind_bot_appid: '{appid}'"
-        if re.search(r'(?m)^bind_bot_appid:', text):
-            text = re.sub(r'(?m)^bind_bot_appid:.*$', new_line, text, count=1)
-        else:
-            if text and not text.endswith('\n'):
-                text += '\n'
-            text = order_config_yaml(text + f"# {CONFIG_COMMENTS['bind_bot_appid']}\n{new_line}\n")
+        text = _set_yaml_value(_set_yaml_value(text, 'bind_bot_appid', appid), 'bind_id_type', id_type)
         with open(path, 'w', encoding='utf-8') as f:
             f.write(text)
     except Exception as e:
-        log.error(f'写回 bind_bot_appid 失败: {e}')
+        log.error(f'写回绑定机器人失败: {e}')
         return False, f'写入 config.yaml 失败: {e}'
 
-    old = state.bind_bot_appid or '(自动第一个)'
-    state.bind_bot_appid = appid
-    log.info(f'🤖 [面板换绑] bind_bot_appid: {old} → {appid or "(自动第一个)"}')
+    log.info(f'🤖 [面板换绑] {state.bind_bot_appid or "(自动第一个)"}（{state.bind_id_type}） → {appid or "(自动第一个)"}（{id_type}）')
+    state.bind_bot_appid, state.bind_id_type = appid, id_type
     helpers.invalidate_push_cache()      # 权限 per-bot,换绑后旧结论全部作废
-    resolved = helpers.get_bound_appid()
-    perms = helpers._count_group_perms(resolved) if resolved else {'full': None, 'push': None}
-    return True, (f'已绑定 {resolved or "(无可用 bot)"}；'
-                  f'全量群 {perms.get("full") or 0} 个、'
-                  f'可主动推送 {perms.get("push") or 0} 个')
+    if appid:
+        quota.keep_only_bot(appid)
+    done = f'已按{"统一 ID " if id_type == identity.UNION else " OpenID "}绑定 {appid or "框架第一个 bot"}'
+    n = helpers.bot_counts(helpers.get_bound_appid())
+    if n['groups'] is None:
+        return True, f'{done}；该机器人尚未加载，启动后开始服务'
+    return True, f'{done}；群聊 {n["groups"]} 个，全量 {n["full"]} 个，可主动推送 {n["push"]} 个'

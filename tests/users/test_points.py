@@ -63,6 +63,14 @@ def test_day_rolls_over_at_the_reset_time():
     assert points.today_counts(_at(5)) == {U1: 1}
 
 
+def test_open_groups_are_saved_by_internal_id(union_bind):
+    """绑定统一 ID 时,开放群聊填绑定机器人的群 OpenID 也认,换成统一 ID 保存,注释跟着走。"""
+    union_bind('D' * 32, G1, group=True)
+    _cfg([1], groups=['D' * 32 + ' #比赛群', G1])
+    assert points.config()['groups'] == [G1] and points.config()['group_notes'] == {G1: '比赛群'}
+    assert points.enabled(G1) is True
+
+
 def test_enabled_only_in_its_own_open_groups_with_some_points():
     """★ 只有胜点的开放群聊能获得,头衔获取的开放群聊不算;配置的胜点全为 0 或留空时哪里都不发。"""
     assert titles.set_draw_config(dict(titles.draw_config(), groups=[G1])) is None

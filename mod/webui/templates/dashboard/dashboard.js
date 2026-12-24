@@ -23,8 +23,9 @@ const DASH_ROUTES = {
   download_update:    '/api/ext/lgtbot/update/download',
 };
 
-/* 机器人绑定换绑端点(register_route 真路由,带 ?appid= 参数) */
+/* 机器人绑定:换绑(?appid= 与 ?id_type=),以及各机器人的 ID 能对上多少名现有玩家 */
 const BIND_BOT_ROUTE = '/api/ext/lgtbot/bind-bot';
+const BIND_MATCH_ROUTE = '/api/ext/lgtbot/bind-bot/match';
 
 /* 插件目录的 git 状态 ——
  *   'ok'     = .git 存在,「更新桥接层」按钮走 dashDoUpdate
@@ -183,53 +184,112 @@ function dashSetBotCollapsed(collapsed) {
   if (body) body.classList.toggle('collapsed', collapsed);
   if (caret) caret.textContent = collapsed ? '▸' : '▾';
   if (section) section.classList.toggle('is-collapsed', collapsed);
+  if (!collapsed) dashLoadBotMatch();
 }
 
 /* 绑定状态只认 config.yaml 里存下的 bind_bot_appid(bind_configured):没存就是未绑定,哪怕只有一个 bot、
-   运行时正暂用着它,也要点「绑定」写进配置。有绑定数据 → 首屏折叠,绑定成功后再折叠一次;其他刷新不动折叠态。 */
+   运行时正暂用着它,也要点「绑定」写进配置。绑定的机器人正常加载 → 首屏折叠,绑定成功后再折叠一次;其他刷新不动折叠态。 */
 let dashBotInited = false;
+let dashBotData = null;
+/* 各机器人的 ID 能对上多少名现有玩家(见 bind_match),展开时才读;没读到为 null */
+let dashBotMatch = null;
 
-/* 群权限数量的两个小字段 —— 全量消息与主动推送是 QQ 后台分别开通的两种权限,数量通常不等,所以各显各的。 */
-function dashBotPermHtml(bot) {
-  const vol = (bot.full_volume == null) ? '—' : bot.full_volume;
-  const push = (bot.proactive == null) ? '—' : bot.proactive;
-  return '<span class="dash-bot-vol vol-full" title="可接收群内全部消息的群数量">' +
-           '<svg class="ui-icon"><use href="#i-globe"/></svg>全量 ' +
-           escapeHtml(String(vol)) + '</span>' +
-         '<span class="dash-bot-vol vol-push" title="可发送主动消息的群数量">' +
-           '<svg class="ui-icon"><use href="#i-megaphone"/></svg>主动 ' +
-           escapeHtml(String(push)) + '</span>';
+const DASH_ID_LABEL = {openid: 'OpenID', union_openid: '统一 ID'};
+/* 规模数字:键、图标、名字、说明;全量消息与主动推送是群主分别开通的两种权限,数量通常不等 */
+const DASH_BOT_COUNTS = [
+  ['users', 'i-user', '用户', '与机器人互动过的用户数'],
+  ['groups', 'i-users', '群聊', '机器人所在的群数'],
+  ['friends', 'i-heart', '好友', '添加过机器人好友的人数'],
+  ['full', 'i-globe', '全量', '可接收群内全部消息的群数'],
+  ['push', 'i-megaphone', '主动', '可发送主动消息的群数'],
+];
+
+function dashBotCountsHtml(bot) {
+  return DASH_BOT_COUNTS.map(([key, icon, name, title]) =>
+    '<span class="dash-bot-vol vol-' + key + '" title="' + title + '"><svg class="ui-icon"><use href="#' + icon + '"/></svg>' +
+    name + ' ' + escapeHtml(String(bot[key] == null ? '—' : bot[key])) + '</span>').join('');
 }
 
-/* 折叠时紧跟标题的绑定摘要;bot 为空 = 未绑定,不渲染(标题旁另有「未绑定机器人」提示)。
-   offline:绑定的 bot 没加载,运行时正暂用别的 bot。 */
-function dashRenderBotSummary(bot, offline) {
+function dashBotNameHtml(bot) {
+  return (bot.name ? '<b class="dash-bot-name">' + escapeHtml(bot.name) + '</b>' : '') +
+    '<span class="dash-mono">' + escapeHtml(bot.appid) + '</span>' +
+    '<span class="dash-bot-qq">' + escapeHtml(bot.qq ? 'QQ：' + bot.qq : 'QQ 未配置') + '</span>';
+}
+
+/* 曾经关联过、现在消息里不再带有效的统一 ID */
+function dashBotUnionLost(bot) {
+  return bot.id_state === 'none' && bot.known_users > 0;
+}
+
+/* 折叠时紧跟标题的绑定摘要;bot 为空 = 未绑定,不渲染。 */
+function dashRenderBotSummary(bot, idType) {
   const el = document.getElementById('dash-bot-summary');
   if (!el) return;
   if (!bot) { el.innerHTML = ''; return; }
-  const qq = bot.qq ? ('QQ：' + bot.qq) : 'QQ 未配置';
+  const lost = idType === 'union_openid' && dashBotUnionLost(bot);
   el.innerHTML =
-    '<span class="dash-badge dash-badge-ok">已绑定</span>' +
-    (offline ? '<span class="dash-badge dash-badge-warn">未加载</span>' : '') +
-    '<span class="dash-bot-idline">' +
-      '<span class="dash-mono">' + escapeHtml(bot.appid) + '</span>' +
-      '<span class="dash-bot-qq">' + escapeHtml(qq) + '</span>' +
-    '</span>' +
-    '<span class="dash-bot-permline">' + dashBotPermHtml(bot) + '</span>';
+    '<span class="dash-badge dash-badge-ok">已绑定 ' + DASH_ID_LABEL[idType] + '</span>' +
+    (lost ? '<span class="dash-badge dash-badge-err">关联已失效</span>' : '') +
+    '<span class="dash-bot-idline">' + dashBotNameHtml(bot) + '</span>' +
+    '<span class="dash-bot-permline">' + dashBotCountsHtml(bot) + '</span>';
+}
+
+/* 某个机器人的某种 ID 能对上的现有玩家数;还没读到、或没有现有玩家时返回 null */
+function dashBotMatched(bot, idType) {
+  const m = dashBotMatch && dashBotMatch.players ? dashBotMatch.bots[bot.appid] : null;
+  return m ? m[idType === 'openid' ? 'openid' : 'union'] : null;
+}
+
+/* 一种 ID 一行:说明、匹配数、绑定按钮。why 非空时按钮不可用,原因写在按钮的提示里 */
+function dashBotIdRow(bot, idType, bound) {
+  let text = '', why = '';
+  if (!bot.allowed) {
+    why = '该机器人未被允许触发本插件，请先在主框架「插件模块」里勾选它';
+    text = '<span title="' + why + '">未允许触发本插件</span>';
+  } else if (idType === 'union_openid' && bot.id_state !== 'linked') {
+    const lost = dashBotUnionLost(bot);
+    text = lost ? '关联已失效' : ({same: '与 OpenID 相同', none: '未关联主机器人'}[bot.id_state] || '尚未收到消息');
+    why = lost ? '消息里不再带有效的统一 ID，请检查 QQ 管理端的关联设置'
+      : ({same: '统一 ID 与 OpenID 相同，按 OpenID 绑定即可', none: '消息里没有统一 ID，请先在 QQ 管理端关联主机器人'}[bot.id_state] ||
+         '还没有收到过该机器人的消息，无法确认是否已关联主机器人');
+    text = '<span' + (lost ? ' class="dash-msg-err"' : '') + ' title="' + why + '">' + text + '</span>';
+  } else {
+    if (idType === 'union_openid') text = '<span title="已记录统一 ID 的玩家数与群数">已记录 ' + escapeHtml(String(bot.known_users)) + ' 人 ' + escapeHtml(String(bot.known_groups)) + ' 群</span>';
+    else if (!bot.loaded) text = '<span class="dash-msg-warn">机器人未加载</span>';
+    const n = dashBotMatched(bot, idType);
+    if (n != null) {
+      text += '<span class="' + (n ? 'dash-msg-ok' : 'dash-msg-warn') + '" title="现有 ' + escapeHtml(String(dashBotMatch.players)) + ' 名玩家里能对上的人数">匹配 ' + escapeHtml(String(n)) + ' 人</span>';
+    }
+  }
+  return '<div class="dash-bot-idrow">' +
+    '<span class="dash-bot-idname">' + DASH_ID_LABEL[idType] + '</span>' +
+    '<span class="dash-bot-idtext">' + text + '</span>' +
+    (bound ? '<span class="dash-badge dash-badge-ok">当前绑定</span>'
+      : '<button class="dash-btn dash-btn-small" data-bind-appid="' + escapeHtml(bot.appid) + '" data-id-type="' + idType + '"' +
+        (why ? ' disabled title="' + why + '"' : '') + '>绑定</button>') +
+    '</div>';
 }
 
 function dashRenderBots(data) {
   const wrap = document.getElementById('dash-bot-list');
   if (!wrap) return;
+  dashBotData = data;
   const bots = data.bots || [];
   const configured = data.bind_configured || '';
-  dashRenderBotSummary(configured ? (bots.find(b => b.appid === configured) || {appid: configured}) : null,
-                       !!configured && configured !== (data.bound_appid || ''));
-  const unbound = document.getElementById('dash-bot-unbound');
-  if (unbound) unbound.style.display = configured ? 'none' : '';
+  const idType = data.bind_id_type || 'openid';
+  const bound = configured ? (bots.find(b => b.appid === configured) || {appid: configured}) : null;
+  dashRenderBotSummary(bound, idType);
+  /* 标题旁的提示,折叠与展开都显示 */
+  const hint = document.getElementById('dash-bot-hint');
+  if (hint) {
+    const why = !bound ? '未绑定机器人' : !bound.loaded ? '绑定的机器人未加载，暂不响应消息' : bound.allowed ? '' : '绑定的机器人未被允许触发本插件，暂不响应消息';
+    hint.style.display = why ? '' : 'none';
+    hint.className = 'dash-badge ' + (bound ? 'dash-badge-err' : 'dash-badge-warn');
+    hint.textContent = why;
+  }
   if (!dashBotInited) {
     dashBotInited = true;
-    dashSetBotCollapsed(!!configured);
+    dashSetBotCollapsed(!!(bound && bound.loaded && bound.allowed));
   }
   if (!bots.length) {
     wrap.innerHTML = '<span class="dash-msg-warn">未在主框架配置中发现任何机器人</span>';
@@ -237,47 +297,73 @@ function dashRenderBots(data) {
   }
   wrap.innerHTML = bots.map(b => {
     const isBound = b.appid === configured;
-    const qq = b.qq ? ('QQ：' + b.qq) : 'QQ 未配置';
     return '<div class="dash-bot-row' + (isBound ? ' bound' : '') + '">' +
-      '<span class="dash-bot-idline">' +
-        '<span class="dash-mono">' + escapeHtml(b.appid) + '</span>' +
-        '<span class="dash-bot-qq">' + escapeHtml(qq) + '</span>' +
-      '</span>' +
-      '<span class="dash-bot-permline">' +
-        dashBotPermHtml(b) +
-        (isBound
-          ? '<span class="dash-badge dash-badge-ok">当前绑定</span>'
-          : '<button class="dash-btn dash-btn-small" data-bind-appid="' +
-            escapeHtml(b.appid) + '">绑定</button>') +
-      '</span>' +
+      '<div class="dash-bot-line">' + dashBotNameHtml(b) + '</div>' +
+      '<div class="dash-bot-line">' + dashBotCountsHtml(b) + '</div>' +
+      '<div class="dash-bot-ids">' + ['openid', 'union_openid'].map(t => dashBotIdRow(b, t, isBound && t === idType)).join('') + '</div>' +
       '</div>';
   }).join('');
   wrap.querySelectorAll('[data-bind-appid]').forEach(btn => {
-    btn.addEventListener('click', () => dashBindBot(btn.dataset.bindAppid));
+    btn.addEventListener('click', () => dashBindBot(btn.dataset.bindAppid, btn.dataset.idType));
   });
 }
 
-async function dashBindBot(appid) {
-  const ok = await dashConfirm(
-    '确认绑定机器人 ' + appid + '？\n\n' +
-    '绑定后仅该 bot 的消息会被处理，全量群等数据切换为该 bot 的数据库，' +
-    '其他 bot 的事件将被静默忽略。',
-    {level: 'warn'}
-  );
-  if (!ok) return;
-  const msgEl = document.getElementById('dash-bot-msg');
+async function dashLoadBotMatch() {
+  try {
+    const r = await fetch(BIND_MATCH_ROUTE + TOKEN_QS, { cache: 'no-store' });
+    const data = await r.json();
+    if (!data.success) return;
+    dashBotMatch = data;
+    if (!dashBotData) return;
+    /* 读取时会从消息日志补录统一 ID,状态与人数以这次的为准 */
+    (dashBotData.bots || []).forEach(b => {
+      const m = data.bots[b.appid];
+      if (m) Object.assign(b, {id_state: m.id_state, known_users: m.known_users, known_groups: m.known_groups});
+    });
+    dashRenderBots(dashBotData);
+  } catch (e) {
+    /* 读不到就不显示匹配数,不影响绑定 */
+  }
+}
+
+/* 弹窗里的机器人:昵称（appid） */
+function dashBotLabel(appid) {
+  const bot = ((dashBotData && dashBotData.bots) || []).find(b => b.appid === appid);
+  return bot && bot.name ? bot.name + '（' + appid + '）' : appid;
+}
+
+async function dashBindBot(appid, idType) {
+  const n = dashBotMatched({appid}, idType);
+  const lines = ['确认按' + (idType === 'openid' ? ' OpenID ' : '统一 ID ') + '绑定机器人 ' + dashBotLabel(appid) + '？', '',
+                 '绑定后仅处理该 bot 的消息，其他 bot 的事件将被静默忽略。'];
+  if (n) lines.push('现有 ' + dashBotMatch.players + ' 名玩家中已能对上 ' + n + ' 名，原有数据可继续使用。');
+  if (n === 0) lines.push('现有 ' + dashBotMatch.players + ' 名玩家全部对不上：原有战绩、头衔、胜点将无法使用，新数据会另外记录！');
+  if (!await dashConfirm(lines.join('\n'), {level: n === 0 ? 'danger' : 'warn'})) return;
+  /* 换到另一个机器人时再确认一次;同一个机器人只换 ID,没有谁停止服务 */
+  const current = dashBotData && dashBotData.bind_current;
+  if (current && current !== appid && !await dashConfirm(
+    '再次确认：原机器人将停止服务，完全迁移至新机器人。\n\n' +
+    '原机器人：' + dashBotLabel(current) + '\n新机器人：' + dashBotLabel(appid) + '\n\n' +
+    '原机器人收到的消息不再处理，之后的回复、推送与通知全部由新机器人发送。',
+    {level: 'danger', okText: '换绑'})) return;
+  const show = (text, kind) => {
+    const el = document.getElementById('dash-bot-msg');
+    if (!el) return;
+    el.innerHTML = statusHtml(text, kind);
+    el.className = 'dash-bot-msg dash-msg-' + kind;
+  };
   try {
     const url = BIND_BOT_ROUTE + TOKEN_QS + (TOKEN_QS ? '&' : '?') +
-                'appid=' + encodeURIComponent(appid);
+                'appid=' + encodeURIComponent(appid) + '&id_type=' + idType;
     const r = await fetch(url, { cache: 'no-store' });
     const data = await r.json();
-    if (msgEl) msgEl.innerHTML = statusHtml(data.message || '', data.success ? 'ok' : 'err');
+    show(data.message || '', data.success ? (data.warning ? 'caution' : 'ok') : 'err');
     if (data.success) {
-      dashSetBotCollapsed(true);
+      if (!data.warning) dashSetBotCollapsed(true);
       dashRefreshAll();
     }
   } catch (e) {
-    if (msgEl) msgEl.innerHTML = statusHtml('请求失败：' + e.message, 'err');
+    show('请求失败：' + e.message, 'err');
   }
 }
 

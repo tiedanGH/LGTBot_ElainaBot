@@ -28,8 +28,12 @@ started: bool = False
 engine_request = threading.local()
 
 # config.yaml 的 bind_bot_appid 原值（'' = 自动取框架第一个 bot），由 config._apply_runtime_tunables 写入。
-# 解析由 helpers.get_bound_appid() 每次调用时惰性完成:插件可能早于 bot 就绪加载。
+# 没配置时用哪个由 helpers.get_bound_appid() 每次调用惰性决定:插件可能早于 bot 就绪加载。
 bind_bot_appid: str = ''
+# config.yaml 的 bind_id_type:'openid' 或 'union_openid',决定内部用哪种 ID(见 identity)
+bind_id_type: str = 'openid'
+# 本次加载沿用了热重载前的引擎:引擎仍在调用旧模块的回调,换绑等改动要重启引擎后才完整生效
+engine_reused: bool = False
 
 # ── 跨重载共享的可变容器(取自 boot 持久化字典) ──
 # 所有默认 key 由 ``boot._get_persistent()`` 集中保证,这里直接取下标即可。

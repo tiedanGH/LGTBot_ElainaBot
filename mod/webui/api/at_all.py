@@ -13,7 +13,7 @@ from datetime import datetime
 
 from aiohttp import web
 
-from ... import helpers
+from ... import helpers, identity
 from ...messaging import at_all
 from ...ops import scheduler
 from .build import _check_auth, _err
@@ -122,7 +122,7 @@ async def at_all_handler(request: 'web.Request') -> 'web.Response':
     bad = None if keyboard is None else _keyboard_error(keyboard)
     if bad:
         return _err(400, bad, code='bad_keyboard')
-    gid = gid.strip()
+    gid = identity.accept(gid.strip(), group=True)
     try:
         if send_at is None:
             res = await at_all.send(gid, content.strip(), keyboard=keyboard)
@@ -150,6 +150,7 @@ async def list_handler(request: 'web.Request') -> 'web.Response':
     gid = (request.query.get('group_openid') or '').strip()
     if gid and not helpers.valid_openid(gid):
         return _err(400, 'group_openid 应为 32 位字母或数字', code='bad_request')
+    gid = identity.accept(gid, group=True)
     data = scheduler._read()
     pending = [_item(r, keyboard=r['keyboard'], created_at=_fmt(r['created_at'])) for r in data['at_all'] if gid in ('', r['gid'])]
     history = [_item(r, finished_at=_fmt(r['ts']), sent=r['ok'], detail=r['detail']) for r in data['history'] if gid in ('', r['gid'])]

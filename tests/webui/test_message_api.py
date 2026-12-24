@@ -144,6 +144,21 @@ async def test_create_user_rejects_bad_input(api, body, message):
     assert api.settings() == before and len(api.audits) == n
 
 
+async def test_ids_of_the_bound_bot_are_taken_as_internal_ids(api, union_bind):
+    """★ 绑定统一 ID 时,面板与调用方给绑定机器人的 OpenID 也认:存下来、转给引擎的都是统一 ID。"""
+    native, group = 'E' * 32, 'D' * 32
+    union_bind(native, UID)
+    union_bind(group, GID, group=True)
+    assert (await _post(api, {'create': native}))[0] == 200
+    user, = api.settings()['users']
+    assert user['openid'] == UID
+    assert await _post(api, {'create': UID}) == (400, {'success': False, 'message': '该玩家已有 Token，如需更换请重新生成'})
+    assert (await _send(api, user['token'], {'group_openid': group, 'content': '/加入'}))[0] == 200
+    resp = await api.simulate_handler(_Req(body={'user_openid': native, 'content': '赛况'}))
+    assert resp.status == 200
+    assert api.sent == [('public', ('/加入', UID, GID), UID), ('private', ('赛况', UID), UID)]
+
+
 async def test_admin_users_need_confirmation_and_are_marked(api, monkeypatch):
     """★ 超级管理员要带 confirm_admin 才新建,否则返回 confirm 交面板提示;建成后标记 admin,审计注明超级管理员;其 token 照常执行 % 指令;设置里的 admins 列出全部超级管理员(含没有 token 的)。"""
     monkeypatch.setattr(config, 'ADMIN_UIDS', (ADMIN,))

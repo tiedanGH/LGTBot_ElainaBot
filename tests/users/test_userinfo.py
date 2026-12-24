@@ -330,8 +330,8 @@ def test_group_activity_counts_only_groups_the_bot_is_in(fake_bot):
                    {'userid': 'U3', 'last_active': _day(0)}], 0),
     ])
     assert userinfo._group_activity(fake_bot) == {'U1': _day(-2), 'U2': _day(-1)}
-    assert userinfo._group_activity(fake_bot, 'U1') == {'U1': _day(-2)}
-    assert userinfo._group_activity(fake_bot, 'U3') == {}
+    assert userinfo._group_activity(fake_bot, ('U1',)) == {'U1': _day(-2)}
+    assert userinfo._group_activity(fake_bot, ('U3',)) == {}
     assert fake_bot.log_service.failed == []
 
 
@@ -487,3 +487,11 @@ def test_list_users_message_count_is_read_live(fake_bot):
     conn.close()
 
     assert userinfo.list_users()[0]['total_messages'] == 37
+
+
+def test_log_days_follow_the_framework_retention(monkeypatch):
+    """逐条日志留存几天就往前看几天;没设置或读不到按默认 5 天。"""
+    from core.base.config import cfg
+    for value, days in ((3, 3), (90, 90), (0, 5), (-1, 1), ('x', 5)):
+        monkeypatch.setattr(cfg, 'get', lambda *a, v=value, **k: v, raising=False)
+        assert userinfo.log_days() == [_day(-i) for i in range(days)], value

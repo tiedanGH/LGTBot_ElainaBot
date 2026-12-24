@@ -24,6 +24,10 @@
   连接(query_only=ON)+ 每库锁,任意线程安全;``_NAME_CACHE`` 的 dict 读写在
   GIL 下原子(C++ 线程读 / asyncio 线程写,最坏一次陈旧读,无需加锁)。
 
+★ 绑定统一 ID ★
+  入参与返回的 openid 都是内部 ID,查库时换成绑定 bot 的原生 ID(见 ``identity``);绑定 bot 没见过的玩家与群再到主机器人的
+  ``data.db`` 里按统一 ID 查昵称 / 群名 / 头像(见 ``home_appid``)。
+
 ★ 无持久状态 ★
   本模块不持有任何连接(data.db/wakeup.db 连接归 log_service,statistics.db
   为 per-call 只读连接),缓存热重载后冷启动重查即可 —— 不进 boot._get_persistent()。
@@ -43,6 +47,8 @@ from datetime import datetime, timedelta
 
 from core.base.logger import get_logger, PLUGIN
 
+from .. import identity
+
 log = get_logger(PLUGIN, 'LGTBot')
 
 # QQ 官方机器人头像直链(尺寸 40/100/140/640)
@@ -50,7 +56,7 @@ _AVATAR_URL_TPL = 'https://q.qlogo.cn/qqapp/{appid}/{openid}/{size}'
 
 # 昵称缓存:仅存非空名。框架不再改写非空的 users.name,最新值由 note_username 同步刷进来,可长期持有;
 # 空名不缓存:用户首个事件可能漏 username,之后补上时必须能查到。
-# 换绑 bot 不用清:openid 按 bot 隔离,旧 bot 留下的条目不会被新 bot 的 id 命中。
+# 换绑 bot 不用清:openid 按 bot 隔离,旧 bot 留下的条目不会被新 bot 的 id 命中;按统一 ID 换绑时同一个 ID 就是同一个人。
 _NAME_CACHE: dict[str, str] = {}
 _NAME_CACHE_MAX = 4096          # 超限整体清空(重查便宜)
 
@@ -69,6 +75,97 @@ def _bound_bot():
     return helpers.get_bound_bot()
 
 
+def _bound_appid() -> str:
+    from .. import helpers
+    return helpers.get_bound_appid()
+
+
+def _row_ids(openid: str) -> tuple:
+    """这位玩家在绑定 bot 的框架库里可能用的 ID。绑定统一 ID 时两种都查:主框架开了 ``identity.use_union_id_for_group`` 的 bot 按统一 ID 记消息、按原生 ID 记按钮。"""
+    return tuple(dict.fromkeys(i for i in (identity.to_native(_bound_appid(), openid), openid) if i))
+
+
+def _write_id(openid: str) -> str:
+    """昵称写回哪一行:跟主框架记消息用的 ID 一致。"""
+    ids = _row_ids(openid)
+    if len(ids) > 1:
+        try:
+            from core.base.config import cfg
+            if cfg.get_bot_setting(_bound_appid(), 'identity.use_union_id_for_group', False):
+                return openid
+        except Exception:
+            pass
+    return ids[0]
+
+
+def _marks(ids) -> str:
+    return ','.join('?' * len(ids))
+
+
+# ──────── 主机器人的库(仅绑定统一 ID 时) ────────────────────────────────
+
+_HOME_RECHECK_S = 600.0
+# 绑定 bot 的 appid → (主机器人的 appid, 下次再找的时刻);找到了就一直用
+_home: dict[str, tuple[str, float]] = {}
+
+
+def _other_rows(base: str, appid: str, sql: str, params: tuple = ()) -> list[dict]:
+    """查另一个机器人的 ``data.db``:加载着的走它自己的 log_service;没加载的只读打开文件,旁边没有 -wal 时按 immutable 打开,不留 -wal / -shm。"""
+    from .. import helpers
+    bot = helpers.get_bot(appid)
+    try:
+        if bot is not None:
+            return bot.log_service.query_data(sql, params) or []
+        path = os.path.join(base, appid, 'data.db')
+        conn = sqlite3.connect(f'file:{path}?mode=ro' + ('' if os.path.isfile(path + '-wal') else '&immutable=1'), uri=True, timeout=2.0)
+        try:
+            conn.row_factory = sqlite3.Row
+            return [dict(r) for r in conn.execute(sql, params).fetchall()]
+        finally:
+            conn.close()
+    except Exception as e:
+        log.debug(f'userinfo 查询机器人 {appid} 的库异常: {e}')
+        return []
+
+
+def _log_root() -> str:
+    """框架按 appid 分目录存各机器人库的上级目录。"""
+    base = getattr(getattr(_bound_bot(), 'log_service', None), '_base_dir', '') or ''
+    return os.path.dirname(os.path.abspath(base)) if base else ''
+
+
+def home_appid() -> str:
+    """绑定统一 ID 时主机器人的 appid:统一 ID 就是它的 openid,拿记录到的去各机器人的 users 表里对,对得上的就是。不需要或找不到返回空串。"""
+    appid = _bound_appid()
+    if not appid or not identity.active() or identity.bot_state(appid) == identity.SAME:
+        return ''
+    found, retry_at = _home.get(appid, ('', 0.0))
+    if found or time.monotonic() < retry_at:
+        return found
+    root, sample = _log_root(), tuple(identity.known_users(appid).values())[:200]
+    if not root or not sample:
+        return ''
+    from .. import helpers
+    best, allowed = (False, 0, ''), helpers.allowed_bots()
+    for other in os.listdir(root):
+        if other == appid or allowed is not None and other not in allowed or not os.path.isfile(os.path.join(root, other, 'data.db')):
+            continue
+        rows = _other_rows(root, other, f'SELECT COUNT(*) AS n FROM users WHERE user_id IN ({_marks(sample)})', sample)
+        n = int(rows[0].get('n') or 0) if rows else 0
+        if n:
+            best = max(best, (identity.bot_state(other) == identity.SAME, n, other))
+    _home[appid] = (best[2], time.monotonic() + _HOME_RECHECK_S)
+    if best[2]:
+        log.info(f'🪪 [统一 ID] 主机器人是 {best[2]}，绑定机器人没见过的玩家与群从它的记录里取昵称和群名')
+    return best[2]
+
+
+def _home_rows(sql: str, params: tuple = ()) -> list[dict]:
+    """在主机器人的 ``data.db`` 里查,不需要或找不到主机器人时返回 []。"""
+    appid = home_appid()
+    return _other_rows(_log_root(), appid, sql, params) if appid else []
+
+
 def _cache_put(openid: str, name: str) -> None:
     if len(_NAME_CACHE) >= _NAME_CACHE_MAX:
         _NAME_CACHE.clear()
@@ -77,8 +174,12 @@ def _cache_put(openid: str, name: str) -> None:
 
 # ──────── 读路径 ──────────────────────────────────────────────────────────
 
+def _first_name(rows) -> str:
+    return next((str(r['name']) for r in rows or [] if r.get('name')), '')
+
+
 def get_name(openid: str) -> str:
-    """查昵称:缓存 → 框架 data.db users 表。未命中 / 无 bot / 异常返回 ''。
+    """查昵称:缓存 → 框架 data.db users 表 → 主机器人的 users 表(仅绑定统一 ID 时)。未命中 / 无 bot / 异常返回 ''。
 
     同步且线程安全(C++ 引擎线程直调):缓存命中零 I/O;未命中一次 PK SELECT。
     """
@@ -90,10 +191,10 @@ def get_name(openid: str) -> str:
     bot = _bound_bot()
     if bot is None:
         return ''
+    ids = _row_ids(openid)
     try:
-        rows = bot.log_service.query_data(
-            'SELECT name FROM users WHERE user_id = ?', (openid,))
-        name = str(rows[0].get('name') or '') if rows else ''
+        rows = bot.log_service.query_data(f'SELECT name FROM users WHERE user_id IN ({_marks(ids)})', ids)
+        name = _first_name(rows) or _first_name(_home_rows('SELECT name FROM users WHERE user_id = ?', (openid,)))
     except Exception as e:
         log.debug(f'userinfo.get_name 异常 ({openid}): {e}')
         return ''
@@ -126,30 +227,34 @@ def search_users(keyword: str, limit: int = 20) -> list[dict]:
     if not keyword or bot is None:
         return []
     pattern = '%' + keyword.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+    sql = ("SELECT user_id, name FROM users WHERE name LIKE ? ESCAPE '\\' "
+           'ORDER BY name <> ?, length(name), name LIMIT ?')
+    params = (pattern, keyword, int(limit))
     try:
-        rows = bot.log_service.query_data(
-            "SELECT user_id, name FROM users WHERE name LIKE ? ESCAPE '\\' "
-            'ORDER BY name <> ?, length(name), name LIMIT ?', (pattern, keyword, int(limit)))
+        rows = bot.log_service.query_data(sql, params) or []
     except Exception as e:
         log.debug(f'userinfo.search_users 异常: {e}')
         return []
-    out = []
-    for r in rows or []:
-        uid = str(r.get('user_id') or '')
-        if uid:
-            out.append({'openid': uid, 'name': str(r.get('name') or ''), 'avatar': avatar_url(uid)})
-    return out
+    appid = _bound_appid()
+    mine = [(identity.to_internal(appid, str(r.get('user_id') or '')), r.get('name')) for r in rows]
+    home = [(str(r['user_id']), r['name']) for r in _home_rows(sql, params)]
+    found = {}
+    for uid, name in mine + home:
+        if uid:                         # 认不出内部 ID 的不列,选中后会按错误的 ID 建档
+            found.setdefault(uid, str(name or ''))
+    hits = sorted(found.items(), key=lambda x: (x[1] != keyword, len(x[1]), x[1]))[:int(limit)]
+    return [{'openid': uid, 'name': name, 'avatar': avatar_url(uid)} for uid, name in hits]
 
 
 def avatar_url(openid: str, size: int = 100) -> str:
-    """按绑定 bot 的 appid 推导头像直链;无 appid / openid 返回 ''。"""
+    """按绑定 bot 的 appid 推导头像直链,绑定 bot 没见过的玩家用主机器人的;无 appid / openid 返回 ''。"""
     if not openid:
         return ''
-    from .. import helpers
-    appid = helpers.get_bound_appid()
-    if not appid:
-        return ''
-    return _AVATAR_URL_TPL.format(appid=appid, openid=openid, size=size)
+    appid = _bound_appid()
+    native = identity.to_native(appid, openid)
+    if not native:
+        appid, native = home_appid(), openid
+    return _AVATAR_URL_TPL.format(appid=appid, openid=native, size=size) if appid else ''
 
 
 def get_group_names(gids) -> dict:
@@ -164,20 +269,19 @@ def get_group_names(gids) -> dict:
     bot = _bound_bot()
     if bot is None:
         return {}
+    appid = _bound_appid()
+    own = {identity.to_native(appid, g, group=True): g for g in gids}
+    own.pop('', None)
+    sql = 'SELECT group_id, group_name FROM groups_users WHERE group_id IN (%s)'
     try:
-        ph = ','.join('?' * len(gids))
-        rows = bot.log_service.query_data(
-            f'SELECT group_id, group_name FROM groups_users WHERE group_id IN ({ph})',
-            tuple(gids))
+        rows = bot.log_service.query_data(sql % _marks(own), tuple(own)) if own else []
     except Exception as e:
         log.debug(f'userinfo.get_group_names 异常: {e}')
         return {}
-    out = {}
-    for r in rows or []:
-        gid = str(r.get('group_id') or '')
-        name = str(r.get('group_name') or '').strip()
-        if gid and name:
-            out[gid] = name
+    out = {own[str(r['group_id'])]: str(r['group_name']).strip() for r in rows or [] if str(r.get('group_name') or '').strip()}
+    need = tuple(g for g in gids if g not in out)
+    if need:
+        out.update({str(r['group_id']): str(r['group_name']).strip() for r in _home_rows(sql % _marks(need), need) if str(r['group_name'] or '').strip()})
     return out
 
 
@@ -298,7 +402,7 @@ def note_username(openid: str, username: str) -> None:
         if len(_LAST_WRITE_TS) >= _NAME_CACHE_MAX:
             _LAST_WRITE_TS.clear()
         _LAST_WRITE_TS[openid] = now
-        bot.log_service.db_queue(_NAME_UPSERT_SQL, (openid, username))
+        bot.log_service.db_queue(_NAME_UPSERT_SQL, (_write_id(openid), username))
     except Exception as e:
         log.debug(f'userinfo.note_username 写回失败 ({openid}): {e}')
 
@@ -343,12 +447,12 @@ _SQL_GROUP_ACTIVITY = ('SELECT m.user_id AS uid, MAX(m.last_active) AS day '
                        'WHERE g.in_group = 1')
 
 
-def _group_activity(bot, openid: str = '') -> dict[str, str]:
-    """uid → 群内最大 last_active 日期,只算机器人还在的群;给了 ``openid`` 就只查这一个人。"""
+def _group_activity(bot, ids: tuple = ()) -> dict[str, str]:
+    """框架库里的 user_id → 群内最大 last_active 日期,只算机器人还在的群;给了 ``ids`` 就只查这几个。"""
     try:
         sql, params = _SQL_GROUP_ACTIVITY, ()
-        if openid:
-            sql, params = sql + ' AND m.user_id = ?', (openid,)
+        if ids:
+            sql, params = sql + f' AND m.user_id IN ({_marks(ids)})', ids
         rows = bot.log_service.query_data(sql + ' GROUP BY m.user_id', params)
     except Exception as e:
         log.debug(f'userinfo._group_activity 查询异常: {e}')
@@ -378,10 +482,19 @@ def list_users(limit: int | None = None, offset: int = 0) -> list[dict]:
     if bot is None:
         return []
     recs: dict[str, dict] = {}
+    appid = _bound_appid()
+
+    def _key(row_id) -> str:
+        """框架库里的 user_id → 内部 ID;认不出的照原样列出。"""
+        row_id = str(row_id or '')
+        return identity.to_internal(appid, row_id) or row_id
+
     try:
         for r in bot.log_service.query_data('SELECT user_id, name FROM users') or []:
-            uid = str(r.get('user_id') or '')
-            if uid:
+            uid = _key(r.get('user_id'))
+            if uid and uid in recs:
+                recs[uid]['name'] = recs[uid]['name'] or str(r.get('name') or '')
+            elif uid:
                 recs[uid] = {
                     'openid': uid, 'name': str(r.get('name') or ''),
                     'total_messages': None, 'private_messages': None,
@@ -392,23 +505,23 @@ def list_users(limit: int | None = None, offset: int = 0) -> list[dict]:
     try:
         for r in bot.log_service.query(
                 'wakeup', 'SELECT openid, last_msg_date FROM log') or []:
-            rec = recs.get(str(r.get('openid') or ''))
+            rec = recs.get(_key(r.get('openid')))
             day = str(r.get('last_msg_date') or '')
             if rec is not None and day > rec['last_active_date']:
                 rec['last_active_date'] = day
     except Exception as e:
         log.debug(f'userinfo.list_users wakeup 查询异常: {e}')
     for uid, day in _group_activity(bot).items():
-        rec = recs.get(uid)
+        rec = recs.get(_key(uid))
         if rec is not None and day > rec['last_active_date']:
             rec['last_active_date'] = day
     for r in _stats_rows(bot, 'SELECT userid, total_messages, private_messages, '
                               'daily_messages FROM user_stats'):
-        rec = recs.get(str(r.get('userid') or ''))
+        rec = recs.get(_key(r.get('userid')))
         if rec is None:
             continue
-        rec['total_messages'] = int(r.get('total_messages') or 0)
-        rec['private_messages'] = int(r.get('private_messages') or 0)
+        rec['total_messages'] = (rec['total_messages'] or 0) + int(r.get('total_messages') or 0)
+        rec['private_messages'] = (rec['private_messages'] or 0) + int(r.get('private_messages') or 0)
         day = _max_daily_key(r.get('daily_messages'))
         if day > rec['last_active_date']:
             rec['last_active_date'] = day
@@ -421,8 +534,20 @@ def list_users(limit: int | None = None, offset: int = 0) -> list[dict]:
     if limit is not None:
         out = out[:limit]
     for r in out:
-        r['avatar'] = avatar_url(r['openid'])
+        native = identity.to_native(appid, r['openid']) or r['openid']
+        r['avatar'] = _AVATAR_URL_TPL.format(appid=appid, openid=native, size=100) if appid else ''
     return out
+
+
+def log_days() -> list:
+    """框架留存着逐条日志的日期(``logging.retention_days``,默认 5 天),从今天往前。"""
+    try:
+        from core.base.config import cfg
+        retention = int(cfg.get('settings', 'logging.retention_days', 5) or 5)
+    except Exception:
+        retention = 5
+    today = datetime.now().date()
+    return [(today - timedelta(days=i)).strftime('%Y-%m-%d') for i in range(max(1, retention))]
 
 
 def last_active_exact(openid: str) -> str:
@@ -436,20 +561,14 @@ def last_active_exact(openid: str) -> str:
     bot = _bound_bot()
     if bot is None:
         return ''
-    try:
-        from core.base.config import cfg
-        retention = int(cfg.get('settings', 'logging.retention_days', 5) or 5)
-    except Exception:
-        retention = 5
-    today = datetime.now().date()
-    for i in range(max(1, retention)):
-        d = (today - timedelta(days=i)).strftime('%Y-%m-%d')
+    ids = _row_ids(openid)
+    for d in log_days():
         try:
             rows = bot.log_service.query(
                 'message',
-                "SELECT timestamp FROM log WHERE user_id = ? AND "
+                f"SELECT timestamp FROM log WHERE user_id IN ({_marks(ids)}) AND "
                 "direction = 'receive' ORDER BY id DESC LIMIT 1",
-                (openid,), date=d)
+                ids, date=d)
         except Exception as e:
             log.debug(f'userinfo.last_active_exact 查询异常 ({d}): {e}')
             continue
@@ -459,7 +578,7 @@ def last_active_exact(openid: str) -> str:
 
 
 def get_user(openid: str) -> dict | None:
-    """单用户信息(查询id 指令用)。四源均查无返回 None。
+    """单用户信息(查询id 指令用)。四源均查无返回 None;绑定统一 ID 时填 OpenID 或统一 ID 都可以,只有主机器人见过的玩家也查得到昵称与头像。
 
     返回 ``{'openid','name','avatar','last_active_date','last_active_exact',
     'total_messages','private_messages'}``。
@@ -470,39 +589,41 @@ def get_user(openid: str) -> dict | None:
     bot = _bound_bot()
     if bot is None:
         return None
+    openid = identity.accept(openid)
+    ids = _row_ids(openid)
     found = False
     name = ''
     try:
-        rows = bot.log_service.query_data(
-            'SELECT name FROM users WHERE user_id = ?', (openid,))
+        rows = (bot.log_service.query_data(f'SELECT name FROM users WHERE user_id IN ({_marks(ids)})', ids)
+                or _home_rows('SELECT name FROM users WHERE user_id = ?', (openid,)))
         if rows:
             found = True
-            name = str(rows[0].get('name') or '')
+            name = _first_name(rows)
     except Exception as e:
         log.debug(f'userinfo.get_user users 查询异常: {e}')
     last_day = ''
     try:
         rows = bot.log_service.query(
-            'wakeup', 'SELECT last_msg_date FROM log WHERE openid = ?', (openid,))
+            'wakeup', f'SELECT last_msg_date FROM log WHERE openid IN ({_marks(ids)})', ids)
         if rows:
             found = True
-            last_day = str(rows[0].get('last_msg_date') or '')
+            last_day = max(str(r.get('last_msg_date') or '') for r in rows)
     except Exception as e:
         log.debug(f'userinfo.get_user wakeup 查询异常: {e}')
-    gday = _group_activity(bot, openid).get(openid, '')
+    gday = max(_group_activity(bot, ids).values(), default='')
     if gday:
         found = True
         if gday > last_day:
             last_day = gday
     total = private = None
     srows = _stats_rows(bot, 'SELECT total_messages, private_messages, '
-                             'daily_messages FROM user_stats WHERE userid = ?',
-                        (openid,))
+                             f'daily_messages FROM user_stats WHERE userid IN ({_marks(ids)})',
+                        ids)
     if srows:
         found = True
-        total = int(srows[0].get('total_messages') or 0)
-        private = int(srows[0].get('private_messages') or 0)
-        sday = _max_daily_key(srows[0].get('daily_messages'))
+        total = sum(int(r.get('total_messages') or 0) for r in srows)
+        private = sum(int(r.get('private_messages') or 0) for r in srows)
+        sday = max(_max_daily_key(r.get('daily_messages')) for r in srows)
         if sday > last_day:
             last_day = sday
     if not found:

@@ -12,6 +12,7 @@ import re
 import sys
 import time
 import asyncio
+import functools
 import threading
 from datetime import date as _date, datetime
 
@@ -23,7 +24,7 @@ from core.message.event import (
     INTERACTION_CREATE,
 )
 
-from . import state, helpers, boot, game_switch
+from . import state, helpers, boot, game_switch, identity
 from .messaging import quota, buttons, uploader
 from .users import userinfo, nickname_review, points, shop, shop_image, titles, titles_image
 from .ops import audit, scheduler
@@ -89,6 +90,15 @@ _LGT_MSG_EVENTS = frozenset({
     GROUP_AT_MESSAGE_CREATE, GROUP_MESSAGE_CREATE, C2C_MESSAGE_CREATE,
     AT_MESSAGE_CREATE, DIRECT_MESSAGE_CREATE,
 })
+
+
+def _bound_bot_only(fn):
+    """所有 handler 的第一道闸:多 bot 部署下只服务绑定 bot,其他 bot 的事件静默忽略;绑定统一 ID 时先把事件里的 ID 换成内部 ID(见 identity)。"""
+    @functools.wraps(fn)
+    async def gate(event, match, **kwargs):
+        if not helpers.is_foreign_event(event):
+            await fn(identity.localize(event), match, **kwargs)
+    return gate
 
 
 # ──────── 专属指令排除表 ──────────────────────────────────────────────────
@@ -510,8 +520,42 @@ _ANONYMOUS_NOTICE = (
 )
 
 
+# 绑定统一 ID 时认不出发送者或所在的群。按钮回调不带统一 ID,只能靠对方发过的消息认人;消息本身认不出说明机器人的关联失效了
+_UNRESOLVED_BUTTON_NOTICE = (
+    '## ⚠️ 暂时无法识别您的身份\n'
+    '\n'
+    f'机器人还没有您的记录，请先发送任意一条消息（如 {buttons.cmd_input("/菜单", "菜单")}），再重新点击按钮'
+)
+_UNRESOLVED_NOTICE = (
+    '## ⚠️ 无法识别您的身份\n'
+    '\n'
+    '机器人的账号关联出现异常，为保护数据安全已拦截，请联系管理员处理'
+)
+
+
+async def _reject_unresolved(event) -> bool:
+    """绑定统一 ID 时认不出发送者或所在的群 → 拦下并提示,返回 True;全量群里没叫机器人的当闲聊,只拦不提示。"""
+    if not identity.is_unresolved(event):
+        return False
+    if _is_chatter(event):
+        return True
+    uid, gid = event.user_id or event.native_user_id, event.group_id or event.native_group_id
+    log.warning(f'🚫 [统一 ID] 认不出{"所在的群" if event.user_id else "发送者"}，已拦截{"按钮" if event.is_interaction else "消息"} | 群 {gid or "-"} | 用户 {uid}')
+    page_logs.log_incoming(uid, gid, (event.content or '').strip())
+    page_logs.log_outgoing(gid or uid, not gid, '[身份未识别提示]')
+    # 群里看不出按钮是谁点的,要 @ 出来
+    md, rows = (_with_at(_at(event), _UNRESOLVED_BUTTON_NOTICE), None) if event.is_interaction else (_UNRESOLVED_NOTICE, buttons.build_support_buttons())
+    try:
+        await event.reply(md, buttons=rows)
+    except Exception as e:
+        log.warning(f'身份未识别提示发送失败 ({gid or uid}): {e}')
+    return True
+
+
 async def _reject_anonymous(event, content: str) -> bool:
-    """发送者身份为空 → 拦下并提示,返回 True。私信没有可回复的对象,只记日志。"""
+    """发送者身份为空或认不出 → 拦下并提示,返回 True。身份为空的私信没有可回复的对象,只记日志。"""
+    if await _reject_unresolved(event):
+        return True
     if (event.user_id or '').strip():
         return False
     gid = event.group_id or event.channel_id or ''
@@ -535,6 +579,7 @@ async def _reject_anonymous(event, content: str) -> bool:
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS)
+@_bound_bot_only
 async def lgtbot_query_user(event, match):
     """以输入的 openid 查主框架用户数据(userinfo 门面),markdown 输出。
 
@@ -542,9 +587,6 @@ async def lgtbot_query_user(event, match):
     - 四源(users / wakeup / 群活跃 / 统计)均查无 → 「查询失败:该 ID 不存在」
     - 活跃时间精度:日志留存期(默认 5 天)内精确到秒,更早降为日粒度(按日),全无记录显示「从未活跃」
     """
-    # 多 bot 部署下只服务绑定 bot,其他 bot 的事件静默忽略(所有 handler 的第一道闸,下同)
-    if helpers.is_foreign_event(event):
-        return
     target = match.group(1).strip()
     if len(target) != 32:
         await event.reply(f'❌ ID 长度不正确（需 32 位，当前 {len(target)} 位）')
@@ -603,7 +645,7 @@ def _answer_button(event) -> bool:
     冷却内再点同一个按钮回「重复操作」,点别的按钮回「操作频繁」。刷新按钮不走这里,每次点击都照常续一轮额度。
     按钮组按钮(buttons.is_group_data)冷却内点别的按钮也放行:客户端点下去就置灰,拦下就再也点不了;点击时刻照常记下,重复点同一个照样拦,免得旧消息里同文案、不在按钮组的按钮被连点。
     """
-    uid = event.user_id or ''
+    uid = event.user_id or (event.native_user_id if identity.is_unresolved(event) else '') or ''
     data = (event.content or '').strip()
     now = time.monotonic()
     if uid and BUTTON_COOLDOWN > 0:
@@ -708,14 +750,13 @@ def _read_sponsors() -> str:
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
+@_bound_bot_only
 async def lgtbot_welcome_menu(event, match):
     """收到「菜单」(文本或按钮)→ 回欢迎菜单。
 
     与 lgtbot_dispatch 空消息分支共享 ``_send_welcome_menu``;入口日志在这里打,标签区分文本 / 按钮路径,方便排查。
     state.started=False(引擎崩溃 30s 窗口)时静默不回 —— 菜单按钮指向的命令都依赖引擎,提前发出去也没用。
     """
-    if helpers.is_foreign_event(event):
-        return
     if event.is_interaction and not _answer_button(event):
         return
     if not state.started:
@@ -733,13 +774,12 @@ async def lgtbot_welcome_menu(event, match):
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
+@_bound_bot_only
 async def lgtbot_more_features(event, match):
     """收到「更多功能」(文本或按钮)→ 回一条带子菜单按钮的 markdown。
 
     INTERACTION 路径要先 ack 抑制客户端 3s「请求超时」toast。
     """
-    if helpers.is_foreign_event(event):
-        return
     if event.is_interaction and not _answer_button(event):
         return
     md = (
@@ -764,6 +804,7 @@ _NOTICE_RE = re.compile(_P_NOTICE)
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
+@_bound_bot_only
 async def lgtbot_update_notice(event, match):
     """收到「更新公告」/「历史更新公告」/「更新公告 <日期区间>」/「更新公告 <关键词>」(文本或按钮)。
 
@@ -773,8 +814,6 @@ async def lgtbot_update_notice(event, match):
     · 更新公告 <关键词>:后面跟的不是日期就按关键词搜索
     日期区间与关键词前面带「历史」也认。两份 txt 每次现读,分段规则见 notice 模块。
     """
-    if helpers.is_foreign_event(event):
-        return
     if event.is_interaction and not _answer_button(event):
         return
     m = match or _NOTICE_RE.match((event.content or '').strip())
@@ -890,11 +929,13 @@ _SPAN_VIEWS = {
 
 
 def _at(event) -> str:
-    """回复开头 @ 发送者:群聊按场景写法(见 helpers.outbound_text);私信不支持 @、也不必点名,返回空串,由 _with_at 整行省掉。"""
-    gid = event.group_id or event.channel_id or ''
-    if not (event.is_group and gid):
+    """回复开头 @ 发送者:群聊按场景写法(见 helpers.outbound_text),认不出内部 ID 的用原生 ID;私信不支持 @、也不必点名,与没有发送者身份时一样返回空串,由 _with_at 整行省掉。"""
+    uid, gid = event.user_id or '', event.group_id or event.channel_id or ''
+    if identity.is_unresolved(event):
+        uid, gid = uid or event.native_user_id, gid or event.native_group_id
+    if not (event.is_group and gid and uid):
         return ''
-    return helpers.outbound_text(f'<@{event.user_id or ""}>', True)
+    return helpers.outbound_text(f'<@{uid}>', True)
 
 
 def _with_at(at: str, text: str) -> str:
@@ -1256,6 +1297,7 @@ async def _reply_game_stats(event, query: str) -> None:
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
+@_bound_bot_only
 async def lgtbot_data_stats(event, match):
     """收到「数据统计」→ 输出 lgtbot.db 游戏数据摘要。
 
@@ -1281,8 +1323,6 @@ async def lgtbot_data_stats(event, match):
     玩家无缓存昵称时以脱敏 ID(前3****后3)展示。
     序号用「1、」,QQ 客户端会把「1.」解析成 markdown 有序列表并自行重排编号,导致显示错乱。
     """
-    if helpers.is_foreign_event(event):
-        return
     if event.is_interaction and not _answer_button(event):
         return
 
@@ -1447,9 +1487,10 @@ def _stats_sub_denied(event, gid: str) -> str:
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS)
+@_bound_bot_only
 async def lgtbot_subscribe_stats(event, match):
     """「订阅统计 [HH:MM]」:订阅本群每日数据统计,已订阅时改推送时间;没开主动推送权限的群不能订阅。"""
-    if helpers.is_foreign_event(event):
+    if await _reject_unresolved(event):
         return
     gid = event.group_id or ''
     err = _stats_sub_denied(event, gid)
@@ -1475,9 +1516,10 @@ async def lgtbot_subscribe_stats(event, match):
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS)
+@_bound_bot_only
 async def lgtbot_unsubscribe_stats(event, match):
     """「取消订阅」:权限同订阅,没开主动推送权限也能退订。"""
-    if helpers.is_foreign_event(event):
+    if await _reject_unresolved(event):
         return
     gid = event.group_id or ''
     err = _stats_sub_denied(event, gid)
@@ -1497,6 +1539,7 @@ async def lgtbot_unsubscribe_stats(event, match):
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
+@_bound_bot_only
 async def lgtbot_troubleshooting(event, match):
     """收到「疑难解答」(文本或按钮)→ 把 txt 文件内容包在代码块里 reply。
 
@@ -1504,8 +1547,6 @@ async def lgtbot_troubleshooting(event, match):
     管理员通过编辑 ``data/troubleshooting.txt`` 热更新内容。首次访问时
     文件不存在,会自动用 ``_DEFAULT_TROUBLESHOOTING`` 中预置的 Q&A 创建。
     """
-    if helpers.is_foreign_event(event):
-        return
     if event.is_interaction and not _answer_button(event):
         return
     content = _read_troubleshooting()
@@ -1532,6 +1573,7 @@ _SPONSOR_NOTE = (
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
+@_bound_bot_only
 async def lgtbot_sponsor(event, match):
     """收到「赞助支持」(文本或按钮)→ 回鸣谢名单 + 简短说明 + 两个链接按钮。
 
@@ -1542,8 +1584,6 @@ async def lgtbot_sponsor(event, match):
     ``lgtbot_about`` 的套路原样转发给引擎(``_from_exclusive=True`` 跳过专属指令
     闸),第三方部署方的用户只会看到引擎自己的响应,察觉不到插件里有赞助菜单。
     """
-    if helpers.is_foreign_event(event):
-        return
     if not buttons.SPONSOR_ENABLED:
         # INTERACTION 只可能来自历史消息里的旧按钮(开关关闭后不再生成按钮),ack 掉即可 —— 引擎没有对应的元指令可转发。
         if event.is_interaction:
@@ -1659,11 +1699,12 @@ def _whose(uid: str) -> str:
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
+@_bound_bot_only
 async def lgtbot_title(event, match):
     """「头衔」主指令:后面接什么都在这里处理,「我的」「列表」「获取」「装备 …」「卸下 …」以外一律回头衔帮助(挂「我的背包」「查看商店」),不转给引擎;「我的头衔」同「头衔 我的」;全量群里没叫机器人时只认这五个子指令,其余当闲聊不回。"""
-    if helpers.is_foreign_event(event):
-        return
     if event.is_interaction and not _answer_button(event):
+        return
+    if await _reject_unresolved(event):
         return
     m = match or _TITLE_RE.match((event.content or '').strip())
     sub = _TITLE_SUB_RE.match((m.group(1) or m.group(2) or '').strip() if m else '')
@@ -1814,11 +1855,12 @@ async def _reply_shop_image(event, label: str, title: str, render, *args, rows: 
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
+@_bound_bot_only
 async def lgtbot_shop(event, match):
     """「商店」看商品图,买得起任一商品时图下挂「购买物品」;「商店 购买 序号/名称」购买;其余回商店帮助,全量群里没叫机器人时当闲聊不回。"""
-    if helpers.is_foreign_event(event):
-        return
     if event.is_interaction and not _answer_button(event):
+        return
+    if await _reject_unresolved(event):
         return
     m = match or _SHOP_RE.match((event.content or '').strip())
     arg = (m.group(1) or '').strip() if m else ''
@@ -1864,11 +1906,12 @@ async def _shop_buy(event, ref: str) -> None:
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE})
+@_bound_bot_only
 async def lgtbot_backpack(event, match):
     """「背包」看物品图,图下挂「查看商店」,有能使用的物品时左边再挂「使用物品」;「背包 使用 序号/名称」使用物品;其余回商店帮助,全量群里没叫机器人时当闲聊不回。"""
-    if helpers.is_foreign_event(event):
-        return
     if event.is_interaction and not _answer_button(event):
+        return
+    if await _reject_unresolved(event):
         return
     m = match or _BACKPACK_RE.match((event.content or '').strip())
     arg = (m.group(1) or '').strip() if m else ''
@@ -1920,9 +1963,8 @@ async def _backpack_use(event, ref: str) -> None:
          priority=50,
          block=True,
          event_types=_LGT_MSG_EVENTS)
+@_bound_bot_only
 async def lgtbot_about(event, match):
-    if helpers.is_foreign_event(event):
-        return
     await lgtbot_dispatch(event, match, _from_exclusive=True)
 
 
@@ -1933,6 +1975,7 @@ async def lgtbot_about(event, match):
          desc='把群 @bot / 私聊 / 全量群 @bot 消息派发给 LGTBot C++ 引擎',
          priority=-100,
          event_types=_LGT_MSG_EVENTS, ignore_at_check=True)
+@_bound_bot_only
 async def lgtbot_dispatch(event, match, *, _from_exclusive=False):
     """将所有群 @ / 私聊消息派发给 LGTBot 引擎（不消费事件，其他插件仍可处理）。
 
@@ -1940,8 +1983,6 @@ async def lgtbot_dispatch(event, match, *, _from_exclusive=False):
     regex 是 ``.*`` 会吞日常对话 —— 所以本体里强制再过一道 is_at_self 闸:
     群里没 @bot 的消息直接 return,等同于 LGTBot 仍只对 @bot 触发响应。
     """
-    if helpers.is_foreign_event(event):
-        return
     if not state.started:
         return
 
@@ -2069,9 +2110,8 @@ async def lgtbot_dispatch(event, match, *, _from_exclusive=False):
          desc='「🔄 刷新会话」按钮点击 → ack + 用新 event_id 续一轮被动回复额度',
          priority=-200,
          event_types={INTERACTION_CREATE})
+@_bound_bot_only
 async def lgtbot_interaction_relay(event, match):
-    if helpers.is_foreign_event(event):
-        return
     event.set_callback_code(_CB_OK)
 
     if not event.event_id:
@@ -2091,6 +2131,7 @@ async def lgtbot_interaction_relay(event, match):
          desc='非刷新 callback 按钮的 data 当作用户消息派发给 LGTBot 引擎',
          priority=-100,
          event_types={INTERACTION_CREATE})
+@_bound_bot_only
 async def lgtbot_interaction_dispatch(event, match):
     """非刷新 callback:把 button data 当用户消息派发给 LGTBot 引擎。
 
@@ -2099,8 +2140,6 @@ async def lgtbot_interaction_dispatch(event, match):
       · 配额刷新键用 event.event_id('event_id' 类型),而不是 msg_id
         (INTERACTION 没 msg_id,但 event_id 同样能撑起一轮被动回复额度)
     """
-    if helpers.is_foreign_event(event):
-        return
     # 应答优先于一切,确保在 3s 时限内回执
     if not _answer_button(event):
         return
@@ -2525,14 +2564,13 @@ async def _notify_auto_restart(reason: str) -> None:
          event_types=_LGT_MSG_EVENTS | {INTERACTION_CREATE},
          priority=100,
          block=True)
+@_bound_bot_only
 async def lgtbot_match_list(event, match):
     """抢占引擎的「赛事列表」元指令并加主人权限,主人触发时原样透传给引擎。
 
     引擎的 show_matches(message_handlers.cc)会把**全部**公开 + 私密赛事列成表格,普通玩家不该看到别人的私密房间;
     框架的 ``owner_only=True`` 在非主人触发时直接回模板、不进函数体,主人触发才走到这里由引擎生成真正的列表。
     """
-    if helpers.is_foreign_event(event):
-        return
     if event.is_interaction and not _answer_button(event):
         return
     if not state.started:
@@ -2579,6 +2617,7 @@ async def lgtbot_match_list(event, match):
          priority=100,
          block=True,
          ignore_at_check=True)
+@_bound_bot_only
 async def lgtbot_admin_interrupt(event, match):
     """抢占引擎管理指令「%中断」,给**群管理员**开放且仅开放这一条管理能力。
 
@@ -2596,8 +2635,6 @@ async def lgtbot_admin_interrupt(event, match):
     全量群里与派进引擎的普通指令一样,只认 @ 机器人(含开启文字 @ 时的「@机器人名称」);
     ``ignore_at_check=True`` 让框架把非 @ 消息也交过来,由这里统一判定,没叫机器人就不转发。
     """
-    if helpers.is_foreign_event(event):
-        return
     content = _addressed_content(event)
     if content is None:
         _note_chat_ref(event)
@@ -2684,6 +2721,7 @@ async def lgtbot_admin_interrupt(event, match):
          event_types=_LGT_MSG_EVENTS,
          priority=100,
          block=True)
+@_bound_bot_only
 async def lgtbot_planned_restart(event, match):
     """主人切换「计划重启」维护模式 —— 重启前逐渐清空对局用(重启后本模式自动恢复关闭)。
 
@@ -2691,7 +2729,7 @@ async def lgtbot_planned_restart(event, match):
     首词恰为「手动」才进入手动模式 —— 拦下新建房间,等对局自然结束后由管理员自己发「重启」。
     全量群里只认叫了机器人的消息,避免主人聊天时随口一句就触发。
     """
-    if helpers.is_foreign_event(event) or _is_chatter(event):
+    if _is_chatter(event):
         return
     raw = (match.group(1) or '').strip() if match and match.lastindex else ''
     auto = True
@@ -2715,6 +2753,7 @@ async def lgtbot_planned_restart(event, match):
          event_types=_LGT_MSG_EVENTS,
          priority=100,
          block=True)
+@_bound_bot_only
 async def lgtbot_restart(event, match):
     """主人发起的本插件「全套」重启 —— exec 整个 Python 进程,把 bridge .so /
     libbot_core.so / 全部 libgame.so 重新 dlopen,等价于让 build.sh 重编后的
@@ -2724,7 +2763,7 @@ async def lgtbot_restart(event, match):
     **手动重启不推通知群**(那是自动重启的语义),但发起指令的这个群要排除掉。
     全量群里只认叫了机器人的消息,避免主人聊天时随口一句就触发。
     """
-    if helpers.is_foreign_event(event) or _is_chatter(event):
+    if _is_chatter(event):
         return
     try:
         reason = ((match.group(1) or '').strip() if match else '')[:_RESTART_REASON_MAX]

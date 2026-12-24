@@ -188,6 +188,21 @@ def drop_ref(key: str, ref_value: str) -> None:
             _active_ref.pop(key, None)
 
 
+def keep_only_bot(appid: str) -> None:
+    """换绑后只留 bot ``appid`` 收到的引用:旧 bot 的引用新 bot 用不了,拿去回复会被拒、丢消息。借用冷却记的是旧 bot 的好友关系,有引用被丢时一并清空。"""
+    with _ref_lock:
+        stale = False
+        for key, refs in list(_active_ref.items()):
+            pool = [r for r in refs if (r.get('appid') or appid) == appid]
+            stale = stale or len(pool) < len(refs)
+            if pool:
+                _active_ref[key] = pool
+            else:
+                del _active_ref[key]
+        if stale:
+            _borrow_block.clear()
+
+
 def borrow_group_ref(uid: str):
     """私信 ``uid`` 没有可用引用时,借他本人 60 分钟内在群里发的消息的 msg_id:挑最快过期、还有次数的那条计一次(与群内回复共用)。
 

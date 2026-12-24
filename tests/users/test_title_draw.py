@@ -305,6 +305,12 @@ def test_draw_config_defaults_and_validation():
     assert titles.draw_config() == dict(good, enabled=False, daily_limit=None, repeat=False, chance=0.5, colors=colors, groups=[G1])
 
 
+def test_open_groups_are_saved_by_internal_id(union_bind):
+    union_bind('D' * 32, G1, group=True)
+    assert titles.set_draw_config(dict(titles.draw_config(), groups=['D' * 32 + ' #比赛群'])) is None
+    assert titles.draw_config()['groups'] == [G1] and titles.draw_config()['group_notes'] == {G1: '比赛群'}
+
+
 def test_configs_saved_without_switches_keep_their_state():
     """★ 没有开关的旧配置:次数上限或概率为 0 的当作关闭,这一项换成默认值;其余照常开着,头衔包获取默认关闭。"""
     old = {'daily_limit': 5, 'repeat': True, 'chance': 4.0, 'event_chance': 0.0, 'colors': [{'color': '蓝', 'percent': 100.0}], 'groups': [G1]}

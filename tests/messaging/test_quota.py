@@ -375,3 +375,17 @@ def test_refs_with_or_without_uid_work_on_the_shared_paths():
     quota.drop_ref('g:G1', 'NEW')
     assert quota.borrow_group_ref('U1') is None and quota.has_valid_ref('g:G1')
 
+
+def test_rebinding_keeps_only_the_new_bots_refs():
+    """★ 换绑后同一个群的引用池里可能还留着旧 bot 的消息 ID,新 bot 用不了:全部丢掉,连同旧 bot 的借用冷却;新 bot 自己的引用与已用次数不动。"""
+    quota.refresh_ref('g:G1', 'msg_id', 'OLD', 'A', uid='U1')
+    quota.refresh_ref('g:G1', 'msg_id', 'NEW', 'B', uid='U1')
+    quota.refresh_ref('g:G2', 'msg_id', 'OLD2', 'A')
+    quota.mark_used('g:G1', 'NEW')
+    quota.block_borrow()
+    quota.keep_only_bot('B')
+    assert [(r['ref_value'], r['count']) for r in quota._active_ref['g:G1']] == [('NEW', 1)] and 'g:G2' not in quota._active_ref
+    assert quota.borrow_group_ref('U1') == ('g:G1', 'NEW', 'B')
+    quota.block_borrow()
+    quota.keep_only_bot('B')                    # 没有旧 bot 的引用:热重载时照常下发配置,什么都不动
+    assert quota.borrow_group_ref('U1') is None and len(quota._active_ref['g:G1']) == 1

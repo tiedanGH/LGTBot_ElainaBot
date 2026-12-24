@@ -34,7 +34,7 @@ import threading
 import time
 
 from core.base.logger import get_logger, PLUGIN
-from . import state, helpers, boot
+from . import state, helpers, boot, identity
 from .messaging import quota, uploader, buttons, log_attribution
 from .users import userinfo, titles, points, shop
 from .stats import metrics
@@ -1831,7 +1831,8 @@ async def _send_media_fallback(sender, target_id, is_uid, kwargs, raw_content, d
     if not up['media'] or up['media'][0] is not sender:
         prefix = 'users' if is_uid else 'groups'
         try:
-            file_info = await upload_media_bytes(sender, data, 1, f"/v2/{prefix}/{target_id}/files")
+            raw_sender, native_id = identity.unwrap(sender, target_id, is_uid)
+            file_info = await upload_media_bytes(raw_sender, data, 1, f"/v2/{prefix}/{native_id}/files")
         except Exception as e:
             log.warning(f'图片上传异常: {e}')
             return False, None
