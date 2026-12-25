@@ -194,7 +194,7 @@ def _note_state(appid: str, native: str, uni: str) -> None:
     if lost:
         log.warning(f'⚠️ [统一 ID] 机器人 {appid} 的消息里不再带有效的统一 ID，请检查 QQ 管理端的关联设置')
     else:
-        log.info(f'🪪 [统一 ID] 机器人 {appid}：' + {SAME: '统一 ID 与 OpenID 相同', LINKED: '已关联主机器人', NONE: '没有统一 ID'}[new])
+        log.info(f'🆔 [统一 ID] 机器人 {appid}：' + {SAME: '统一 ID 与 OpenID 相同', LINKED: '已关联主机器人', NONE: '没有统一 ID'}[new])
 
 
 def _link_start(appid: str, rows: list) -> tuple:

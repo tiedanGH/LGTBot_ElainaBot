@@ -157,7 +157,7 @@ def home_appid() -> str:
             best = max(best, (identity.bot_state(other) == identity.SAME, n, other))
     _home[key] = (best[2], time.monotonic() + _HOME_RECHECK_S)
     if best[2]:
-        log.info(f'🪪 [统一 ID] 主机器人是 {best[2]}，绑定机器人没见过的玩家与群从它的记录里取昵称和群名')
+        log.info(f'🆔 [统一 ID] 主机器人是 {best[2]}，绑定机器人没见过的玩家与群从它的记录里取昵称和群名')
     return best[2]
 
 
