@@ -176,6 +176,10 @@
   border-radius: 8px; font-size: 13px;
 }
 .dash-bot-row.bound { border-color: var(--accent); }
+/* 标签固定在卡片右上角,名称一行放不下时在左边自己换行 */
+.dash-bot-head { display: flex; align-items: flex-start; gap: 8px; }
+.dash-bot-head > .dash-bot-line { flex: 1; min-width: 0; }
+.dash-bot-head > .dash-badge { flex: none; }
 .dash-bot-line { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
 /* 摘要的分行容器:宽屏下规模数字整组换行,窄屏的 @media 里各自成行 */
 .dash-bot-idline { display: contents; }

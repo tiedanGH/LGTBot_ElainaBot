@@ -343,6 +343,23 @@ def test_bots_not_allowed_by_the_framework_are_marked(monkeypatch):
         assert [b['allowed'] for b in helpers.list_framework_bots()] == want, bindings
 
 
+def test_bots_hidden_from_the_plugin_are_still_listed(plugin_scope):
+    """★ 主框架对插件隐藏没被允许的机器人,面板仍要列出来并带上数据;只在列举时放开,用完恢复原来的身份。"""
+    row = lambda n: [{'users_n': n, 'groups_n': 1}]
+    scope = plugin_scope({'A': _FakeBot('A', rows=row(5)), 'B': _FakeBot('B', rows=row(7))}, ['A'])
+    assert helpers.get_bot('B') is None
+    assert [(b['appid'], b['allowed'], b['loaded'], b['users']) for b in helpers.list_framework_bots()] == [('A', True, True, 5), ('B', False, True, 7)]
+    assert scope.get() == 'plugin' and helpers.get_bot('B') is None
+
+
+def test_older_frameworks_have_no_scope_to_lift(monkeypatch):
+    """旧版主框架没有 bot_scope 模块:照常列出全部机器人。"""
+    monkeypatch.setitem(sys.modules, 'core.plugin.bot_scope', None)
+    _set_bot_configs(monkeypatch, [{'appid': 'A'}])
+    _set_bots(monkeypatch, {'A': _FakeBot('A')})
+    assert [b['appid'] for b in helpers.list_framework_bots()] == ['A']
+
+
 def test_bot_counts_exclude_left_groups(monkeypatch):
     """★ 计数必须排除已退群:框架 _handle_group_del 只置 in_group=0,权限位原样残留,不排除会把早退掉的群算进去。真的表上算一遍。"""
     con = sqlite3.connect(':memory:')

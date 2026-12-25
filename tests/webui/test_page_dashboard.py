@@ -531,6 +531,7 @@ def bind(monkeypatch, tmp_path):
     con.close()
     monkeypatch.setattr(boot, 'DB_PATH', str(db))
     # B3 是主框架按统一 ID 记的一行,不能算成 OpenID 对上了
+    real = {k: getattr(pd.helpers, k) for k in ('list_framework_bots', 'get_bot', 'allowed_bots')}
     bots = {'MAIN': _bot([f'P{i}' for i in range(8)] + ['X']), 'BACK': _bot(['B1', 'B2', 'P3']), 'OTHER': _bot(['O1', ''])}
     monkeypatch.setattr(pd.helpers, 'list_framework_bots', lambda: [{'appid': a, 'qq': '', 'name': {'MAIN': '主机', 'BACK': '备用机'}.get(a, '')} for a in (*bots, 'OFF')])
     monkeypatch.setattr(pd.helpers, 'get_bot', bots.get)
@@ -554,7 +555,7 @@ def bind(monkeypatch, tmp_path):
         return True, '已绑定'
     monkeypatch.setattr(pd._config, 'persist_bind', persist)
     monkeypatch.setattr(pd.audit, 'record', lambda *a, **k: audits.append((a, k)))
-    return SimpleNamespace(pd=pd, calls=calls, audits=audits, bots=bots)
+    return SimpleNamespace(pd=pd, calls=calls, audits=audits, bots=bots, real=real)
 
 
 async def _bind_call(b, **query):
@@ -613,6 +614,22 @@ async def test_bind_to_a_bot_the_framework_does_not_allow(bind, monkeypatch):
     status, body = await _bind_call(bind, appid='BACK', id_type='union_openid')
     assert status == 400 and '插件模块' in body['message'] and bind.calls == []
     assert (await _bind_call(bind, appid='MAIN'))[0] == 200
+
+
+async def test_denied_bots_still_show_what_they_would_match(bind, monkeypatch, plugin_scope):
+    """★ 没被允许触发本插件的机器人照样从日志补录、算出两种 ID 的匹配人数,只是不能换绑过去;算完恢复插件身份。"""
+    import json
+    helpers = bind.pd.helpers
+    for name, fn in bind.real.items():
+        monkeypatch.setattr(helpers, name, fn)
+    logs = [{'top': 9, 'native': 'N' * 32, 'uni': 'P' * 32, 'bot': 0, 'gid': None, 'uni_gid': None}]
+    bots = {'MAIN': bind.bots['MAIN'], 'BACK': bind.bots['BACK'], 'BACK2': _bot(['P5', 'P6'], logs)}
+    scope = plugin_scope(bots, ['MAIN'])
+    got = json.loads((await bind.pd.bind_match_handler(None)).text)['bots']
+    assert {a: (m['openid'], m['union'], m['id_state'], m['known_users']) for a, m in got.items()} == {'MAIN': (8, 0, 'same', 0), 'BACK': (0, 3, 'linked', 4), 'BACK2': (2, 0, 'linked', 1)}
+    assert scope.get() == 'plugin' and helpers.get_bot('BACK') is None
+    status, body = await _bind_call(bind, appid='BACK', id_type='union_openid')
+    assert status == 400 and '插件模块' in body['message'] and bind.calls == []
 
 
 async def test_bind_by_either_id(bind):

@@ -1665,15 +1665,16 @@ def bind_match() -> dict:
     """
     players = _engine_players()
     out = {}
-    for b in helpers.list_framework_bots():
-        appid, bot = b['appid'], helpers.get_bot(b['appid'])
-        if bot is not None and identity.bot_state(appid) != identity.SAME:
-            identity.backfill(appid, userinfo.log_days(), bot.log_service.query)
-        known = identity.known_users(appid)
-        unions = set(known.values())
-        rows = bot.log_service.query_data('SELECT user_id FROM users') if bot is not None else []
-        natives = ({str(r.get('user_id') or '') for r in rows or []} | set(known)) - unions
-        out[appid] = {'openid': len(natives & players) if bot is not None else None, 'union': len(unions & players), **_id_view(appid)}
+    with helpers.all_bots_visible():
+        for b in helpers.list_framework_bots():
+            appid, bot = b['appid'], helpers.get_bot(b['appid'])
+            if bot is not None and identity.bot_state(appid) != identity.SAME:
+                identity.backfill(appid, userinfo.log_days(), bot.log_service.query)
+            known = identity.known_users(appid)
+            unions = set(known.values())
+            rows = bot.log_service.query_data('SELECT user_id FROM users') if bot is not None else []
+            natives = ({str(r.get('user_id') or '') for r in rows or []} | set(known)) - unions
+            out[appid] = {'openid': len(natives & players) if bot is not None else None, 'union': len(unions & players), **_id_view(appid)}
     return {'players': len(players), 'bots': out}
 
 

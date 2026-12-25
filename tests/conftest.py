@@ -166,3 +166,31 @@ def event_loop():
     yield loop
     loop.close()
 
+
+@pytest.fixture
+def plugin_scope(monkeypatch):
+    """像主框架那样处在插件身份里:``plugin_scope(全部机器人, 允许的)`` 之后,机器人表、bot.yaml 里都只看得到允许的,去掉身份才看得到全部。"""
+    import contextlib
+    import contextvars
+    from core.base import config as core_cfg
+    scope = contextvars.ContextVar('plugin_scope', default='plugin')
+
+    @contextlib.contextmanager
+    def use_plugin_scope(value):
+        token = scope.set(value)
+        try:
+            yield
+        finally:
+            scope.reset(token)
+
+    def limit(bots: dict, allowed: list):
+        class Manager:
+            plugin_manager = types.SimpleNamespace(get_plugin_bots=lambda: {'LGTBot_ElainaBot': list(allowed)})
+            _bots = property(lambda self: {a: b for a, b in bots.items() if scope.get() is None or a in allowed})
+        stub = types.ModuleType('core.bot.manager')
+        stub._bot_manager_ref = Manager()
+        monkeypatch.setitem(sys.modules, 'core.bot.manager', stub)
+        monkeypatch.setitem(sys.modules, 'core.plugin.bot_scope', types.SimpleNamespace(use_plugin_scope=use_plugin_scope))
+        monkeypatch.setattr(core_cfg.cfg, 'get_bot_configs', lambda: [{'appid': a} for a in stub._bot_manager_ref._bots], raising=False)
+        return scope
+    return limit

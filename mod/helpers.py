@@ -7,6 +7,7 @@ import os
 import re
 import time
 import asyncio
+import contextlib
 
 from core.base.logger import get_logger, PLUGIN
 from . import boot, identity, state
@@ -245,6 +246,15 @@ def allowed_bots() -> set | None:
         return None
 
 
+def all_bots_visible():
+    """面板统计全部机器人时用的上下文:主框架不让插件查询没被允许的机器人,这里暂时去掉插件身份,只用来读。"""
+    try:
+        from core.plugin.bot_scope import use_plugin_scope
+    except ImportError:             # 旧版主框架没有这层限定
+        return contextlib.nullcontext()
+    return use_plugin_scope(None)
+
+
 def bot_counts(appid: str) -> dict:
     """指定 bot 的规模:``users`` 用户、``groups`` 所在群、``friends`` 好友、``full`` 全量消息群、``push`` 主动推送群。
 
@@ -266,12 +276,13 @@ def list_framework_bots() -> list[dict]:
     try:
         from core.base.config import cfg as core_cfg
         out, allowed = [], allowed_bots()
-        for b in core_cfg.get_bot_configs() or []:
-            appid = str(b.get('appid') or '').strip()
-            if appid:
-                bot = get_bot(appid)
-                name = str(getattr(bot, 'name', '') or '')
-                out.append({'appid': appid, 'qq': str(b.get('robot_qq') or '').strip(), 'name': '' if name == appid else name, 'loaded': bot is not None, 'allowed': allowed is None or appid in allowed, **bot_counts(appid)})
+        with all_bots_visible():
+            for b in core_cfg.get_bot_configs() or []:
+                appid = str(b.get('appid') or '').strip()
+                if appid:
+                    bot = get_bot(appid)
+                    name = str(getattr(bot, 'name', '') or '')
+                    out.append({'appid': appid, 'qq': str(b.get('robot_qq') or '').strip(), 'name': '' if name == appid else name, 'loaded': bot is not None, 'allowed': allowed is None or appid in allowed, **bot_counts(appid)})
         return out
     except Exception as e:
         log.warning(f'枚举框架 bot 配置失败: {e}')

@@ -240,13 +240,12 @@ function dashBotMatched(bot, idType) {
   return m ? m[idType === 'openid' ? 'openid' : 'union'] : null;
 }
 
+const DASH_BOT_DENIED = '该机器人未被允许触发本插件，请先在主框架「插件模块」里勾选它';
+
 /* 一种 ID 一行:说明、匹配数、绑定按钮。why 非空时按钮不可用,原因写在按钮的提示里 */
 function dashBotIdRow(bot, idType, bound) {
   let text = '', why = '';
-  if (!bot.allowed) {
-    why = '该机器人未被允许触发本插件，请先在主框架「插件模块」里勾选它';
-    text = '<span title="' + why + '">未允许触发本插件</span>';
-  } else if (idType === 'union_openid' && bot.id_state !== 'linked') {
+  if (idType === 'union_openid' && bot.id_state !== 'linked') {
     const lost = dashBotUnionLost(bot);
     text = lost ? '关联已失效' : ({same: '与 OpenID 相同', none: '未关联主机器人'}[bot.id_state] || '尚未收到消息');
     why = lost ? '消息里不再带有效的统一 ID，请检查 QQ 管理端的关联设置'
@@ -261,6 +260,7 @@ function dashBotIdRow(bot, idType, bound) {
       text += '<span class="' + (n ? 'dash-msg-ok' : 'dash-msg-warn') + '" title="现有 ' + escapeHtml(String(dashBotMatch.players)) + ' 名玩家里能对上的人数">匹配 ' + escapeHtml(String(n)) + ' 人</span>';
     }
   }
+  if (!bot.allowed) why = DASH_BOT_DENIED;
   return '<div class="dash-bot-idrow">' +
     '<span class="dash-bot-idname">' + DASH_ID_LABEL[idType] + '</span>' +
     '<span class="dash-bot-idtext">' + text + '</span>' +
@@ -298,7 +298,8 @@ function dashRenderBots(data) {
   wrap.innerHTML = bots.map(b => {
     const isBound = b.appid === configured;
     return '<div class="dash-bot-row' + (isBound ? ' bound' : '') + '">' +
-      '<div class="dash-bot-line">' + dashBotNameHtml(b) + '</div>' +
+      '<div class="dash-bot-head"><div class="dash-bot-line">' + dashBotNameHtml(b) + '</div>' +
+      (b.allowed ? '' : '<span class="dash-badge" title="' + DASH_BOT_DENIED + '">未允许触发</span>') + '</div>' +
       '<div class="dash-bot-line">' + dashBotCountsHtml(b) + '</div>' +
       '<div class="dash-bot-ids">' + ['openid', 'union_openid'].map(t => dashBotIdRow(b, t, isBound && t === idType)).join('') + '</div>' +
       '</div>';
