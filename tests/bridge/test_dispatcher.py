@@ -376,6 +376,79 @@ async def test_welcome_menu_burns_the_replied_message_only(patched_downstream):
         {'M_EARLIER': 0, 'M_MENU': 1}
 
 
+def _nudge_event(gid='', uid='U_NUDGE', mid='M_NUDGE', event_type=None, **kw):
+    """戳机器人的事件:正文是平台拼的「某某戳了戳你」,全量群里 is_at_self 也是假。"""
+    return _mock_event(event_type=event_type or (dispatcher.GROUP_AT_MESSAGE_CREATE if gid else dispatcher.C2C_MESSAGE_CREATE), is_group=bool(gid), is_direct=not gid,
+                       group_id=gid, user_id=uid, message_id=mid, content='小华戳了戳你', is_at_self=False, **kw)
+
+
+def _pool():
+    return {k: {r['ref_value']: r['count'] for r in v} for k, v in quota._active_ref.items()}
+
+
+@pytest.mark.parametrize('gid, event_type, key', [
+    ('', None, 'u:U_NUDGE'),
+    ('GN', dispatcher.GROUP_AT_MESSAGE_CREATE, 'g:GN'),
+    ('GN', dispatcher.GROUP_MESSAGE_CREATE, 'g:GN'),
+])
+async def test_nudge_replies_the_menu_and_never_reaches_the_engine(patched_downstream, gid, event_type, key):
+    """戳机器人和单独 @ 一样回欢迎菜单:正文不进引擎,这条 msg_id 记一次已用,剩下的额度留给对局消息。"""
+    _state.started = True
+    await dispatcher.lgtbot_nudge(_nudge_event(gid, event_type=event_type))
+
+    patched_downstream['_send_welcome_menu'].assert_awaited_once()
+    patched_downstream['thread_start'].assert_not_called()
+    assert _pool() == {key: {'M_NUDGE': 1}}
+    assert patched_downstream['log_incoming'].call_args.args == ('U_NUDGE', gid, '(戳一戳：触发欢迎菜单)')
+
+
+async def test_nudge_menu_is_sent_once_per_chat_until_the_cooldown_ends(patched_downstream):
+    """同一个群连着戳只回一次菜单,每次的 msg_id 照样登记;别的群、私信与单独 @ 不受影响,过了冷却再戳照常回。"""
+    _state.started = True
+    menu = patched_downstream['_send_welcome_menu']
+    await dispatcher.lgtbot_nudge(_nudge_event('G1', mid='M1'))
+    replied_at = dispatcher._nudge_last['G1']
+    await dispatcher.lgtbot_nudge(_nudge_event('G1', uid='U_OTHER', mid='M2'))
+    assert menu.await_count == 1 and dispatcher._nudge_last['G1'] == replied_at      # 冷却中的不顺延
+    assert _pool() == {'g:G1': {'M1': 1, 'M2': 0}}
+
+    await dispatcher.lgtbot_nudge(_nudge_event('G2', mid='M3'))
+    await dispatcher.lgtbot_nudge(_nudge_event(mid='M4'))
+    await dispatcher.lgtbot_dispatch(_mock_event(is_group=True, group_id='G1', user_id='U1', message_id='M5', content=''), None)
+    assert menu.await_count == 4
+
+    dispatcher._nudge_last['G1'] -= dispatcher.NUDGE_COOLDOWN
+    await dispatcher.lgtbot_nudge(_nudge_event('G1', mid='M6'))
+    await dispatcher.lgtbot_nudge(_nudge_event('G1', mid='M7'))
+    assert menu.await_count == 5
+
+
+async def test_nudge_is_ignored_on_other_bots_and_before_the_engine_starts(patched_downstream, monkeypatch):
+    """只有绑定的机器人响应;引擎没启动时菜单里的指令都用不了,也不回。"""
+    monkeypatch.setattr(dispatcher.helpers, 'get_bound_appid', lambda: 'BOUND')
+    _state.started = True
+    await dispatcher.lgtbot_nudge(_nudge_event('G1', appid='OTHER'))
+    _state.started = False
+    await dispatcher.lgtbot_nudge(_nudge_event('G1', appid='BOUND'))
+    patched_downstream['_send_welcome_menu'].assert_not_awaited()
+    assert _pool() == {}
+
+    _state.started = True
+    await dispatcher.lgtbot_nudge(_nudge_event('G1', appid='BOUND'))
+    patched_downstream['_send_welcome_menu'].assert_awaited_once()
+
+
+def test_dispatcher_loads_on_a_framework_without_nudge_events(monkeypatch):
+    """主框架版本较旧、没有 on_nudge 时不能连累整个插件:模块照常加载,其余指令照样注册。"""
+    import importlib.util
+    from core.plugin import decorators
+    monkeypatch.delattr(decorators, 'on_nudge', raising=False)
+    monkeypatch.setattr(decorators, '_pending_handlers', [])
+    spec = importlib.util.spec_from_file_location(dispatcher.__name__ + '_old_framework', dispatcher.__file__)
+    spec.loader.exec_module(importlib.util.module_from_spec(spec))
+    assert {'LGTBot 消息派发', '欢迎菜单'} <= {h['name'] for h in decorators._pending_handlers}
+
+
 async def test_group_message_event_notes_permission_change(patched_downstream,
                                                            monkeypatch):
     """★ GROUP_MESSAGE_CREATE 必须走 ``helpers.note_group_message`` —— 这是权限变动最快的信号,

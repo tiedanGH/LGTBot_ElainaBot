@@ -23,6 +23,11 @@ from core.message.event import (
     AT_MESSAGE_CREATE, DIRECT_MESSAGE_CREATE,
     INTERACTION_CREATE,
 )
+try:
+    from core.plugin.decorators import on_nudge
+except ImportError:         # 主框架版本较旧,没有戳一戳事件:不注册,其余照常加载
+    def on_nudge(**_options):
+        return lambda fn: fn
 
 from . import state, helpers, boot, game_switch, identity
 from .messaging import quota, buttons, uploader
@@ -52,12 +57,13 @@ async def _resolve_menu_logo() -> dict | None:
 
 
 async def _send_welcome_menu(event) -> None:
-    """发出欢迎菜单回复(logo + 按钮组)。三个入口共用本函数:
+    """发出欢迎菜单回复(logo + 按钮组)。四个入口共用本函数:
       · ``lgtbot_dispatch`` 空消息分支(单独 @bot)
+      · ``lgtbot_nudge`` 戳一戳机器人(经 ``lgtbot_dispatch`` 的空消息分支)
       · ``lgtbot_welcome_menu`` 接到 ``菜单`` 文本
       · ``lgtbot_welcome_menu`` 接到 ``菜单`` callback INTERACTION
 
-    不同入口的日志标签需要区分(「空消息」「菜单按钮」「菜单文本」)。
+    不同入口的日志标签需要区分(「空消息」「戳一戳」「菜单按钮」「菜单文本」)。
     """
     try:
         logo = await _resolve_menu_logo()
@@ -1970,13 +1976,28 @@ async def lgtbot_about(event, match):
 
 # ──────── 消息派发 ────────────────────────────────────────────────────────
 
+NUDGE_COOLDOWN = 30.0   # 同一个群 / 私信里戳一戳回菜单的最小间隔秒数
+_nudge_last: dict[str, float] = {}      # 群 / 用户 ID → 上次回菜单的 monotonic 时刻
+
+
+def _nudge_due(chat_id: str) -> bool:
+    """这次戳一戳要不要回菜单:连着戳只回第一次,冷却从上次回复起算。"""
+    now = time.monotonic()
+    for k in [k for k, t in _nudge_last.items() if now - t >= NUDGE_COOLDOWN]:
+        del _nudge_last[k]
+    if chat_id in _nudge_last:
+        return False
+    _nudge_last[chat_id] = now
+    return True
+
+
 @handler(r'.*',
          name='LGTBot 消息派发',
          desc='把群 @bot / 私聊 / 全量群 @bot 消息派发给 LGTBot C++ 引擎',
          priority=-100,
          event_types=_LGT_MSG_EVENTS, ignore_at_check=True)
 @_bound_bot_only
-async def lgtbot_dispatch(event, match, *, _from_exclusive=False):
+async def lgtbot_dispatch(event, match, *, _from_exclusive=False, _nudge=False):
     """将所有群 @ / 私聊消息派发给 LGTBot 引擎（不消费事件，其他插件仍可处理）。
 
     ``ignore_at_check=True`` 让框架把全量群的 non-AT 消息也派进来,但本 handler
@@ -1992,7 +2013,7 @@ async def lgtbot_dispatch(event, match, *, _from_exclusive=False):
         helpers.note_group_message(event.group_id)
 
     # 全量群里的日常对话必须挡掉(避免 r'.*' + ignore_at_check 把所有群消息都派给引擎),判定见 _addressed_content
-    content = _addressed_content(event)
+    content = '' if _nudge else _addressed_content(event)
     if content is None:
         _note_chat_ref(event)
         return
@@ -2053,9 +2074,11 @@ async def lgtbot_dispatch(event, match, *, _from_exclusive=False):
         elif event.is_direct and uid:
             quota.refresh_ref(helpers.target_key(uid, True), 'msg_id', event.message_id, appid_str)
 
-    # 空消息（仅 @bot）→ 回欢迎菜单，不进 LGTBot 引擎
+    # 空消息（仅 @bot）与戳一戳 → 回欢迎菜单，不进 LGTBot 引擎
     if not content:
-        page_logs.log_incoming(uid, gid, '(空消息：触发欢迎菜单)')
+        if _nudge and not _nudge_due(gid or uid):
+            return
+        page_logs.log_incoming(uid, gid, f'({"戳一戳" if _nudge else "空消息"}：触发欢迎菜单)')
         # 欢迎菜单走 event.reply,同样消耗这条 msg_id 一条引用额度(QQ 按 msg_id 计总数,不区分发送入口),先把计数烧掉 1 条对齐;
         # 分支条件与上方 refresh_ref 镜像 —— refresh 没发生就不烧。
         if event.message_id:
@@ -2095,6 +2118,13 @@ async def lgtbot_dispatch(event, match, *, _from_exclusive=False):
             ).start()
     except Exception as e:
         log.warning(f'派发消息失败: {e}')
+
+
+@on_nudge(name='欢迎菜单',
+          desc='戳一戳机器人，回复欢迎菜单 (等同于单独 @bot)')
+async def lgtbot_nudge(event):
+    """戳机器人按单独 @ 机器人处理:正文是平台拼的「某某戳了戳你」,不能当指令。只服务绑定 bot 的判断在 ``lgtbot_dispatch`` 里。"""
+    await lgtbot_dispatch(event, None, _nudge=True)
 
 
 # ──────── INTERACTION:两类 callback 按钮 ──────────────────────────────────
