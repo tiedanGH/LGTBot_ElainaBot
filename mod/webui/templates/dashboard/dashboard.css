@@ -176,10 +176,18 @@
   border-radius: 8px; font-size: 13px;
 }
 .dash-bot-row.bound { border-color: var(--accent); }
-/* 标签固定在卡片右上角,名称一行放不下时在左边自己换行 */
-.dash-bot-head { display: flex; align-items: flex-start; gap: 8px; }
-.dash-bot-head > .dash-bot-line { flex: 1; min-width: 0; }
-.dash-bot-head > .dash-badge { flex: none; }
+/* 卡片顶部:头像、两行名称,标签固定在右上角 */
+.dash-bot-head { display: flex; align-items: center; gap: 10px; }
+.dash-bot-head > .dash-badge { flex: none; align-self: flex-start; }
+.dash-bot-avatar {
+  position: relative; flex: none; width: 36px; height: 36px; border-radius: 50%; overflow: hidden;
+  display: grid; place-items: center; color: var(--text-faint);
+  background: var(--panel-2); border: 1px solid var(--border);
+}
+.dash-bot-avatar .ui-icon { width: 20px; height: 20px; }
+.dash-bot-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.dash-bot-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dash-bot-sub { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; font-size: 12px; color: var(--text-muted); }
 .dash-bot-line { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
 /* 摘要的分行容器:宽屏下规模数字整组换行,窄屏的 @media 里各自成行 */
 .dash-bot-idline { display: contents; }

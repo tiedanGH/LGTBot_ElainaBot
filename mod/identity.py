@@ -11,6 +11,7 @@ QQ 给每个机器人发各自的 openid:同一位玩家、同一个群在不同
 
 记录:``before_event`` 钩子把每个机器人每个事件里的「原生 ID → 统一 ID」记下来,按 appid 分开存 ``data/identity.db``;收不到事件的时段由 ``backfill`` 从主框架留存的消息日志补上。
 按钮回调只带原生 ID,全靠这份记录认人。两种 ID 相等的机器人(主机器人)只记状态。查找只读内存,新的一对攒几秒在线程里一次写盘,不占事件循环。
+同一个人的统一 ID 变了,说明机器人关联的应用换了:旧记录全部作废,清掉重新记(``_new_link``),补录也只认更换之后的消息。
 
 转换只在收发两头做,绑定 OpenID 时全部原样返回:
   · 收   dispatcher 的 handler 拿到 ``localize(event)``:user_id / group_id 是内部 ID,回复仍由原事件按原生 ID 发出
@@ -59,19 +60,20 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS user_ids (appid TEXT NOT NULL, native TEXT NOT NULL, uni TEXT NOT NULL, PRIMARY KEY (appid, native)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS group_ids (appid TEXT NOT NULL, native TEXT NOT NULL, uni TEXT NOT NULL, PRIMARY KEY (appid, native)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS bots (appid TEXT PRIMARY KEY, state TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS links (appid TEXT PRIMARY KEY, since TEXT NOT NULL) WITHOUT ROWID;
 """
-_COLUMNS = {'user_ids': 'appid, native, uni', 'group_ids': 'appid, native, uni', 'bots': 'appid, state'}
+_COLUMNS = {'user_ids': 'appid, native, uni', 'group_ids': 'appid, native, uni', 'bots': 'appid, state', 'links': 'appid, since'}
 
 # 补录最多往前看的天数
 _BACKFILL_DAYS = 30
-# 消息日志里的发送者与群,同一对只取一行,最近出现的在前;解析与去重都在 SQLite 里做,不占 GIL
+# 消息日志里的发送者与群,同一对只取一行,带首次与最后出现的时刻,最近出现的在前;解析与去重都在 SQLite 里做,不占 GIL
 _BACKFILL_SQL = """
-SELECT MAX(id) AS top, native, uni, bot, gid, uni_gid FROM (
-  SELECT id, COALESCE(json_extract(raw, '$.d.author.member_openid'), json_extract(raw, '$.d.author.user_openid')) AS native,
+SELECT MIN(ts) AS first_ts, MIN(id) AS first_id, MAX(ts) AS last_ts, MAX(id) AS last_id, native, uni, bot, gid, uni_gid FROM (
+  SELECT id, ts, COALESCE(json_extract(raw, '$.d.author.member_openid'), json_extract(raw, '$.d.author.user_openid')) AS native,
          json_extract(raw, '$.d.author.union_openid') AS uni, COALESCE(json_extract(raw, '$.d.author.bot'), 0) AS bot,
          json_extract(raw, '$.d.group_openid') AS gid, json_extract(raw, '$.d.union_group_openid') AS uni_gid
-  FROM (SELECT id, CASE WHEN json_valid(raw_message) THEN raw_message END AS raw FROM log WHERE id > ? AND direction = 'receive')
-) WHERE native IS NOT NULL GROUP BY native, uni, bot, gid, uni_gid ORDER BY top DESC
+  FROM (SELECT id, timestamp AS ts, CASE WHEN json_valid(raw_message) THEN raw_message END AS raw FROM log WHERE id > ? AND timestamp >= ? AND direction = 'receive')
+) WHERE native IS NOT NULL GROUP BY native, uni, bot, gid, uni_gid ORDER BY last_id DESC
 """
 # (appid, 日期) → 已经补录到的行号
 _backfilled: dict = {}
@@ -79,11 +81,14 @@ _backfilled: dict = {}
 # 正文里插件自己拼的 @,两种写法都认;前面带反斜杠的是转义过的昵称
 _MENTION_RE = re.compile(r'(?<!\\)(<@|<qqbot-at-user id=")([0-9A-Za-z_-]+)(>|" />)')
 
-# 内存里的映射,跨热重载共享:*_ids 是 appid → {原生: 统一},*_rev 是 appid → {统一: 原生},bots 是 appid → {state, miss},pending 是待写盘的 (表, 行)
+# 内存里的映射,跨热重载共享:*_ids 是 appid → {原生: 统一},*_rev 是 appid → {统一: 原生},bots 是 appid → {state, miss},pending 是待写盘的 (表, 行);
+# since 是 appid → 关联的应用更换的时刻,没换过的没有;wipes 是待从库里清掉旧记录的,形状同 since
 _s: dict = boot._get_persistent().setdefault('identity', {
     'user_ids': {}, 'group_ids': {}, 'user_rev': {}, 'group_rev': {}, 'bots': {},
     'pending': [], 'loaded': False, 'scheduled': False, 'lock': threading.Lock(),
 })
+for _key in ('since', 'wipes'):         # 热重载前的版本留下的内存里可能没有
+    _s.setdefault(_key, {})
 # 记录钩子收到过事件;在那之前由 localize 自己记
 _hooked = False
 
@@ -130,6 +135,8 @@ def observe(event) -> None:
     if not appid or not d:
         return
     native, uni = _user_pair(d)
+    if _differs(appid, native, uni):
+        _new_link(appid, time.strftime('%Y-%m-%d %H:%M:%S'))
     _learn(False, appid, native, uni)
     _learn(True, appid, _id(d.get('group_openid')), _id(d.get('union_group_openid')))
     author = d.get('author')
@@ -144,6 +151,23 @@ def _learn(group: bool, appid: str, native: str, uni: str) -> None:
         _put(group, appid, native, uni)
         _s['pending'].append(('group_ids' if group else 'user_ids', (appid, native, uni)))
     _schedule_flush()
+
+
+def _differs(appid: str, native: str, uni: str) -> bool:
+    """这个人的统一 ID 与记录过的不同。没带统一 ID、或变回机器人自己的 openid 是解除关联,不算。"""
+    return bool(uni) and uni != native and _s['user_ids'].get(appid, {}).get(native, uni) != uni
+
+
+def _new_link(appid: str, since: str) -> None:
+    """机器人关联的应用换了:记录过的统一 ID 全部作废,``since`` 起重新记录。"""
+    users, groups = counts(appid)
+    with _s['lock']:
+        for table in ('user_ids', 'group_ids', 'user_rev', 'group_rev'):
+            _s[table].pop(appid, None)
+        _s['pending'] = [p for p in _s['pending'] if p[0] == 'bots' or p[1][0] != appid]
+        _s['since'][appid] = _s['wipes'][appid] = since
+    _schedule_flush()
+    log.warning(f'⚠️ [统一 ID] 机器人 {appid} 关联的应用已更换，清除旧记录（{users} 人 {groups} 群）并重新记录；按统一 ID 绑定着它时，请确认关联的是主机器人')
 
 
 def _note_state(appid: str, native: str, uni: str) -> None:
@@ -173,24 +197,54 @@ def _note_state(appid: str, native: str, uni: str) -> None:
         log.info(f'🪪 [统一 ID] 机器人 {appid}：' + {SAME: '统一 ID 与 OpenID 相同', LINKED: '已关联主机器人', NONE: '没有统一 ID'}[new])
 
 
+def _link_start(appid: str, rows: list) -> tuple:
+    """补录的各行(从新到旧)里,同一个人先后有两种统一 ID、或与记录过的不同,就是关联的应用换过:返回能确定属于现在这次关联的最早位置 ``(时刻, 行号)``,没换过返回空元组。
+
+    最后一条旧 ID 到首次出现新 ID 之间的消息说不清属于哪一次,不算在内。
+    """
+    newest, moved, stale = {}, set(), ('', 0)
+    rows = [r for r in rows if _id(r['native']) and _id(r['uni']) and r['native'] != r['uni']]
+    for r in rows:
+        native, uni = r['native'], r['uni']
+        if newest.setdefault(native, uni) != uni:
+            moved.add(native)
+            stale = max(stale, (r['last_ts'], r['last_id']))
+        elif _differs(appid, native, uni):
+            moved.add(native)
+    starts = []
+    for r in rows:
+        first, last = (r['first_ts'], r['first_id']), (r['last_ts'], r['last_id'])
+        if r['native'] in moved and last > stale:
+            starts.append(first if first > stale else last)
+    return min(starts, default=())
+
+
 def backfill(appid: str, days, query) -> None:
     """从机器人 ``appid`` 留存的消息日志补录,同步,放线程里跑:``days`` 是日期,从新到旧;``query(log_type, sql, params, date=)`` 查它的日志库。
 
-    已经认识的不覆盖(日志比内存旧);没有关联主机器人的只看最近一天;补录过的行不再读。
+    看得出关联的应用换过时先清掉旧记录,只收更换之后的消息;没有关联主机器人的只看最近一天;补录过的行不再读。
     """
+    since, rows = link_since(appid), []
     for day in days[:_BACKFILL_DAYS]:
-        rows = query('message', _BACKFILL_SQL, (_backfilled.get((appid, day), 0),), date=day) or []
-        if rows:
-            _backfilled[(appid, day)] = rows[0]['top']
-        native, uni = next(((_id(r['native']), _id(r['uni'])) for r in rows if _id(r['native']) and not r['bot']), ('', ''))
+        if day < since[:10]:
+            break
+        got = query('message', _BACKFILL_SQL, (_backfilled.get((appid, day), 0), since), date=day) or []
+        if got:
+            _backfilled[(appid, day)] = got[0]['last_id']
+        rows += got
+        native, uni = next(((_id(r['native']), _id(r['uni'])) for r in got if _id(r['native']) and not r['bot']), ('', ''))
         if native and (uni or not bot_state(appid)):
             _note_state(appid, native, uni)
-        for r in rows:
-            for group, a, b in ((False, r['native'], r['uni']), (True, r['gid'], r['uni_gid'])):
-                if a not in _tables(group)[0].get(appid, ()):
-                    _learn(group, appid, _id(a), _id(b))
         if bot_state(appid) not in ('', LINKED):
             break
+    start = _link_start(appid, rows)
+    if start:
+        _new_link(appid, start[0])
+    for r in reversed(rows):            # 从旧到新,同一个群以最近的为准
+        # 补录期间实时收到的消息也可能刚认出更换,以最新的时刻为准
+        if (r['last_ts'], r['last_id']) >= start and r['last_ts'] >= link_since(appid):
+            _learn(False, appid, _id(r['native']), _id(r['uni']))
+            _learn(True, appid, _id(r['gid']), _id(r['uni_gid']))
     flush()
 
 
@@ -236,18 +290,24 @@ def _schedule_flush() -> None:
 
 
 def flush() -> None:
-    """把攒着的写盘,失败的放回去等下一次。"""
+    """把攒着的写盘,失败的放回去等下一次;换过关联的先从库里清掉旧记录。"""
     with _s['lock']:
         batch, _s['pending'] = _s['pending'], []
-    if not batch:
+        wipes, _s['wipes'] = _s['wipes'], {}
+    if not batch and not wipes:
         return
     try:
         with closing(_connect()) as con, con:
+            for appid, since in wipes.items():
+                for table in ('user_ids', 'group_ids'):
+                    con.execute(f'DELETE FROM {table} WHERE appid = ?', (appid,))
+                con.execute('INSERT OR REPLACE INTO links (appid, since) VALUES (?, ?)', (appid, since))
             for table, row in batch:
                 con.execute(f'INSERT OR REPLACE INTO {table} ({_COLUMNS[table]}) VALUES ({",".join("?" * len(row))})', row)
     except (OSError, sqlite3.Error) as e:
         with _s['lock']:
-            _s['pending'][:0] = batch
+            _s['pending'][:0] = [p for p in batch if p[0] == 'bots' or p[1][0] not in _s['wipes']]
+            _s['wipes'] = {**wipes, **_s['wipes']}
         log.warning(f'[统一 ID] 写入 identity.db 失败，稍后重试: {e}')
 
 
@@ -263,20 +323,25 @@ def load() -> None:
             log.error(f'[统一 ID] 读取 identity.db 失败: {e}')
             return
         with _s['lock']:
+            since = dict(rows['links'])
             for group, table in ((False, 'user_ids'), (True, 'group_ids')):
                 for appid, native, uni in rows[table]:
-                    if native not in _s[table].get(appid, {}):
+                    # 恢复的备份早于最近一次更换关联时,里面的记录已经作废
+                    if native not in _s[table].get(appid, {}) and since.get(appid, '') >= link_since(appid):
                         _put(group, appid, native, uni)
+            for appid, at in since.items():
+                _s['since'][appid] = max(at, link_since(appid))
             for appid, st in rows['bots']:
                 _s['bots'].setdefault(appid, {'state': st, 'miss': 0})
     _s['loaded'] = True
 
 
 def resync() -> None:
-    """恢复备份换掉库文件后调用:文件里的并进内存,内存里的再全部写回。映射不会过时,两边合起来才完整。"""
+    """恢复备份换掉库文件后调用:文件里的并进内存,内存里的再全部写回,两边合起来才完整。"""
     _s['loaded'] = False
     load()
     with _s['lock']:
+        _s['wipes'] = dict(_s['since'])
         _s['pending'] = [(t, (appid, native, uni)) for t in ('user_ids', 'group_ids') for appid, ids in _s[t].items() for native, uni in ids.items()]
         _s['pending'] += [('bots', (appid, b['state'])) for appid, b in list(_s['bots'].items()) if b['state']]
     flush()
@@ -317,6 +382,11 @@ async def stop() -> None:
 
 def bot_state(appid: str) -> str:
     return _s['bots'].get(appid, {}).get('state', '')
+
+
+def link_since(appid: str) -> str:
+    """关联的应用最近一次更换的时刻,没换过为空串。"""
+    return _s['since'].get(appid, '')
 
 
 def counts(appid: str) -> tuple[int, int]:

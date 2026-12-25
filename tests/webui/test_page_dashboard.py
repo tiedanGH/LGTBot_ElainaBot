@@ -513,6 +513,12 @@ def test_scheduled_cache_cleanup_keeps_recent_days_in_all_three_caches(tmp_path,
 # 机器人绑定:各机器人的 ID 能对上多少现有玩家、按哪种 ID 换绑
 # ─────────────────────────────────────────────────────────────────────────
 
+def _logged(native, uni):
+    """补录查询返回的一行。"""
+    at = '2026-12-24 10:00:00'
+    return {'first_ts': at, 'first_id': 9, 'last_ts': at, 'last_id': 9, 'native': native, 'uni': uni, 'bot': 0, 'gid': None, 'uni_gid': None}
+
+
 def _bot(users, logs=()):
     return SimpleNamespace(log_service=SimpleNamespace(query_data=lambda sql, params=(): [{'user_id': u} for u in users], query=lambda *a, **k: list(logs)))
 
@@ -578,7 +584,7 @@ async def test_bind_match_fills_in_from_message_logs_first(bind):
     """★ 打开面板就从消息日志补录:本插件从没收到过事件的机器人也看得到关联状态与匹配人数,可以直接换绑。"""
     import json
     native, uni = 'N' * 32, 'P' * 32
-    bind.bots['BACK2'] = _bot([], [{'top': 9, 'native': native, 'uni': uni, 'bot': 0, 'gid': None, 'uni_gid': None}])
+    bind.bots['BACK2'] = _bot([], [_logged(native, uni)])
     bind.bots['MAIN'].log_service.query = lambda *a, **k: pytest.fail('主机器人的两种 ID 相同,不用读它的日志')
     bind.pd.helpers.list_framework_bots = lambda: [{'appid': a, 'qq': '', 'name': ''} for a in ('MAIN', 'BACK2')]
     body = json.loads((await bind.pd.bind_match_handler(None)).text)
@@ -622,7 +628,7 @@ async def test_denied_bots_still_show_what_they_would_match(bind, monkeypatch, p
     helpers = bind.pd.helpers
     for name, fn in bind.real.items():
         monkeypatch.setattr(helpers, name, fn)
-    logs = [{'top': 9, 'native': 'N' * 32, 'uni': 'P' * 32, 'bot': 0, 'gid': None, 'uni_gid': None}]
+    logs = [_logged('N' * 32, 'P' * 32)]
     bots = {'MAIN': bind.bots['MAIN'], 'BACK': bind.bots['BACK'], 'BACK2': _bot(['P5', 'P6'], logs)}
     scope = plugin_scope(bots, ['MAIN'])
     got = json.loads((await bind.pd.bind_match_handler(None)).text)['bots']

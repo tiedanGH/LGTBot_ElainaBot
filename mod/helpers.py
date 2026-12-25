@@ -255,6 +255,12 @@ def all_bots_visible():
     return use_plugin_scope(None)
 
 
+def bot_avatar(bot, qq: str) -> str:
+    """机器人头像直链:主框架启动时拉到的,没有时按 QQ 号推导,都没有返回空串。"""
+    url = str(getattr(bot, 'avatar_url', '') or '') or (f'https://q1.qlogo.cn/g?b=qq&nk={qq}&s=100' if qq.isdigit() else '')
+    return re.sub(r'^http:', 'https:', url)         # 面板走 https 时浏览器会拦 http 图片
+
+
 def bot_counts(appid: str) -> dict:
     """指定 bot 的规模:``users`` 用户、``groups`` 所在群、``friends`` 好友、``full`` 全量消息群、``push`` 主动推送群。
 
@@ -272,7 +278,7 @@ def bot_counts(appid: str) -> dict:
 
 
 def list_framework_bots() -> list[dict]:
-    """枚举主框架 bot.yaml 里配置的机器人,供面板选择:``[{'appid', 'qq', 'name', 'loaded', 'allowed', **bot_counts}]``;``name`` 是机器人昵称,未加载或还没拉到时为空,``allowed`` 见 ``allowed_bots``。"""
+    """枚举主框架 bot.yaml 里配置的机器人,供面板选择:``[{'appid', 'qq', 'name', 'avatar', 'loaded', 'allowed', **bot_counts}]``;``name`` 是机器人昵称,未加载或还没拉到时为空,``allowed`` 见 ``allowed_bots``。"""
     try:
         from core.base.config import cfg as core_cfg
         out, allowed = [], allowed_bots()
@@ -280,9 +286,10 @@ def list_framework_bots() -> list[dict]:
             for b in core_cfg.get_bot_configs() or []:
                 appid = str(b.get('appid') or '').strip()
                 if appid:
-                    bot = get_bot(appid)
+                    bot, qq = get_bot(appid), str(b.get('robot_qq') or '').strip()
                     name = str(getattr(bot, 'name', '') or '')
-                    out.append({'appid': appid, 'qq': str(b.get('robot_qq') or '').strip(), 'name': '' if name == appid else name, 'loaded': bot is not None, 'allowed': allowed is None or appid in allowed, **bot_counts(appid)})
+                    out.append({'appid': appid, 'qq': qq, 'name': '' if name == appid else name, 'avatar': bot_avatar(bot, qq), 'loaded': bot is not None,
+                                'allowed': allowed is None or appid in allowed, **bot_counts(appid)})
         return out
     except Exception as e:
         log.warning(f'枚举框架 bot 配置失败: {e}')

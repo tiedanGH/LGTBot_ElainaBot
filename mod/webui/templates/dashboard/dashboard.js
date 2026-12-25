@@ -216,6 +216,19 @@ function dashBotNameHtml(bot) {
     '<span class="dash-bot-qq">' + escapeHtml(bot.qq ? 'QQ：' + bot.qq : 'QQ 未配置') + '</span>';
 }
 
+const DASH_BOT_DENIED = '该机器人未被允许触发本插件，请先在主框架「插件模块」里勾选它';
+
+/* 卡片顶部:头像、昵称、appid 与 QQ,没被允许触发本插件的在右上角挂标签;头像加载不出来时露出底下的图标 */
+function dashBotHeadHtml(bot) {
+  return '<div class="dash-bot-head">' +
+    '<span class="dash-bot-avatar"><svg class="ui-icon"><use href="#i-bot"/></svg>' +
+      (bot.avatar ? '<img src="' + escapeHtml(bot.avatar) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '') + '</span>' +
+    '<div class="dash-bot-who"><b class="dash-bot-name">' + escapeHtml(bot.name || bot.appid) + '</b>' +
+      '<span class="dash-bot-sub">' + (bot.name ? '<span class="dash-mono">' + escapeHtml(bot.appid) + '</span>' : '') +
+      '<span>' + escapeHtml(bot.qq ? 'QQ：' + bot.qq : 'QQ 未配置') + '</span></span></div>' +
+    (bot.allowed ? '' : '<span class="dash-badge" title="' + DASH_BOT_DENIED + '">未允许触发</span>') + '</div>';
+}
+
 /* 曾经关联过、现在消息里不再带有效的统一 ID */
 function dashBotUnionLost(bot) {
   return bot.id_state === 'none' && bot.known_users > 0;
@@ -239,8 +252,6 @@ function dashBotMatched(bot, idType) {
   const m = dashBotMatch && dashBotMatch.players ? dashBotMatch.bots[bot.appid] : null;
   return m ? m[idType === 'openid' ? 'openid' : 'union'] : null;
 }
-
-const DASH_BOT_DENIED = '该机器人未被允许触发本插件，请先在主框架「插件模块」里勾选它';
 
 /* 一种 ID 一行:说明、匹配数、绑定按钮。why 非空时按钮不可用,原因写在按钮的提示里 */
 function dashBotIdRow(bot, idType, bound) {
@@ -298,12 +309,12 @@ function dashRenderBots(data) {
   wrap.innerHTML = bots.map(b => {
     const isBound = b.appid === configured;
     return '<div class="dash-bot-row' + (isBound ? ' bound' : '') + '">' +
-      '<div class="dash-bot-head"><div class="dash-bot-line">' + dashBotNameHtml(b) + '</div>' +
-      (b.allowed ? '' : '<span class="dash-badge" title="' + DASH_BOT_DENIED + '">未允许触发</span>') + '</div>' +
+      dashBotHeadHtml(b) +
       '<div class="dash-bot-line">' + dashBotCountsHtml(b) + '</div>' +
       '<div class="dash-bot-ids">' + ['openid', 'union_openid'].map(t => dashBotIdRow(b, t, isBound && t === idType)).join('') + '</div>' +
       '</div>';
   }).join('');
+  wrap.querySelectorAll('.dash-bot-avatar img').forEach(img => img.addEventListener('error', () => img.remove()));
   wrap.querySelectorAll('[data-bind-appid]').forEach(btn => {
     btn.addEventListener('click', () => dashBindBot(btn.dataset.bindAppid, btn.dataset.idType));
   });

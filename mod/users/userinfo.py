@@ -105,8 +105,8 @@ def _marks(ids) -> str:
 # ──────── 主机器人的库(仅绑定统一 ID 时) ────────────────────────────────
 
 _HOME_RECHECK_S = 600.0
-# 绑定 bot 的 appid → (主机器人的 appid, 下次再找的时刻);找到了就一直用
-_home: dict[str, tuple[str, float]] = {}
+# (绑定 bot 的 appid, 它更换关联的时刻) → (主机器人的 appid, 下次再找的时刻);找到了就一直用
+_home: dict[tuple, tuple[str, float]] = {}
 
 
 def _other_rows(base: str, appid: str, sql: str, params: tuple = ()) -> list[dict]:
@@ -139,7 +139,8 @@ def home_appid() -> str:
     appid = _bound_appid()
     if not appid or not identity.active() or identity.bot_state(appid) == identity.SAME:
         return ''
-    found, retry_at = _home.get(appid, ('', 0.0))
+    key = (appid, identity.link_since(appid))
+    found, retry_at = _home.get(key, ('', 0.0))
     if found or time.monotonic() < retry_at:
         return found
     root, sample = _log_root(), tuple(identity.known_users(appid).values())[:200]
@@ -154,7 +155,7 @@ def home_appid() -> str:
         n = int(rows[0].get('n') or 0) if rows else 0
         if n:
             best = max(best, (identity.bot_state(other) == identity.SAME, n, other))
-    _home[appid] = (best[2], time.monotonic() + _HOME_RECHECK_S)
+    _home[key] = (best[2], time.monotonic() + _HOME_RECHECK_S)
     if best[2]:
         log.info(f'🪪 [统一 ID] 主机器人是 {best[2]}，绑定机器人没见过的玩家与群从它的记录里取昵称和群名')
     return best[2]

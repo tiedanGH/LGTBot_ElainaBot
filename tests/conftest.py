@@ -123,7 +123,7 @@ def _clean_runtime_state():
     _persistent['public_hits'].clear()
     _identity = sys.modules.get('plugins.LGTBot_ElainaBot.mod.identity')
     if _identity is not None:
-        for _k in ('user_ids', 'group_ids', 'user_rev', 'group_rev', 'bots'):
+        for _k in ('user_ids', 'group_ids', 'user_rev', 'group_rev', 'bots', 'since', 'wipes'):
             _identity._s[_k].clear()
         _identity._s.update(pending=[], loaded=False, scheduled=False)
     # 按钮冷却记录是 dispatcher 的模块级 dict,不在 _persistent 里;清理来防止假用户会串进后面的用例

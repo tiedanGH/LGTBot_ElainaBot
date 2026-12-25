@@ -318,7 +318,7 @@ def _set_bot_configs(monkeypatch, configs, raises=False):
 
 
 def test_list_framework_bots_reports_each_bots_scale(monkeypatch):
-    """每项 {appid, qq, name, users, groups, friends, full, push}。★ 全量消息(收得到群内全部消息)与主动推送(发得出主动消息)
+    """每项 {appid, qq, name, avatar, loaded, allowed, users, groups, friends, full, push}。★ 全量消息(收得到群内全部消息)与主动推送(发得出主动消息)
     是群主分别授权的两种权限,数量通常不等,各算各的。未加载的 bot 也在列表里,各项都为 None;昵称还没拉到时框架用 appid 顶着,当作没有。"""
     _set_bot_configs(monkeypatch, [
         {'appid': 'A', 'robot_qq': '10001'},
@@ -329,8 +329,8 @@ def test_list_framework_bots_reports_each_bots_scale(monkeypatch):
     row = {'users_n': 40, 'groups_n': 12, 'friends_n': 5, 'full_n': 7, 'push_n': 3}
     _set_bots(monkeypatch, {'A': _FakeBot('A', rows={'groups_users': [row]}, name='铁蛋'), 'C': _FakeBot('C', rows={'groups_users': [row]})})
     a, b, c = helpers.list_framework_bots()
-    assert a == {'appid': 'A', 'qq': '10001', 'name': '铁蛋', 'loaded': True, 'allowed': True, 'users': 40, 'groups': 12, 'friends': 5, 'full': 7, 'push': 3}
-    assert b == {'appid': 'B', 'qq': '20002', 'name': '', 'loaded': False, 'allowed': True, 'users': None, 'groups': None, 'friends': None, 'full': None, 'push': None}
+    assert a == {'appid': 'A', 'qq': '10001', 'name': '铁蛋', 'avatar': helpers.bot_avatar(None, '10001'), 'loaded': True, 'allowed': True, 'users': 40, 'groups': 12, 'friends': 5, 'full': 7, 'push': 3}
+    assert b == {'appid': 'B', 'qq': '20002', 'name': '', 'avatar': helpers.bot_avatar(None, '20002'), 'loaded': False, 'allowed': True, 'users': None, 'groups': None, 'friends': None, 'full': None, 'push': None}
     assert (c['name'], c['qq']) == ('', '')
 
 
@@ -341,6 +341,21 @@ def test_bots_not_allowed_by_the_framework_are_marked(monkeypatch):
     for bindings, want in (({'LGTBot_ElainaBot': ['A']}, [True, False]), ({'LGTBot_ElainaBot': []}, [True, True]), ({'other': ['B']}, [True, True])):
         ref.plugin_manager = types.SimpleNamespace(get_plugin_bots=lambda b=bindings: b)
         assert [b['allowed'] for b in helpers.list_framework_bots()] == want, bindings
+
+
+@pytest.mark.parametrize('avatar, qq, want', [
+    ('http://thirdqq.qlogo.cn/g?b=oidb&k=X', '10001', 'https://thirdqq.qlogo.cn/g?b=oidb&k=X'),
+    ('', '10001', 'https://q1.qlogo.cn/g?b=qq&nk=10001&s=100'), ('', '', ''), ('', '未填', ''),
+])
+def test_bot_avatar_falls_back_to_its_qq(monkeypatch, avatar, qq, want):
+    """头像用主框架拉到的,一律走 https;没拉到按 QQ 号推导,没加载的机器人也是;都没有就留空。"""
+    _set_bot_configs(monkeypatch, [{'appid': 'A', 'robot_qq': qq}])
+    bot = _FakeBot('A')
+    bot.avatar_url = avatar
+    _set_bots(monkeypatch, {'A': bot})
+    assert helpers.list_framework_bots()[0]['avatar'] == want
+    _set_bots(monkeypatch, {})
+    assert helpers.list_framework_bots()[0]['avatar'] == (want if not avatar else 'https://q1.qlogo.cn/g?b=qq&nk=10001&s=100')
 
 
 def test_bots_hidden_from_the_plugin_are_still_listed(plugin_scope):

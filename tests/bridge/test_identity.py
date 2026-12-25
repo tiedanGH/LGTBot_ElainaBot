@@ -72,6 +72,13 @@ def dm(p, text='赛况', *, appid=BACK, uni=True, sender=None):
     return _event(appid, 'C2C_MESSAGE_CREATE', {'id': f'D{p}', 'content': text, 'author': author}, sender)
 
 
+def moved(p, g=1, **kw):
+    """机器人关联的应用换了以后收到的群消息:玩家与群的统一 ID 都是另一套。"""
+    ev = group_msg(p, g, **kw)
+    ev.raw['d']['author']['union_openid'], ev.raw['d']['union_group_openid'] = _pad('xu', p), _pad('xg', g)
+    return ev
+
+
 def button(p, g=1, data='/加入', *, appid=BACK, sender=None):
     d = {'id': f'I{p}', 'data': {'resolved': {'button_data': data}}}
     d.update({'chat_type': 1, 'group_openid': ng(g), 'group_member_openid': n(p)} if g else {'chat_type': 2, 'user_openid': n(p)})
@@ -192,12 +199,51 @@ def test_known_pairs_are_not_queued_again():
     assert identity._s['pending'] == first
 
 
-def test_player_whose_union_changed_keeps_only_the_new_one(monkeypatch):
+def test_new_link_drops_everything_recorded_for_that_bot(db, monkeypatch):
+    """★ 同一个人的统一 ID 变了 = 关联的应用换了:这个机器人的旧记录连同还没写盘的全部清掉,从这条消息起重新记;别的机器人不受影响。"""
+    warned = []
+    monkeypatch.setattr(identity.log, 'warning', warned.append)
     monkeypatch.setattr(state, 'bind_id_type', 'union_openid')
-    identity.observe(group_msg(1))
-    identity.observe(group_msg(1, uni=False, union_openid=u(9)))
-    assert identity.known_users(BACK) == {n(1): u(9)}
-    assert identity.to_native(BACK, u(1)) == '' and identity.to_native(BACK, u(9)) == n(1)
+    know(1, 2, 3, groups=(1, 2))
+    know(1, appid=OTHER)
+    identity.flush()
+    know(4)                                             # 还在等写盘
+    identity.observe(moved(1))
+    assert identity.known_users(BACK) == {n(1): _pad('xu', 1)} and identity.counts(BACK) == (1, 1) and identity.bot_state(BACK) == identity.LINKED
+    assert identity.to_native(BACK, u(1)) == '' and identity.to_internal(BACK, n(2)) == '' and identity.to_native(BACK, _pad('xg', 1), True) == ng(1)
+    assert identity.link_since(BACK) and len(warned) == 1 and '4 人 2 群' in warned[0]
+    identity.observe(moved(2, 2))
+    identity.flush()
+    assert _rows(db, 'user_ids') == [(OTHER, n(1), u(1)), (BACK, n(1), _pad('xu', 1)), (BACK, n(2), _pad('xu', 2))]
+    assert _rows(db, 'group_ids') == [(OTHER, ng(1), ug(1)), (BACK, ng(1), _pad('xg', 1)), (BACK, ng(2), _pad('xg', 2))]
+    assert _rows(db, 'links') == [(BACK, identity.link_since(BACK))] and len(warned) == 1
+
+
+def test_changed_group_alone_is_not_a_new_link(db, monkeypatch):
+    """只认人:发送者的统一 ID 没变、或是不认识的人,群的变了只更新这个群,旧的群 ID 不再对得上;实时消息与补录一样。"""
+    monkeypatch.setattr(state, 'bind_id_type', 'union_openid')
+    know(1, 2, groups=(1, 2))
+    ev = group_msg(1)
+    ev.raw['d']['union_group_openid'] = _pad('xg', 1)
+    identity.observe(ev)
+    assert identity.counts(BACK) == (2, 2) and not identity.link_since(BACK)
+    assert identity.to_native(BACK, _pad('xg', 1), True) == ng(1) and identity.to_native(BACK, ug(1), True) == ''
+    identity.observe(moved(7, 2))
+    assert identity.counts(BACK) == (3, 2) and identity.to_native(BACK, _pad('xg', 2), True) == ng(2) and not identity.link_since(BACK)
+    ev.raw['d']['union_group_openid'] = _pad('yg', 1)
+    identity.backfill(BACK, [D1], MessageLogs({D1: [('receive', group_msg(1)), ('receive', ev)]}).query)
+    assert identity.counts(BACK) == (3, 2) and identity.to_native(BACK, _pad('yg', 1), True) == ng(1) and not identity.link_since(BACK)
+
+
+def test_memory_left_by_an_older_version_is_completed(monkeypatch):
+    """热重载后沿用旧版本留下的内存,里面没有更换时刻这两项:补上,原有映射照用。"""
+    import importlib.util
+    old = {k: v for k, v in identity._s.items() if k not in ('since', 'wipes')}
+    monkeypatch.setitem(boot._get_persistent(), 'identity', old)
+    spec = importlib.util.spec_from_file_location('plugins.LGTBot_ElainaBot.mod._identity_again', identity.__file__)
+    again = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(again)
+    assert again._s is old and again.link_since(BACK) == '' and old['wipes'] == {}
 
 
 def test_buttons_carry_no_union_and_change_nothing():
@@ -248,7 +294,7 @@ def test_other_bots_and_empty_senders_do_not_affect_state():
 
 def _forget():
     """模拟进程重启:内存清空,只剩库文件。"""
-    for k in ('user_ids', 'group_ids', 'user_rev', 'group_rev', 'bots'):
+    for k in ('user_ids', 'group_ids', 'user_rev', 'group_rev', 'bots', 'since', 'wipes'):
         identity._s[k].clear()
     identity._s.update(pending=[], loaded=False)
 
@@ -270,7 +316,7 @@ def test_load_runs_once_and_memory_wins(db):
     know(1)
     identity.flush()
     _forget()
-    identity.observe(group_msg(1, uni=False, union_openid=u(9)))
+    identity._learn(False, BACK, n(1), u(9))
     identity.load()
     assert identity.known_users(BACK) == {n(1): u(9)}
     con = sqlite3.connect(db)
@@ -291,6 +337,29 @@ def test_failed_flush_is_retried(db, monkeypatch):
     monkeypatch.setattr(identity, 'DB_PATH', db)
     identity.flush()
     assert identity._s['pending'] == [] and len(_rows(db, 'user_ids')) == 1
+
+
+def test_failed_flush_still_drops_the_old_link_later(db, monkeypatch):
+    """清旧记录那次写盘失败:留到下次,期间又换过关联的,更早的那批不再写回。"""
+    know(1, 2)
+    identity.flush()
+    identity.observe(moved(1))
+    monkeypatch.setattr(identity, '_connect', MagicMock(side_effect=sqlite3.OperationalError('database is locked')))
+    identity.flush()
+    assert list(identity._s['wipes']) == [BACK] and len(_rows(db, 'user_ids')) == 2
+
+    def busy():
+        identity._new_link(BACK, '2099-01-01 00:00:00')     # 写盘期间又认出一次更换
+        raise sqlite3.OperationalError('database is locked')
+    monkeypatch.setattr(identity, '_connect', busy)
+    identity.flush()
+    monkeypatch.undo()
+    monkeypatch.setattr(identity, 'DB_PATH', db)
+    identity.flush()
+    assert _rows(db, 'user_ids') == [] and _rows(db, 'group_ids') == [] and _rows(db, 'links') == [(BACK, '2099-01-01 00:00:00')]
+    _forget()
+    identity.load()
+    assert identity.link_since(BACK) == '2099-01-01 00:00:00'
 
 
 def test_corrupt_file_is_kept_aside(db):
@@ -317,6 +386,21 @@ def test_resync_merges_restored_file_with_memory(db):
     identity.resync()
     assert identity.known_users(BACK) == {n(1): u(1), n(2): u(2)}
     assert [r[1] for r in _rows(db, 'user_ids')] == [n(1), n(2)]
+
+
+def test_restored_backup_from_before_the_new_link_is_ignored(db):
+    """★ 备份早于最近一次更换关联:里面是另一套统一 ID,不并进来,库里也清掉;别的机器人照常合并。"""
+    know(1, 2)
+    know(1, appid=OTHER)
+    identity.flush()
+    old = open(db, 'rb').read()
+    identity.observe(moved(1))
+    identity.flush()
+    with open(db, 'wb') as f:
+        f.write(old)
+    identity.resync()
+    assert identity.known_users(BACK) == {n(1): _pad('xu', 1)} and identity.known_users(OTHER) == {n(1): u(1)}
+    assert _rows(db, 'user_ids') == [(OTHER, n(1), u(1)), (BACK, n(1), _pad('xu', 1))] and len(_rows(db, 'links')) == 1
 
 
 async def test_new_pairs_are_written_in_one_batch_after_a_pause(db, monkeypatch):
@@ -365,18 +449,20 @@ async def test_hook_records_every_bot_and_unregisters(db, monkeypatch):
 # ─────────────────────────────────────────────────────────────────────────
 
 class MessageLogs:
-    """按日期分库的消息日志(真 SQLite),``rows`` 是 {日期: [(方向, 原始报文), ...]}。"""
+    """按日期分库的消息日志(真 SQLite),``rows`` 是 {日期: [(方向, 原始报文), ...]},从 10:00 起每条隔一分钟。"""
 
     def __init__(self, rows):
         self.days, self.asked = {}, []
         for day, items in rows.items():
             con = self.days[day] = sqlite3.connect(':memory:')
             con.row_factory = sqlite3.Row
-            con.execute('CREATE TABLE log (id INTEGER PRIMARY KEY, direction TEXT, raw_message TEXT)')
+            con.execute('CREATE TABLE log (id INTEGER PRIMARY KEY, timestamp TEXT, direction TEXT, raw_message TEXT)')
             self.add(day, *items)
 
     def add(self, day, *items):
-        self.days[day].executemany('INSERT INTO log (direction, raw_message) VALUES (?,?)', [(d, r if isinstance(r, str) else json.dumps(r.raw)) for d, r in items])
+        at = self.days[day].execute('SELECT COUNT(*) FROM log').fetchone()[0]
+        self.days[day].executemany('INSERT INTO log (timestamp, direction, raw_message) VALUES (?,?,?)',
+                                   [(f'{day} 10:{at + i:02}:00', d, r if isinstance(r, str) else json.dumps(r.raw)) for i, (d, r) in enumerate(items)])
 
     def query(self, log_type, sql, params=(), date=None):
         assert log_type == 'message'
@@ -410,12 +496,47 @@ def test_backfill_reads_only_new_rows_next_time(db):
     assert logs.asked == [(D1, 0), (D1, 2)] and len(identity.known_users(BACK)) == 3
 
 
-def test_backfill_never_overrides_what_is_known(db):
-    """日志比内存旧:已经认识的不改,同一人在日志里有两种统一 ID 时取最近的。"""
-    identity.observe(group_msg(1))
-    logs = MessageLogs({D1: [('receive', group_msg(1, uni=False, union_openid=u(9))), ('receive', group_msg(2, uni=False, union_openid=u(8))), ('receive', group_msg(2))]})
+def test_backfill_after_a_new_link_takes_only_later_messages(db):
+    """★ 日志里看得出换过关联:旧记录清掉,只收更换之后的;最后一条旧 ID 之后、首次出现新 ID 之前的(4 号)说不清属于哪次,也不要。重启后再补录,旧的不会回来。"""
+    know(6)
+    logs = MessageLogs({D1: [('receive', group_msg(4, 2)), ('receive', moved(1)), ('receive', moved(5, 3))], D2: [('receive', group_msg(1)), ('receive', group_msg(2))]})
+    want = {n(1): _pad('xu', 1), n(5): _pad('xu', 5)}
+    identity.backfill(BACK, [D1, D2], logs.query)
+    assert identity.known_users(BACK) == want and identity.counts(BACK) == (2, 2) and identity.link_since(BACK) == f'{D1} 10:01:00'
+    _forget()
+    identity._backfilled.clear()
+    identity.load()
+    logs.asked.clear()
+    identity.backfill(BACK, [D1, D2], logs.query)
+    assert identity.known_users(BACK) == want and [d for d, _id in logs.asked] == [D1]
+
+
+def test_backfill_notices_a_new_link_against_what_is_known(db):
+    """只靠补录的机器人:之前补录过的人,在新的日志里换了统一 ID,旧记录全部清掉。"""
+    logs = MessageLogs({D1: [('receive', group_msg(1)), ('receive', group_msg(2))]})
     identity.backfill(BACK, [D1], logs.query)
-    assert identity.known_users(BACK) == {n(1): u(1), n(2): u(2)}
+    logs.add(D1, ('receive', moved(3, 2)), ('receive', moved(1)))
+    identity.backfill(BACK, [D1], logs.query)
+    assert identity.known_users(BACK) == {n(1): _pad('xu', 1)} and identity.link_since(BACK) == f'{D1} 10:03:00'
+
+
+def test_backfill_when_the_link_was_switched_back_and_forth(db):
+    """换过去又换回来:以最后一次为准。"""
+    logs = MessageLogs({D1: [('receive', group_msg(1)), ('receive', moved(1)), ('receive', moved(2)), ('receive', group_msg(1)), ('receive', group_msg(3))]})
+    identity.backfill(BACK, [D1], logs.query)
+    assert identity.known_users(BACK) == {n(1): u(1), n(3): u(3)}
+
+
+def test_change_noticed_live_during_a_backfill_wins(db):
+    """补录读到一半时实时消息先认出更换:更换之前的日志不再写进来。"""
+    logs = MessageLogs({D1: [('receive', group_msg(1)), ('receive', group_msg(2))]})
+
+    def query(*a, **k):
+        rows = logs.query(*a, **k)
+        identity._new_link(BACK, f'{D1} 11:00:00')
+        return rows
+    identity.backfill(BACK, [D1], query)
+    assert identity.counts(BACK) == (0, 0)
 
 
 def test_backfill_stops_early_for_bots_without_a_link(db):
@@ -812,6 +933,15 @@ def test_names_fall_back_to_the_main_bot(bots, tmp_path):
     assert userinfo.avatar_url(u(1)) == f'https://q.qlogo.cn/qqapp/{BACK}/{n(1)}/100'
     assert userinfo.avatar_url(u(7)) == f'https://q.qlogo.cn/qqapp/{MAIN}/{u(7)}/100'
     assert os.listdir(tmp_path / MAIN) == ['data.db']
+
+
+def test_main_bot_is_looked_up_again_after_a_new_link(bots, tmp_path):
+    """换过关联后主机器人可能是另一个,不沿用之前找到的。"""
+    know(1)
+    _unload_main(bots, tmp_path, [(u(1), '小明')])
+    assert userinfo.home_appid() == MAIN
+    identity.observe(moved(1))
+    assert userinfo.home_appid() == ''
 
 
 def test_main_bot_not_allowed_by_the_framework_is_left_alone(bots, tmp_path, monkeypatch):
