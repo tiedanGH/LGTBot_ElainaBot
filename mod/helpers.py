@@ -215,7 +215,7 @@ def delta_suffix(cur, base) -> str:
 # 解析每次调用惰性完成(bot 列表在框架侧可能晚于插件加载就绪,启动时缓存会拿到空)。
 # 来自其他 bot 的入站事件由 ``is_foreign_event`` 在 dispatcher 各 handler 顶部静默挡掉。
 
-# 两个权限位是**QQ 后台分别开通**的不同东西,一个群可能只有其中之一:
+# 两个权限位由**群主分别授权**,一个群可能只有其中之一:
 #   · is_full_access      全量消息权限 —— bot 收得到群里非 @ 的普通消息
 #   · allow_proactive_msg 主动推送权限 —— bot 可不依赖被动 msg_id 主动发消息
 # 已退群的记录不计:框架 _handle_group_del 只置 in_group=0,权限位原样残留。
@@ -422,7 +422,7 @@ def _full_cache() -> dict:
 
 # ──── 权限时效:主动向 QQ 拉一次 bot_state ────────────────────────────────
 # 光靠读 DB 不够新:框架只在 **bot 入群** 与 **面板手动刷新群资料** 时才调 ``get_group_bot_state``
-# 写 ``allow_proactive_msg``,群主在 QQ 后台授权后**没有任何事件**通知框架,DB 里那个 0 会一直留着 —— 所以这里自己去拉。
+# 写 ``allow_proactive_msg``,群主授权后**没有任何事件**通知框架,DB 里那个 0 会一直留着 —— 所以这里自己去拉。
 #
 # 触发点(都带节流):
 #   · can_push_group 得到否定结论时 —— 正是"可能已经授权但 DB 还没更新"的时刻
@@ -541,7 +541,7 @@ def can_push_group(gid: str) -> bool:
 
     这是决定「挂不挂刷新按钮」的**唯一**判据;《消息回复限制》教学另外跳过全量群(见 ``is_full_group``)。
 
-    只认 ``allow_proactive_msg``,**不含**全量群 —— 两者是 QQ 后台分别开通的
+    只认 ``allow_proactive_msg``,**不含**全量群 —— 两者是群主分别授权的
     不同权限:全量消息只管 bot 收得到什么,能不能不引用 msg_id 主动发消息完全
     由主动推送权限决定。开了全量却没开主动推送的群,配额耗尽照样发不出去,
     仍要挂刷新按钮。

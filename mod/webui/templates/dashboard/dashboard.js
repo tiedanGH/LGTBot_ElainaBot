@@ -200,8 +200,8 @@ const DASH_BOT_COUNTS = [
   ['users', 'i-user', '用户', '与机器人互动过的用户数'],
   ['groups', 'i-users', '群聊', '机器人所在的群数'],
   ['friends', 'i-heart', '好友', '添加过机器人好友的人数'],
-  ['full', 'i-globe', '全量', '可接收群内全部消息的群数'],
-  ['push', 'i-megaphone', '主动', '可发送主动消息的群数'],
+  ['full', 'i-globe', '全量', '群主授权接收全部消息的群数'],
+  ['push', 'i-megaphone', '主动', '群主授权发送主动消息的群数'],
 ];
 
 function dashBotCountsHtml(bot) {
@@ -493,7 +493,7 @@ function dashRenderSelfCheck(sc) {
   const warnBadge = document.getElementById('dash-selfcheck-badge-warn');
   if (badge) {
     if (critical > 0) {
-      badge.innerHTML = statusHtml(critical + ' 项异常', 'warn');
+      badge.innerHTML = statusHtml(critical + ' 项异常', 'err');
       badge.className = 'dash-selfcheck-badge bad';
     } else if (warns > 0) {
       badge.textContent = '';                          // 有警告 → 不显示「环境正常」

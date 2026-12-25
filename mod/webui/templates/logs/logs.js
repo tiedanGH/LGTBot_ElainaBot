@@ -1,4 +1,5 @@
-let logsFilter = 'all';
+/* 方向(收到 / 发出)与场景(群聊 / 私信)各选各的,空串为不限 */
+const logsFilter = {direction: '', kind: ''};
 let logsAutoRefresh = true;
 let logsCache = [];
 /* 自动刷新只取日志缓冲,不重新生成整页 */
@@ -22,20 +23,13 @@ function logsLoadInline() {
 }
 
 function logsRender() {
-  const filtered = logsCache.filter(l => {
-    if (logsFilter === 'all') return true;
-    if (logsFilter === 'in') return l.direction === 'in';
-    if (logsFilter === 'out') return l.direction === 'out';
-    if (logsFilter === 'group') return l.kind === 'group';
-    if (logsFilter === 'private') return l.kind === 'private';
-    return true;
-  });
+  const filtered = logsCache.filter(l => Object.keys(logsFilter).every(k => !logsFilter[k] || l[k] === logsFilter[k]));
   const list = document.getElementById('log-list');
   const stats = document.getElementById('logs-stats');
   stats.textContent = '共 ' + logsCache.length + ' / 显示 ' + filtered.length +
     '  ·  ' + (logsAutoRefresh ? '自动刷新中' : '已暂停');
   if (!filtered.length) {
-    list.innerHTML = '<div class="empty">暂无日志</div>';
+    list.innerHTML = '<div class="empty">' + (logsCache.length ? '没有符合条件的日志' : '暂无日志') + '</div>';
     return;
   }
   const rows = filtered.slice().reverse().map(l => {
@@ -59,6 +53,17 @@ function logsRender() {
     '</div>';
   }).join('');
   list.innerHTML = rows;
+}
+
+/* 点已选中的取消这一组,点「全部」两组都清空 */
+function logsPickFilter(key, value) {
+  if (key) logsFilter[key] = logsFilter[key] === value ? '' : value;
+  else Object.keys(logsFilter).forEach(k => { logsFilter[k] = ''; });
+  document.querySelectorAll('.filters button[data-f]').forEach(b => {
+    const k = b.dataset.key;
+    b.classList.toggle('active', k ? logsFilter[k] === b.dataset.f : !Object.values(logsFilter).some(Boolean));
+  });
+  logsRender();
 }
 
 async function logsRefresh() {
@@ -341,12 +346,7 @@ function logsOnSimKey(ev) {
 
 window.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.filters button[data-f]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      logsFilter = btn.dataset.f;
-      document.querySelectorAll('.filters button[data-f]').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      logsRender();
-    });
+    btn.addEventListener('click', () => logsPickFilter(btn.dataset.key, btn.dataset.f));
   });
 
   document.getElementById('auto-toggle').addEventListener('click', () => {

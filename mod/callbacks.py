@@ -1426,7 +1426,7 @@ async def _pick_route(key: str, target_id: str, is_uid: bool, what: str, *, retr
     """
     # 直推私信(all 模式全员 / 白名单沙箱用户):逻辑与全量群完全一致。
     is_sandbox_dm = _is_sandbox_dm(target_id, is_uid)
-    # 群的主动推送资格:QQ 后台开了 allow_proactive_msg 的群(与全量消息权限分别开通,见 helpers.can_push_group)。
+    # 群的主动推送资格:群主授权了主动消息(allow_proactive_msg)的群,与全量消息分别授权,见 helpers.can_push_group。
     # 只认落实过的事实,不看框架 non_at_message.* 配置 —— 可能真实权限不同步,会让没权限的群也走主动消息(必拒)。
     is_full = (not is_uid) and helpers.can_push_group(target_id)
     is_active_push = (is_full or is_sandbox_dm) and _active_push_allowed(target_id, is_uid)

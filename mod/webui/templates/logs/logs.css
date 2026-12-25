@@ -15,6 +15,8 @@
 .filters button[data-f="group"]:not(.active) { color: var(--accent); }
 .filters button[data-f="private"]:not(.active) { color: var(--in); }
 .filters button[data-f="private"].active { background: #1f9d55; border-color: #1f9d55; color: #fff; }
+/* 收到 / 发出、群聊 / 私信各成一组,换行时不拆散 */
+.filters-group { display: inline-flex; gap: 6px; margin-left: 6px; }
 .filters .spacer { flex: 1; }
 .filters .stats { font-size: 12px; color: var(--text-muted); font-family: monospace; }
 /* 自动刷新 / 模拟发送 / API 管理成组换行,窄屏不拆散 */
@@ -61,6 +63,9 @@
 
 /* 移动端:4 列网格的定宽列已吃掉窄屏宽度,重排为两行 —— time / dir / who 一行,content 独占第二行。 */
 @media (max-width: 600px) {
+  /* 五个筛选按钮排进一行 */
+  .filters-group { margin-left: 0; }
+  .filters button[data-f] { padding: 5px 9px; }
   .log-row {
     grid-template-columns: auto auto 1fr;
     grid-template-areas:

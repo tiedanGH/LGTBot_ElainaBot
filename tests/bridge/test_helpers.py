@@ -319,7 +319,7 @@ def _set_bot_configs(monkeypatch, configs, raises=False):
 
 def test_list_framework_bots_reports_each_bots_scale(monkeypatch):
     """每项 {appid, qq, name, users, groups, friends, full, push}。★ 全量消息(收得到群内全部消息)与主动推送(发得出主动消息)
-    是 QQ 后台分别开通的两种权限,数量通常不等,各算各的。未加载的 bot 也在列表里,各项都为 None;昵称还没拉到时框架用 appid 顶着,当作没有。"""
+    是群主分别授权的两种权限,数量通常不等,各算各的。未加载的 bot 也在列表里,各项都为 None;昵称还没拉到时框架用 appid 顶着,当作没有。"""
     _set_bot_configs(monkeypatch, [
         {'appid': 'A', 'robot_qq': '10001'},
         {'appid': 'B', 'robot_qq': '20002'},
@@ -453,7 +453,7 @@ def _bot_with_sender(sender, rows):
 
 async def test_negative_result_triggers_bot_state_probe(monkeypatch):
     """★ 授权后不必干等:DB 说「无权限」时主动拉一次 bot_state ——
-    框架只在入群 / 面板手动刷新时才写 allow_proactive_msg,群主在 QQ 后台授权
+    框架只在入群 / 面板手动刷新时才写 allow_proactive_msg,群主授权
     **不产生任何事件**,DB 里那个 0 会一直躺着。拉完打掉缓存,下次判定读到新值。"""
     sender = _ProbeSender()
     monkeypatch.setattr(state, 'event_loop', asyncio.get_running_loop())

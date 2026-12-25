@@ -1986,7 +1986,7 @@ async def lgtbot_dispatch(event, match, *, _from_exclusive=False):
     if not state.started:
         return
 
-    # GROUP_MESSAGE_CREATE 事件本身就是该群开了「全量消息」权限的直接证据(QQ 后台没开根本不会投递),
+    # GROUP_MESSAGE_CREATE 事件本身就是该群开了「全量消息」权限的直接证据(群主没授权根本不会投递),
     # 比框架 non_at_message 配置更准;note_group_message 还借这个最快的变动信号顺带探一次主动推送权限。
     if event.event_type == GROUP_MESSAGE_CREATE and event.group_id:
         helpers.note_group_message(event.group_id)
