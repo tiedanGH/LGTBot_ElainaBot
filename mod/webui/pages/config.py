@@ -238,8 +238,8 @@ def _snapshot_runtime_tunables() -> dict:
         'notify_groups': list(_callbacks.NOTIFY_GROUPS),
         'sandbox_dm_users': ['all'] if _callbacks.DM_PUSH_ALL else sorted(_callbacks.SANDBOX_DM_USERS),
         'blocked_commands': list(_dispatcher.BLOCKED_COMMANDS),
-        'sponsor_enabled': bool(_buttons.SPONSOR_ENABLED),
         'new_at_format': bool(_helpers.NEW_AT_FORMAT),
+        'sponsor_enabled': bool(_buttons.SPONSOR_ENABLED),
         'menu_game_buttons': list(_buttons.MENU_GAMES),
     }
 

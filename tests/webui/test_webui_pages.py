@@ -761,7 +761,7 @@ def _tab_template(wm, tab: str, ext: str) -> str:
         return f.read()
 
 
-def _fold_columns(cards: int, card_min: int):
+def _fold_columns(cards: int, card_min: int, card_gap: str):
     """把 main.css 里 .fold-grid 的列宽公式翻成 Python:返回 (容器宽 → 实际列数, gap)。"""
     import math
     css = _tab_template(_main(), 'main', 'css')
@@ -771,16 +771,17 @@ def _fold_columns(cards: int, card_min: int):
         name, sep, value = part.partition(':')
         if sep:
             decl[name.strip()] = value.strip()
-    decl.update({'--cards': str(cards), '--card-min': f'{card_min}px'})
+    decl.update({'--cards': str(cards), '--card-min': f'{card_min}px', '--card-gap': card_gap})
     head, tail = 'repeat(auto-fit, minmax(', ', 1fr))'
     grid = decl['grid-template-columns']
     assert grid.startswith(head) and grid.endswith(tail), grid
-    expr = grid[len(head):-len(tail)]
-    while 'var(' in expr:
-        expr = re.sub(r'var\((--[\w-]+)\)', lambda m: f'({decl[m.group(1)]})', expr)
-    expr = re.sub(r'(\d+(?:\.\d+)?|\.\d+)px', r'\1', expr.replace('100%', 'W').replace('calc(', '('))
-    track = _compile_css_math(expr)
-    gap = float(decl['--gap'][:-2])
+
+    def compile_(expr: str):
+        while 'var(' in expr:
+            expr = re.sub(r'var\((--[\w-]+)\)', lambda m: f'({decl[m.group(1)]})', expr)
+        return _compile_css_math(re.sub(r'(\d+(?:\.\d+)?|\.\d+)px', r'\1', expr.replace('100%', 'W').replace('calc(', '(')))
+    track = compile_(grid[len(head):-len(tail)])
+    gap = compile_(decl['--gap'])(0)
 
     def columns(width: float) -> int:
         t = math.ceil(track(width) * 64) / 64
@@ -794,13 +795,16 @@ def _fold_columns(cards: int, card_min: int):
     (4, 300),                       # 指标面板 4 张小表
 ])
 def test_fold_grid_goes_straight_from_one_row_to_two(cards, card_min):
-    """★ 放得下就一行,放不下直接对半折(6→3+3、5→3+2、4→2+2),再窄才继续减列。"""
-    columns, gap = _fold_columns(cards, card_min)
+    """★ 放得下就一行,放不下直接对半折(6→3+3、5→3+2、4→2+2),再窄才继续减列;电脑与窄屏两种卡片间距都成立。"""
     steps = [cards] + list(range((cards + 1) // 2, 0, -1))      # 6 → [6, 3, 2, 1]
-    for i in range(1200, 7200):
-        w = i / 4
-        want = next(c for c in steps if c * (card_min + gap) - gap <= w or c == 1)
-        assert columns(w) == want, (cards, card_min, w)
+    gaps = re.findall(r'--card-gap: (\d+px);', _tab_template(_main(), 'main', 'css'))
+    assert gaps
+    for card_gap in gaps:
+        columns, gap = _fold_columns(cards, card_min, card_gap)
+        for i in range(1200, 7200):
+            w = i / 4
+            want = next(c for c in steps if c * (card_min + gap) - gap <= w or c == 1)
+            assert columns(w) == want, (cards, card_min, card_gap, w)
 
 
 def test_slow_actions_are_threaded_routes_not_hidden_actions(_clean_registry):

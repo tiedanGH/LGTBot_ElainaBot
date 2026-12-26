@@ -179,12 +179,10 @@ async def compile_handler(request: 'web.Request') -> 'web.Response':
 
     # new=true:目标是新增的(不在 CMake 缓存),必须重跑 configure —— 不能带 -i
     if is_new:
-        argv = ['bash', 'build.sh', '-t', target]
-        display = f'编译新游戏目标 {target}'
+        argv, action = ['bash', 'build.sh', '-t', target], '编译新游戏目标'
     else:
-        argv = ['bash', 'build.sh', '-i', '-t', target]
-        display = f'增量编译目标 {target}'
-    started = page_build._start_build(argv, display, src=audit.SRC_API)
+        argv, action = ['bash', 'build.sh', '-i', '-t', target], '增量编译目标'
+    started = page_build._start_build(argv, action, src=audit.SRC_API, target=target)
     if not started.get('success'):
         return _err(500, started.get('message') or '编译启动失败', code='start_failed')
 

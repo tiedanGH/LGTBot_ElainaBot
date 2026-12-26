@@ -2,8 +2,6 @@
    引擎编译 标签
    ═════════════════════════════════════════════════════════════════════════ */
 
-.build { display: flex; flex-direction: column; gap: 16px; padding-top: 4px; }
-
 .build-status {
   display: flex; align-items: center; justify-content: space-between;
   gap: 12px; flex-wrap: wrap;

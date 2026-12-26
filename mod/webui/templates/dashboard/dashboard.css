@@ -63,7 +63,7 @@
 
 /* ── 缓存 grid ── */
 .dash-cache-grid {
-  display: grid; gap: 12px;
+  display: grid; gap: var(--card-gap);
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
 }
 .dash-cache-card {
@@ -249,6 +249,8 @@
 .dash-selfcheck-badge:empty { display: none; }
 .dash-selfcheck-body.collapsed { display: none; }
 #dash-selfcheck-section.is-collapsed .dash-section-header { margin-bottom: 0; }
+/* 按钮比标题高,负边距让它不撑高标题栏 */
+#dash-selfcheck-refresh { margin: -6px 0; }
 .dash-check-group { margin-top: 14px; }
 .dash-check-group:first-of-type { margin-top: 4px; }
 .dash-check-title { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 8px; }

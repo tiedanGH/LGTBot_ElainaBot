@@ -154,6 +154,7 @@ def record(cat: str, action: str, detail: str = '',
     """追加一条审计记录并同步提交,返回记录 id(失败返回 ``''``),顺手删掉超出保留期的记录。
 
     永不抛异常 —— 任何失败仅 log.warning,业务动作不受影响。返回即已持久化(重启入口靠这一点保证 os.execv 前落盘)。
+    ``action`` 只写固定的短文案,编译目标这类长度不定的内容写进 ``detail``:面板的动作列随最长的动作撑开。
     ``pending`` 的记录面板显示「等待」,之后用 ``finish(id, …)`` 写入结果;``result`` 取 ``PARTIAL`` / ``WARN``,别的值不记;``actor`` 是子账号的账号名。
     """
     try:

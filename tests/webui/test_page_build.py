@@ -121,16 +121,51 @@ def test_build_audit_waits_then_shows_the_result(build_env, kind, code, ok, deta
     assert 'pending' not in e and e['ok'] is ok and e['detail'] == detail
 
 
-def test_killed_build_audit_shows_terminated(build_env, monkeypatch):
+@pytest.mark.parametrize('code, detail', [(0, 'numcomb：编译成功 (PID 4242，用时 2 分 5 秒)'),
+                                          (2, 'numcomb：编译失败 (PID 4242，退出码 2，用时 2 分 5 秒)')])
+def test_target_name_goes_into_the_audit_detail(build_env, code, detail):
+    """★ 编译指定目标:审计的动作只写任务名,目标名写在详情开头(启动时与结束后都有);面板与 API 里的任务名照样带目标。"""
+    set_exit, audit = build_env
+    r = page_build._start_build(['bash', 'build.sh', '-i', '-t', 'numcomb'], '增量编译目标', target='numcomb')
+    assert r['message'] == '已启动：增量编译目标 numcomb'
+    assert page_build.get_build_state()['cmd_display'] == '增量编译目标 numcomb'
+    (e,) = _build_entries(audit)
+    assert (e['action'], e['detail']) == ('增量编译目标', 'numcomb：已启动 (PID 4242)')
+    set_exit(code)
+    page_build.get_build_state()
+    (e,) = _build_entries(audit)
+    assert (e['action'], e['detail']) == ('增量编译目标', detail)
+
+
+@pytest.mark.parametrize('render, argv, action', [
+    (page_build.render_build_custom, ['bash', 'build.sh', '-i', '-t', 'numcomb'], '增量编译目标'),
+    (page_build.render_build_new_target, ['bash', 'build.sh', '-t', 'numcomb'], '编译新游戏目标'),
+])
+def test_panel_target_buttons_audit_the_name_in_the_detail(build_env, tmp_path, monkeypatch, render, argv, action):
+    """「编译指定目标」「编译新游戏目标」两个按钮:按参数文件里的目标起编译,目标名同样只进审计详情。"""
+    _, audit = build_env
+    (tmp_path / 'build').mkdir()
+    (tmp_path / 'build.sh').write_text('', encoding='utf-8')
+    (tmp_path / 'params.json').write_text('{"target": "numcomb"}', encoding='utf-8')
+    monkeypatch.setattr(page_build.boot, 'PLUGIN_DIR', str(tmp_path))
+    monkeypatch.setattr(page_build, 'PARAMS_PATH', str(tmp_path / 'params.json'))
+    assert f'已启动：{action} numcomb' in render()
+    assert page_build.get_build_state()['cmd_argv'] == argv
+    (e,) = _build_entries(audit)
+    assert (e['action'], e['detail']) == (action, 'numcomb：已启动 (PID 4242)')
+
+
+@pytest.mark.parametrize('target, prefix', [('', ''), ('numcomb', 'numcomb：')])
+def test_killed_build_audit_shows_terminated(build_env, monkeypatch, target, prefix):
     """手动终止:启动那条改成「已终止」(失败),另有一条「终止编译」记录这次操作本身。"""
     set_exit, audit = build_env
-    page_build._start_build(['bash', 'build.sh'], '完整编译')
+    page_build._start_build(['bash', 'build.sh'], '完整编译', target=target)
     monkeypatch.setattr(page_build.os, 'getpgid', lambda pid: pid, raising=False)
     monkeypatch.setattr(page_build.os, 'killpg', lambda pgid, sig: set_exit(None), raising=False)
     monkeypatch.setattr(page_build.time, 'sleep', lambda s: None)
     assert page_build._kill_build()['success']
     started, killed = _build_entries(audit)
-    assert 'pending' not in started and started['ok'] is False and started['detail'] == '已终止 (PID 4242，用时 2 分 5 秒)'
+    assert 'pending' not in started and started['ok'] is False and started['detail'] == prefix + '已终止 (PID 4242，用时 2 分 5 秒)'
     assert killed['action'] == '终止编译' and killed['detail'] == 'PID 4242'
 
 

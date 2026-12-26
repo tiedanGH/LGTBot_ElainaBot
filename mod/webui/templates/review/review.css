@@ -134,7 +134,7 @@
 
 /* ── 移动端微调 ── */
 @media (max-width: 600px) {
-  .review-status-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .review-status-grid { grid-template-columns: repeat(2, 1fr); }
   .review-status-card { padding: 10px 12px; }
   .review-status-value { font-size: 15px; }
   .review-row { padding: 7px 10px; gap: 8px; font-size: 12px; }

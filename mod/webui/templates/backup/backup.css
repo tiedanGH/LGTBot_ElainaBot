@@ -87,7 +87,7 @@
 
 /* ── 移动端微调 ── */
 @media (max-width: 600px) {
-  .backup-status-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .backup-status-grid { grid-template-columns: repeat(2, 1fr); }
   .backup-status-card { padding: 10px 12px; }
   .backup-status-value { font-size: 15px; }
   .backup-table th, .backup-table td { padding: 8px 10px; font-size: 12px; }

@@ -47,7 +47,7 @@
     argv 元素分词，target 名无论如何都到不了命令行 tokenize 阶段。
 
 状态文件:
-  · ``data/build/state.json``  {pid, start_time, cmd_display, cmd_argv,
+  · ``data/build/state.json``  {pid, start_time, cmd_display, cmd_argv, target,
                                 started_iso, finished, running, audit_id}
   · ``data/build/build.log``   编译输出(每次启动覆盖)
   · ``data/build/build_target_input.json``  自定义 target 参数(JS POST 写入)
@@ -217,23 +217,24 @@ def _fmt_duration(sec: int) -> str:
     return f'{sec // 3600} 时 {sec % 3600 // 60} 分'
 
 
-def _audit_detail(state: dict, *extra: str) -> str:
-    """结束审计括号里的说明:PID + 额外项 + 编译用时;列出目标这类非编译任务不带用时。"""
+def _audit_detail(state: dict, result: str, *extra: str) -> str:
+    """审计详情:目标名(编译指定目标时) + 结果 + 括号里的 PID、额外项与编译用时;列出目标这类非编译任务不带用时。"""
     parts = [f'PID {state.get("pid")}', *extra]
     elapsed = state.get('elapsed_sec')
     if state.get('kind') != 'meta' and isinstance(elapsed, int):
         parts.append(f'用时 {_fmt_duration(elapsed)}')
-    return '，'.join(parts)
+    target = state.get('target')
+    return (f'{target}：' if target else '') + f'{result} ({"，".join(parts)})'
 
 
 def _audit_result(state: dict, rc) -> tuple:
-    """任务结束时审计条目的 ``(是否成功, 文案)``,文案带 PID 与编译用时;没有退出码 = 被信号打断。"""
+    """任务结束时审计条目的 ``(是否成功, 详情)``;没有退出码 = 被信号打断。"""
     meta = state.get('kind') == 'meta'
     if rc == 0:
-        return True, f'{"已完成" if meta else "编译成功"} ({_audit_detail(state)})'
+        return True, _audit_detail(state, '已完成' if meta else '编译成功')
     if rc is None:
-        return False, f'已中断 ({_audit_detail(state)})'
-    return False, f'{"失败" if meta else "编译失败"} ({_audit_detail(state, f"退出码 {rc}")})'
+        return False, _audit_detail(state, '已中断')
+    return False, _audit_detail(state, '失败' if meta else '编译失败', f'退出码 {rc}')
 
 
 def get_build_state() -> dict:
@@ -322,23 +323,25 @@ def _build_dir_lock() -> threading.Lock:
     return boot._get_persistent().setdefault(BUILD_DIR_LOCK_KEY, threading.Lock())
 
 
-def _start_build(argv: list, display: str, kind: str = 'build',
-                 src: str = audit.SRC_PANEL) -> dict:
+def _start_build(argv: list, action: str, kind: str = 'build',
+                 src: str = audit.SRC_PANEL, target: str = '') -> dict:
     """启动一个编译子进程。
 
     Args:
       argv:要执行的构建命令 list,例如 ``['bash', 'build.sh', '-i']``。经
            env(``LGTBOT_ARGV_NL``)作为数据传给常量 wrapper 执行(见
            ``_BUILD_WRAPPER``),不拼进命令行 —— 无注入风险。
-      display:UI 上显示的任务名，例如 ``'增量编译桥接层'``。
+      action:任务名，例如 ``'增量编译桥接层'``，也是审计里的动作。
       kind:``'build'`` 编译类(显示成功/失败)或 ``'meta'`` 非编译类
            (列目标 / 删 build/,只显示「已完成」)。
       src:审计「来源」——面板按钮默认 SRC_PANEL,编译 API 传 SRC_API。
+      target:编译指定目标时的目标名，UI 上接在任务名后面;审计里写进详情,不占动作列的宽度。
 
     成功返回 ``{success: True, message, pid}``,失败 ``{success: False, message}``。
     """
     if _build_dir_lock().locked():
         return {'success': False, 'message': '正在删除 build/ 目录，请等它结束后再启动'}
+    display = f'{action} {target}' if target else action
     state = get_build_state()
     if state['running']:
         return {
@@ -402,20 +405,21 @@ def _start_build(argv: list, display: str, kind: str = 'build',
     finally:
         log_f.close()  # 子进程已 dup fd,父进程不需要持有
 
-    # 审计先记「等待中」;结束时 get_build_state 收尾(或 _kill_build 终止)按 audit_id 改写成结果
-    audit_id = audit.record('build', display, f'已启动 (PID {proc.pid})', src=src, pending=True)
-    _write_state({
+    state = {
         'pid': proc.pid,
         'start_time': time.time(),
         'cmd_display': display,
         'cmd_argv': argv,   # 显示用,不含 script 包装(用户看了易懂)
+        'target': target,
         'kind': kind,
         'started_iso': datetime.now().isoformat(timespec='seconds'),
         'finished': False,
         'running': True,
         'returncode': None,
-        'audit_id': audit_id,
-    })
+    }
+    # 审计先记「等待中」;结束时 get_build_state 收尾(或 _kill_build 终止)按 audit_id 改写成结果
+    state['audit_id'] = audit.record('build', action, _audit_detail(state, '已启动'), src=src, pending=True)
+    _write_state(state)
 
     log.info(f'[build] 已启动：{display} (PID {proc.pid}， kind={kind})')
     return {'success': True, 'message': f'已启动：{display}', 'pid': proc.pid}
@@ -459,7 +463,7 @@ def _kill_build(src: str = audit.SRC_PANEL) -> dict:
     if elapsed is not None:
         s['elapsed_sec'] = elapsed
     _write_state(s)
-    audit.finish(s.get('audit_id', ''), False, f'已终止 ({_audit_detail(s)})')
+    audit.finish(s.get('audit_id', ''), False, _audit_detail(s, '已终止'))
 
     # 在日志末尾追加一条提示,方便用户对应得上
     try:
@@ -693,7 +697,7 @@ def render_build_custom() -> str:
         })
     return _fragment(_start_build(
         ['bash', 'build.sh', '-i', '-t', target],
-        f'增量编译目标 {target}'))
+        '增量编译目标', target=target))
 
 
 def render_build_new_target() -> str:
@@ -728,7 +732,7 @@ def render_build_new_target() -> str:
         })
     return _fragment(_start_build(
         ['bash', 'build.sh', '-t', target],
-        f'编译新游戏目标 {target}'))
+        '编译新游戏目标', target=target))
 
 
 async def target_handler(request) -> 'web.Response':

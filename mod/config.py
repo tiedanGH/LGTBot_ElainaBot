@@ -15,8 +15,8 @@
   · notify_groups: list[str]         通知群 openid 列表（崩溃报告 / 熔断告警 / 自动重启说明向全部群主动推送）
   · sandbox_dm_users: list[str]      沙箱测试用户 openid 列表（私信主动直推；["all"] = 全员直推模式）
   · blocked_commands: list[str]      追加屏蔽指令（与 dispatcher 内置屏蔽表共同生效，命中的消息不转发给引擎）
-  · sponsor_enabled: bool            赞助功能总开关（默认 False = 完全隐藏赞助入口与「赞助支持」指令）
   · new_at_format: bool              群聊 @ 是否使用官方新版标签（临时开关，默认 False = 沿用 <@openid>）
+  · sponsor_enabled: bool            赞助功能总开关（默认 False = 完全隐藏赞助入口与「赞助支持」指令）
   · menu_game_buttons: list[str]     欢迎菜单的游戏快捷按钮列表（自动按每行 3 个排版）
 
 列表字段每项行尾可带「空格 + #」注释:yaml 里就是该项的行尾注释,读取时一律去掉,面板可视化编辑时原样带上。
@@ -55,8 +55,8 @@ DEFAULT_CONFIG = {
     'notify_groups': [],
     'sandbox_dm_users': [],
     'blocked_commands': [],
-    'sponsor_enabled': False,
     'new_at_format': False,
+    'sponsor_enabled': False,
     'menu_game_buttons': list(_DEFAULT_MENU_GAMES),
 }
 CONFIG_COMMENTS = {
@@ -72,8 +72,8 @@ CONFIG_COMMENTS = {
     'notify_groups': '每行填写一个 LGTBot 重要通知群 OpenID：引擎崩溃 / 引擎告警 / 自动重启 会同时推送给全部群',
     'sandbox_dm_users': '每行填写一个沙箱用户 OpenID：列表内用户私信走主动消息直推；填 all（仅此一项）= 全员直推模式',
     'blocked_commands': '每行填写一个屏蔽指令：命中的消息不再转发给引擎，用于化解与其他插件的指令冲突',
-    'sponsor_enabled': '赞助功能总开关（默认关闭）：开启后启用「赞助支持」指令，更多功能 / 关于 / 更新公告 下添加「赞助支持」按钮。第三方部署请保持 false',
     'new_at_format': '群聊 @ 成员使用官方新版 <qqbot-at-user> 标签；关闭则沿用旧版 <@openid>',
+    'sponsor_enabled': '赞助功能总开关（默认关闭）：开启后启用「赞助支持」指令，更多功能 / 关于 / 更新公告 下添加「赞助支持」按钮。第三方部署请保持 false',
     'menu_game_buttons': '每行填写一个游戏名称：欢迎菜单里「游戏快捷开局」按钮列表，游戏名需与 /游戏列表 输出一致',
 }
 # 面板可视化编辑的字段名;说明文字直接用 CONFIG_COMMENTS
@@ -90,8 +90,8 @@ CONFIG_LABELS = {
     'notify_groups': '通知群',
     'sandbox_dm_users': '私信直推用户',
     'blocked_commands': '屏蔽指令',
-    'sponsor_enabled': '赞助功能',
     'new_at_format': '使用新版 @ 接口',
+    'sponsor_enabled': '赞助功能',
     'menu_game_buttons': '欢迎菜单快捷开局',
 }
 

@@ -4,7 +4,7 @@
 
 /* ── 顶部 3 卡状态网格(条数 / 文件大小 / 最早记录) ── */
 .audit-status-grid {
-  display: grid; gap: 12px;
+  display: grid; gap: var(--card-gap);
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   margin-top: 12px;
 }
@@ -140,7 +140,8 @@ html[data-theme="dark"] .audit { --sub-src: #df8ddd; --sub-src-strong: #f8dcf7; 
   background: color-mix(in srgb, var(--cat) 15%, var(--panel));
   color: var(--cat);
 }
-.audit-col-action { width: 1px; white-space: nowrap; }
+/* 过长的动作省略到 200px 以内 */
+.audit-col-action { width: 1px; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .audit-col-src    { width: 1px; white-space: nowrap; text-align: center; }
 .audit-col-result { width: 1px; white-space: nowrap; }
 /* 结果:图标 + 两个字,颜色按结果区分 */
@@ -197,7 +198,7 @@ html[data-theme="dark"] .audit { --sub-src: #df8ddd; --sub-src-strong: #f8dcf7; 
 
 /* ── 移动端微调(来源列保留不隐藏,靠表格横向滚动) ── */
 @media (max-width: 600px) {
-  .audit-status-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .audit-status-grid { grid-template-columns: repeat(2, 1fr); }
   /* 前两张对半,最早记录单独一行 */
   .audit-status-card:nth-child(3) { grid-column: 1 / -1; }
   .audit-status-card { padding: 10px 12px; }

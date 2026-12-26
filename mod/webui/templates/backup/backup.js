@@ -193,7 +193,7 @@ async function backupCreate() {
 /* ──── 刷新列表 ──── */
 async function backupRefresh() {
   const btn = document.getElementById('backup-refresh-btn');
-  if (btn) { btn.disabled = true; setBtnIcon(btn, '#i-hourglass', '...'); }
+  if (btn) { btn.disabled = true; setBtnIcon(btn, '#i-hourglass'); }
   try {
     const data = await backupCallAction(BACKUP_KEYS.list);
     if (data.success) {
@@ -210,7 +210,7 @@ async function backupRefresh() {
   } catch (e) {
     console.warn('[backup] refresh failed:', e);
   } finally {
-    if (btn) { btn.disabled = false; setBtnIcon(btn, '#i-refresh', '刷新列表'); }
+    if (btn) { btn.disabled = false; setBtnIcon(btn, '#i-refresh'); }
   }
 }
 

@@ -154,7 +154,7 @@ function auditRowHtml(e) {
   return `<tr>
       <td class="audit-col-time" title="${fullTime}">${escapeHtml(auditFmtRelative(e.ts))}</td>
       <td class="audit-col-cat"><span class="audit-cat" data-cat="${escapeHtml(e.cat || '')}">${auditCatHtml(cat, e.cat)}</span></td>
-      <td class="audit-col-action">${escapeHtml(e.action || '')}</td>
+      <td class="audit-col-action" title="${escapeHtml(e.action || '')}">${escapeHtml(e.action || '')}</td>
       <td class="audit-col-detail">${detail
         ? '<span class="audit-detail-text" title="' + escapeHtml(detail) + '">' + escapeHtml(detail) + '</span>'
         : '<span class="audit-detail-text">—</span>'}</td>
@@ -240,7 +240,7 @@ async function auditLoad(page, append) {
   auditLoading = true;
   const btn = document.getElementById('audit-refresh-btn');
   if (append) auditRenderMore();
-  else if (btn) { btn.disabled = true; setBtnIcon(btn, '#i-hourglass', '...'); }
+  else if (btn) { btn.disabled = true; setBtnIcon(btn, '#i-hourglass'); }
   const qs = new URLSearchParams({page: String(page)});
   for (const [dim, set] of Object.entries(auditFilter)) {
     if (set.size) qs.set(dim, [...set].join(','));
@@ -263,7 +263,7 @@ async function auditLoad(page, append) {
     if (seq === auditSeq) {
       auditLoading = false;
       auditRenderMore();
-      if (!append && btn) { btn.disabled = false; setBtnIcon(btn, '#i-refresh', '刷新'); }
+      if (!append && btn) { btn.disabled = false; setBtnIcon(btn, '#i-refresh'); }
     }
   }
   /* 屏幕高、一批填不满时接着取;失败后不自动重试,等下次滚动 */

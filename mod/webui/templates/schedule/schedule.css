@@ -2,8 +2,6 @@
    三块列表(系统任务 / 群统计订阅 / @全体预约)共用一种行卡:名称 | 设置 | 上次与下次 | 操作。
    宽屏一行四列,系统任务的设置列定宽,上下几行对齐;中等宽度拆成两行两列;手机单列。 */
 
-.schedule { display: flex; flex-direction: column; gap: 14px; }
-
 .sched-head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .sched-msg { font-size: 12px; }
 .sched-msg:empty { display: none; }

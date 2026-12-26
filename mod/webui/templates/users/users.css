@@ -74,7 +74,7 @@
 /* 用户列表网格(默认 1 列,屏幕够宽时变 2 列)
    .users-section-right 的 base "display: none" 必须写在 @media 之前:同特异性后写者赢,放后面右栏永远不显示。 */
 .users-grid {
-  display: grid; grid-template-columns: 1fr; gap: 16px;
+  display: grid; grid-template-columns: 1fr; gap: var(--card-gap);
 }
 .users-section-right { display: none; }
 @media (min-width: 1200px) {

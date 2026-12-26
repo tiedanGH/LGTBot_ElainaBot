@@ -78,6 +78,7 @@ body {
   overflow-y: auto;
   overflow-x: hidden;
   padding: 0 24px 24px;
+  --card-gap: 10px;     /* 卡片固定间距,各标签共用 */
 }
 .page-content::-webkit-scrollbar { width: 8px; }
 .page-content::-webkit-scrollbar-track { background: var(--scroll-track); }
@@ -183,7 +184,7 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
 /* ───── 标签导航 ───── */
 /* 溢出时不显示滚动条:手机手指滑动,电脑按住拖动或用滚轮横向滚动(main.js) */
 .tabs {
-  display: flex; gap: 2px; margin-bottom: 14px;
+  display: flex; gap: 2px; margin-bottom: 6px;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
   overflow-y: hidden;                  /* 显式锁定纵向不滚动 */
@@ -220,7 +221,7 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
   top: 0;
   z-index: 5;
   background: var(--bg);
-  padding: 8px 0;
+  padding: 4px 0 6px;
   margin-bottom: 4px;
 }
 
@@ -238,7 +239,9 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
 .metrics,
 .titles,
 .points,
-.prebuilt { display: flex; flex-direction: column; gap: 14px; padding-top: 4px; }
+.schedule,
+.build,
+.prebuilt { display: flex; flex-direction: column; gap: var(--card-gap); padding-top: 4px; }
 
 .dash-section {
   background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
@@ -272,7 +275,7 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
 
 /* ── 卡片网格:放得下 --cards 张就排一行,放不下直接折成 ⌈N/2⌉ 列(不出现 5+1 这种孤卡行),再窄才按 --card-min 继续减列。 */
 .fold-grid {
-  --card-min: 180px; --gap: 12px;
+  --card-min: 180px; --gap: var(--card-gap);
   --one-row: calc((100% + var(--gap)) / var(--cards) - var(--gap) - .1px);
   --two-rows: max(var(--card-min), (100% + var(--gap)) * 2 / (var(--cards) + 1) - var(--gap) - .1px);
   --need: calc(var(--cards) * (var(--card-min) + var(--gap)) - var(--gap));
@@ -460,20 +463,9 @@ html.sorting, html.sorting * { cursor: grabbing !important; user-select: none !i
   .tabs .tab { font-size: 11px; padding: 7px 7px; }
   .tab-icon { width: 15px; height: 15px; margin-right: 4px; vertical-align: -3px; }
   .sticky-top { padding: 16px 12px 0; }
-  .page-content { padding: 0 12px 12px; }
+  .page-content { padding: 0 12px 12px; --card-gap: 8px; }
 
   /* 卡片内 padding 收紧 + meta 行允许折行 */
   .dash-section { padding: 12px 14px; }
   .dash-section-meta { flex-wrap: wrap; font-size: 11px; }
-
-  /* 通用 tab 容器的 section 间距收紧 */
-  .dashboard,
-  .config-tab,
-  .backup,
-  .audit,
-  .review,
-  .crash,
-  .metrics,
-  .points,
-  .prebuilt { gap: 10px; }
 }

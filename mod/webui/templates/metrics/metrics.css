@@ -3,6 +3,7 @@
 
 /* ── 顶部标题栏 ──
    header 是本区块唯一内容,归零它的 margin-bottom 才上下对称;action-msg 出现时靠自身 margin-top 分隔。 */
+.metrics-topbar { padding-top: 10px; padding-bottom: 10px; }
 .metrics-topbar .dash-section-header { margin-bottom: 0; }
 .metrics-topbar .dash-section-title { font-size: 18px; }
 .metrics-topbar .dash-section-meta { font-size: 14px; gap: 10px; }
@@ -113,7 +114,7 @@
 
 /* ── 移动端微调 ── */
 @media (max-width: 600px) {
-  .metrics-status-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .metrics-status-grid { grid-template-columns: repeat(2, 1fr); }
   .metrics-status-card { padding: 10px 12px; }
   .metrics-status-value { font-size: 15px; }
   .metrics-value-big { font-size: 20px; }
