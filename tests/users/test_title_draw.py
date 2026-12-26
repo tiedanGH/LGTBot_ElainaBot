@@ -627,7 +627,7 @@ def sent(monkeypatch):
     monkeypatch.setattr(callbacks.page_logs, 'log_outgoing', lambda *a, **k: None)
     monkeypatch.setattr(callbacks.audit, 'record', lambda *a, **k: out.append(('audit',) + a))
 
-    async def fake_send(target_id, is_uid, msg, extra):
+    async def fake_send(target_id, is_uid, msg, extra, *_):
         await asyncio.sleep(0)
         out.append((target_id, msg))
 

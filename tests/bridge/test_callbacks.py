@@ -527,7 +527,7 @@ def test_reply_limit_tip_skips_push_and_full_groups(monkeypatch):
     """
     sent: list = []
     monkeypatch.setattr(callbacks, '_schedule_refresh_tip',
-                        lambda tid, is_uid: sent.append((tid, is_uid)))
+                        lambda tid, is_uid, *_: sent.append((tid, is_uid)))
 
     def _consume(target_id, is_uid):
         key = callbacks.helpers.target_key(target_id, is_uid)

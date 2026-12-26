@@ -50,7 +50,7 @@ active_matches: dict[str, dict] = _p['active_matches']
 # new_game / join_leave 进这里,game_started 时挪去 active_matches,结算 / 解散移除。
 # 重启 / 热重载换引擎前给这些群与私信玩家推「即将重启」(私信对局逐人私发,房间里每位玩家各一条):房间会随重启清空,而有进行中对局时不允许重启,所以只需通知这一批。不落盘,理由同上。
 waiting_rooms: dict[str, dict] = _p['waiting_rooms']
-# 「/新游戏 X …」命令里抓下的游戏名(target_key → 游戏名),由 dispatcher 在派发给引擎前写入,callbacks 的 game_started 消费。
+# 「/新游戏 X …」命令里抓下的游戏名(target_key → 游戏名),由 dispatcher 在派发给引擎前写入,callbacks 的 game_started 消费;「/随机游戏 单机」的由 callbacks 从引擎回执里写入。
 # 只在 current_game 为空时兜底:单机局引擎跳过 new_game 广播、game_started 又无 brief。
 pending_new_game_name: dict[str, str] = _p['pending_new_game_name']
 # 群管刚发过 `/中断` 的群(target_key → 过期时间戳),由 dispatcher 写入、callbacks 在引擎那条「还差 N 人确定中断」的广播上消费一次(挂「强制中断游戏」按钮)。

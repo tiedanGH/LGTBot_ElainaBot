@@ -35,7 +35,7 @@ import time
 
 from core.base.logger import get_logger, PLUGIN
 from . import state, helpers, boot, identity
-from .messaging import quota, uploader, buttons, log_attribution
+from .messaging import quota, uploader, buttons, log_attribution, suggestions
 from .users import userinfo, titles, points, shop
 from .stats import metrics
 from .ops import audit
@@ -808,7 +808,7 @@ _REFRESH_TIP_GROUP_TAIL = (
 )
 
 
-async def _send_refresh_tip(target_id: str, is_uid: bool) -> None:
+async def _send_refresh_tip(target_id: str, is_uid: bool, prompts=()) -> None:
     """走标准 `_send_text_quota_managed` 通道发出教学提示。
 
     真正的刷新按钮由 ``_send_text_quota_managed`` 按用量自动挂载;教学消息本身视场景另带「免刷新授权」按钮。
@@ -830,12 +830,12 @@ async def _send_refresh_tip(target_id: str, is_uid: bool) -> None:
     try:
         async with _get_send_lock(key):
             page_logs.log_outgoing(target_id, is_uid, msg)
-            await _send_text_quota_managed(target_id, is_uid, msg, extra)
+            await _send_text_quota_managed(target_id, is_uid, msg, extra, prompts)
     except Exception as e:
         log.debug(f'消息回复限制说明发送失败 ({target_id}): {e}')
 
 
-def _schedule_refresh_tip(target_id: str, is_uid: bool) -> None:
+def _schedule_refresh_tip(target_id: str, is_uid: bool, prompts=()) -> None:
     """把 `_send_refresh_tip` 投到 asyncio loop,fire-and-forget(返回的 Future 故意不 await)。"""
     loop = state.event_loop
     if loop is None or loop.is_closed():
@@ -843,7 +843,7 @@ def _schedule_refresh_tip(target_id: str, is_uid: bool) -> None:
         return
     try:
         asyncio.run_coroutine_threadsafe(
-            _send_refresh_tip(target_id, is_uid), loop)
+            _send_refresh_tip(target_id, is_uid, prompts), loop)
     except Exception as e:
         log.debug(f'调度刷新按钮使用说明失败: {e}')
 
@@ -853,7 +853,7 @@ def _group_skips_tip(gid: str) -> bool:
     return helpers.can_push_group(gid) or helpers.is_full_group(gid)
 
 
-def _consume_pending_tip(key: str, target_id: str, is_uid: bool) -> None:
+def _consume_pending_tip(key: str, target_id: str, is_uid: bool, prompts=()) -> None:
     """若本 key 之前在 cb_match_event(kind='new_game')里被打了标记,这里弹掉并发出。
 
     由 ``_serialized_text_send`` / ``_serialized_mixed_send`` 在 per-target Lock
@@ -861,6 +861,7 @@ def _consume_pending_tip(key: str, target_id: str, is_uid: bool) -> None:
     内部再次抢同一把 Lock —— 当前 send task 释放锁后,教学提示 task 自然排到下一位。
 
     主动群 / 全量群(``_group_skips_tip``)与直推私信用户都不需要这份教学,只清掉标记,不发送。
+    ``prompts`` 是建房公告的自动建议:后面跟着发的提示也带上,免得被新消息顶掉。
     """
     if key not in _pending_tip_keys:
         return
@@ -871,7 +872,7 @@ def _consume_pending_tip(key: str, target_id: str, is_uid: bool) -> None:
     if _is_sandbox_dm(target_id, is_uid):
         log.debug(f'直推私信用户 {target_id} 跳过刷新按钮使用说明')
         return
-    _schedule_refresh_tip(target_id, is_uid)
+    _schedule_refresh_tip(target_id, is_uid, prompts)
 
 
 # ─────────── 「带开局私信」游戏限制提示 ──────────────────────────────────
@@ -941,18 +942,18 @@ def _take_title_uid(msg: str) -> str:
     return m.group(1) if m else ''
 
 
-async def _send_title_notice(target_id: str, is_uid: bool, text: str, log_text: str) -> None:
+async def _send_title_notice(target_id: str, is_uid: bool, text: str, log_text: str, prompts=()) -> None:
     """走标准 ``_send_text_quota_managed`` 通道发出头衔播报,与提示消息同一把 per-target Lock。"""
     key = helpers.target_key(target_id, is_uid)
     try:
         async with _get_send_lock(key):
             page_logs.log_outgoing(target_id, is_uid, log_text)
-            await _send_text_quota_managed(target_id, is_uid, text, None)
+            await _send_text_quota_managed(target_id, is_uid, text, None, prompts)
     except Exception as e:
         log.debug(f'头衔播报发送失败 ({target_id}): {e}')
 
 
-def _schedule_title_notice(target_id: str, is_uid: bool, uid: str) -> None:
+def _schedule_title_notice(target_id: str, is_uid: bool, uid: str, prompts=()) -> None:
     """玩家装备着头衔时把播报投到 asyncio loop,装备着多个时随机播报一个。
 
     和提示消息一样走 ``run_coroutine_threadsafe``:几条按调度顺序建 task、按建 task 的顺序排队抢锁;
@@ -969,7 +970,7 @@ def _schedule_title_notice(target_id: str, is_uid: bool, uid: str) -> None:
     player = helpers.sanitize_md_name(name) if name else f'<@{uid}>'
     try:
         asyncio.run_coroutine_threadsafe(
-            _send_title_notice(target_id, is_uid, titles.join_notice(title, player), f'【{title["name"]}】{name or uid} 加入游戏'), loop)
+            _send_title_notice(target_id, is_uid, titles.join_notice(title, player), f'【{title["name"]}】{name or uid} 加入游戏', prompts), loop)
     except Exception as e:
         log.debug(f'调度头衔播报失败: {e}')
 
@@ -1087,7 +1088,7 @@ def cb_match_event(target_id: str, is_uid: bool, kind: str, game_name: str):
       ``unknown_game_name``  /新游戏 / /规则 等误输游戏名 —— 挂「🎲 游戏列表」。
       ``about``              /关于 命令回执 —— 挂「适配层仓库 + LGT-Bot 仓库」链接按钮。
 
-    new_game / join_leave 另在本线程打头衔播报标记(见 _take_title_uid)。
+    new_game / join_leave 另在本线程打头衔播报标记(见 _take_title_uid);私信的分类与游戏名另记一份,换成自动建议(见 _take_prompts)。
 
     所有按钮通过 ``state.pending_buttons[key]`` 暂存,被随后的
     ``cb_send_text_message`` pop 出来一次性附上(bridge 调本回调 → 再调
@@ -1104,11 +1105,13 @@ def cb_match_event(target_id: str, is_uid: bool, kind: str, game_name: str):
         state.current_game.pop(key, None)
     elif game_name:
         state.current_game[key] = game_name
+    if is_uid:
+        _pending_suggest[key] = (kind, state.current_game.get(key, ''))
 
     # 进行中对局跟踪:game_started = 真正开局才记(等待房间 / 单机秒结算局不发此事件,不算进行中);结束 / 解散移除(pop 幂等,孤儿 game_over 也安全)。
     if kind == 'game_started':
         # 游戏名:多人局 current_game 已由 new_game 的 brief 写入,优先用;单机局没有 new_game、
-        # game_started 又无 brief,回退到 dispatcher 从「/新游戏 X」命令抓下的 pending 名。pop 无论命中与否都清掉 pending。
+        # game_started 又无 brief,回退到从「/新游戏 X」命令或随机游戏回执抓下的 pending 名。pop 无论命中与否都清掉 pending。
         pending = state.pending_new_game_name.pop(key, '')
         game = state.current_game.get(key) or pending
         if game:
@@ -1300,6 +1303,27 @@ def _forget_dm_leaver(key: str, is_uid: bool, msg: str) -> None:
         state.current_game.pop(key, None)
 
 
+# key → (消息分类, 当前游戏名):cb_match_event 给私信打的标记,由紧随其后的那条文本取走换成自动建议
+_pending_suggest: dict[str, tuple[str, str]] = {}
+
+
+def _take_prompts(key: str, is_uid: bool, msg: str) -> tuple:
+    """这条消息的自动建议,只有私信有。"""
+    kind, game = _pending_suggest.pop(key, ('', ''))
+    return suggestions.for_engine(kind, game, msg) if is_uid else ()
+
+
+# 「/随机游戏 单机」选中的游戏只写在这句回执里,随后直接开局
+_RANDOM_PICK_RE = re.compile(r'(?:<@\S+>\s+)?随机游戏：(\S+)\s*')
+
+
+def _note_random_pick(key: str, msg: str) -> None:
+    """记下随机开出的单机局是哪个游戏,开局时按「/新游戏 X」同样的办法取用(见 cb_match_event)。"""
+    m = _RANDOM_PICK_RE.fullmatch(msg)
+    if m:
+        state.pending_new_game_name[key] = m.group(1)
+
+
 def cb_send_text_message(target_id: str, is_uid: bool, msg: str):
     """C++ → Python：发送文本消息（fire-and-forget,不阻塞 C++ 调用线程）
 
@@ -1314,7 +1338,9 @@ def cb_send_text_message(target_id: str, is_uid: bool, msg: str):
     key = helpers.target_key(target_id, is_uid)
     _forget_dm_leaver(key, is_uid, msg)
     _record_unranked(key, target_id, is_uid, msg)
+    _note_random_pick(key, msg)
     title_uid = _take_title_uid(msg)
+    prompts = _take_prompts(key, is_uid, msg)
     extra_buttons = state.pending_buttons.pop(key, None)
     if not extra_buttons:
         # 群管发起的中断投票 → 给「还差 N 人」那条广播挂「强制中断游戏」;
@@ -1331,14 +1357,14 @@ def cb_send_text_message(target_id: str, is_uid: bool, msg: str):
         return
     try:
         asyncio.run_coroutine_threadsafe(
-            _serialized_text_send(key, target_id, is_uid, msg, extra_buttons, title_uid),
+            _serialized_text_send(key, target_id, is_uid, msg, extra_buttons, title_uid, prompts),
             loop)
     except Exception as e:
         log.warning(f'调度文本发送失败: {e}')
 
 
 async def _serialized_text_send(key: str, target_id: str, is_uid: bool,
-                                msg: str, extra_buttons, title_uid: str = '') -> None:
+                                msg: str, extra_buttons, title_uid: str = '', prompts=()) -> None:
     """串行化的文本发送:per-target Lock 保证顺序,配额管理 + auto-refresh 按钮挂载。
 
     Lock 内顺序:
@@ -1348,12 +1374,12 @@ async def _serialized_text_send(key: str, target_id: str, is_uid: bool,
       ③ ``_schedule_title_notice``  本条是建房 / 加入广播时调度头衔播报,排在提示之后。
     """
     async with _get_send_lock(key):
-        await _send_text_quota_managed(target_id, is_uid, msg, extra_buttons)
-        _consume_pending_tip(key, target_id, is_uid)
+        await _send_text_quota_managed(target_id, is_uid, msg, extra_buttons, prompts)
+        _consume_pending_tip(key, target_id, is_uid, prompts)
         _consume_pending_dm_warn(key, target_id, is_uid)
         _consume_pending_draw(key, target_id)
         if title_uid:
-            _schedule_title_notice(target_id, is_uid, title_uid)
+            _schedule_title_notice(target_id, is_uid, title_uid, prompts)
 
 
 def _drop_scope(is_uid: bool) -> str:
@@ -1386,6 +1412,9 @@ _BORROW_REFUSED_CODES = _NOT_FRIEND_CODES | {40034024}    # + msg_id 无效或�
 # 文档未说明按滑动 60 秒还是自然分钟计;退避累计略超 60 秒,两种算法下都至少会等到一次名额空出来。
 _RATE_LIMIT_CODE = 40034100
 _RATE_LIMIT_BACKOFF = (5.0, 10.0, 15.0, 15.0, 20.0)
+
+# 与消息内容无关的失败(None 是发送时抛异常,-1 是网络异常):去掉自动建议重发没有意义,交给 _deliver 处理
+_ROUTE_CODES = _DEAD_REF_CODES | _BORROW_REFUSED_CODES | {_RATE_LIMIT_CODE, None, -1}
 
 
 def _send_result(ret) -> tuple[bool, object]:
@@ -1541,8 +1570,10 @@ async def _deliver(target_id: str, is_uid: bool, what: str, send) -> None:
         return
 
 
-async def _send_text_quota_managed(target_id, is_uid, msg, extra_buttons):
+async def _send_text_quota_managed(target_id, is_uid, msg, extra_buttons, prompts=()):
     """文本发送核心:自动追加刷新按钮,选通道与失败重发见 ``_deliver``。
+
+    ``prompts`` 是私信的自动建议(见 suggestions);平台不接受时去掉建议再发一次,消息不能因此丢失。
 
     全量群 / 沙箱私信(主动直推)整个生命周期不追加 ``build_refresh_button``:
     它们次数用完直接走主动消息,不被被动回复条数限制,这个教学按钮没有意义。
@@ -1558,16 +1589,22 @@ async def _send_text_quota_managed(target_id, is_uid, msg, extra_buttons):
             btns.append(quota.build_refresh_button(is_last=is_last))
             tag = '⚠️' if is_last else '🔄'
             log.info(f'📊 [配额追踪] {key} 已用 {used}/{quota.ref_quota(key)} → {tag}')
-        try:
-            with log_attribution.mark_outbound():
-                if is_uid:
-                    ret = await sender.send_to_user(target_id, out, buttons=btns or None, **kwargs)
-                else:
-                    ret = await sender.send_to_group(target_id, out, buttons=btns or None, **kwargs)
-        except Exception as e:
-            log.warning(f'发送文本失败 ({target_id}): {e}')
-            return False, None
-        return _send_result(ret)
+
+        async def _once(**extra):
+            try:
+                with log_attribution.mark_outbound():
+                    send = sender.send_to_user if is_uid else sender.send_to_group
+                    ret = await send(target_id, out, buttons=btns or None, **extra, **kwargs)
+            except Exception as e:
+                log.warning(f'发送文本失败 ({target_id}): {e}')
+                return False, None
+            return _send_result(ret)
+
+        ok, code = await _once(**suggestions.field(prompts))
+        if prompts and not ok and code not in _ROUTE_CODES:
+            log.warning(f'⚠️ [自动建议] 带建议的消息被拒收（{code}），去掉建议重发')
+            ok, code = await _once()
+        return ok, code
 
     await _deliver(target_id, is_uid, repr((msg or '')[:30].replace('\n', ' ')), _send)
 
@@ -1678,6 +1715,7 @@ def cb_send_image_message(target_id: str, is_uid: bool, image_paths, content: st
     # markdown 通道能挂按钮,媒体兜底不能,兜底时 _send_mixed_message 会把它还回去。
     key = helpers.target_key(target_id, is_uid)
     extra_buttons = state.pending_buttons.pop(key, None)
+    _pending_suggest.pop(key, None)
     title_uid = _take_title_uid(plain)
 
     # 日志展示用 humanize + 去转义版（纯文本更可读），实际发送时再按通道决定

@@ -177,22 +177,22 @@ mod/quota: fix race                            # 不要带路径
 
 入口文件超过 ~150 行就该考虑把逻辑下沉到 `mod/`。
 
-| 模块 / 子包       | 职责                                                                                                                                                           |
-|---------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `state`       | 共享可变全局状态容器（`pending_buttons` / `event_loop` / `started` 等）                                                                                                   |
-| `boot`        | C++ 扩展加载（顺序敏感：`chdir` + `RTLD_GLOBAL` + `ctypes.CDLL` 预加载）                                                                                                   |
-| `config`      | `data/config.yaml` 读写                                                                                                                                        |
-| `identity`    | 各机器人的 ID 映射记录 + 绑定统一 ID 时的转换。插件内部一律用内部 ID，凡是收事件、发消息、直接调主框架接口、查主框架的库、接收外部填写的 ID，都要经它换算（用法见模块 docstring）                                                       |
-| `helpers`     | 通用工具（sender / mention / target_key / 主动推送权限）                                                                                                                 |
-| `callbacks`   | C++ 引擎回调实现（`cb_*` 入口 + 异步发送）；模块路径被 `.cc` 崩溃恢复按名 import，不能挪                                                                                                   |
-| `dispatcher`  | `@handler` 注册（消息派发 + INTERACTION）                                                                                                                            |
-| `game_switch` | 游戏开关（启动前拼出只含启用游戏的视图目录 + 开局拦截）                                                                                                                                |
-| `messaging/`  | 发送链路：`quota`（被动消息引用配额）/ `buttons`（按钮模板）/ `uploader`（图床上传）/ `log_attribution`（类级 monkey-patch `MessageSender`，push 归类为「LGTBot 消息派发」+ 发送失败计数）/ `at_all`（@全体成员） |
-| `users/`      | `userinfo`（主框架用户数据只读门面；昵称缓存 + 变化时写回）/ `nickname_review`（昵称审核）/ `titles`（玩家头衔）/ `titles_image`（头衔图片）/ `points`（玩家胜点）                                          |
-| `stats/`      | `metrics`（运行指标 + lgtbot.db 统计查询）/ `stats_image`（统计卡片渲染）                                                                                                      |
-| `announce/`   | `notice`（更新公告分段）/ `urgent`（紧急公告）                                                                                                                             |
-| `ops/`        | `audit`（操作审计）/ `backup`（数据备份）/ `prebuilt` + `_prebuilt_swap`（预编译包）/ `corefile`（游戏 core 文件解析）                                                                 |
-| `webui/`      | Web 面板：`main`（页面注册 + 路由）/ `accounts`（子账号、公开页面与 /sub/ /public/ 入口）/ `api/`（对外 HTTP API）/ `pages/`（各标签页）/ `templates/`                                         |
+| 模块 / 子包       | 职责                                                                                                                                                                                  |
+|---------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `state`       | 共享可变全局状态容器（`pending_buttons` / `event_loop` / `started` 等）                                                                                                                          |
+| `boot`        | C++ 扩展加载（顺序敏感：`chdir` + `RTLD_GLOBAL` + `ctypes.CDLL` 预加载）                                                                                                                          |
+| `config`      | `data/config.yaml` 读写                                                                                                                                                               |
+| `identity`    | 各机器人的 ID 映射记录 + 绑定统一 ID 时的转换。插件内部一律用内部 ID，凡是收事件、发消息、直接调主框架接口、查主框架的库、接收外部填写的 ID，都要经它换算（用法见模块 docstring）                                                                              |
+| `helpers`     | 通用工具（sender / mention / target_key / 主动推送权限）                                                                                                                                        |
+| `callbacks`   | C++ 引擎回调实现（`cb_*` 入口 + 异步发送）；模块路径被 `.cc` 崩溃恢复按名 import，不能挪                                                                                                                          |
+| `dispatcher`  | `@handler` 注册（消息派发 + INTERACTION）                                                                                                                                                   |
+| `game_switch` | 游戏开关（启动前拼出只含启用游戏的视图目录 + 开局拦截）                                                                                                                                                       |
+| `messaging/`  | 发送链路：`quota`（被动消息引用配额）/ `buttons`（按钮模板）/ `suggestions`（私信自动建议）/ `uploader`（图床上传）/ `log_attribution`（类级 monkey-patch `MessageSender`，push 归类为「LGTBot 消息派发」+ 发送失败计数）/ `at_all`（@全体成员） |
+| `users/`      | `userinfo`（主框架用户数据只读门面；昵称缓存 + 变化时写回）/ `nickname_review`（昵称审核）/ `titles`（玩家头衔）/ `titles_image`（头衔图片）/ `points`（玩家胜点）                                                                 |
+| `stats/`      | `metrics`（运行指标 + lgtbot.db 统计查询）/ `stats_image`（统计卡片渲染）                                                                                                                             |
+| `announce/`   | `notice`（更新公告分段）/ `urgent`（紧急公告）                                                                                                                                                    |
+| `ops/`        | `audit`（操作审计）/ `backup`（数据备份）/ `prebuilt` + `_prebuilt_swap`（预编译包）/ `corefile`（游戏 core 文件解析）                                                                                        |
+| `webui/`      | Web 面板：`main`（页面注册 + 路由）/ `accounts`（子账号、公开页面与 /sub/ /public/ 入口）/ `api/`（对外 HTTP API）/ `pages/`（各标签页）/ `templates/`                                                                |
 
 新增功能时优先选最契合的现有模块，**只有职责明显独立时才新建文件**；新文件放进最契合的子包，`mod/` 根目录只放引擎桥接与共享基础模块。
 

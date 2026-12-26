@@ -30,7 +30,7 @@ except ImportError:         # 主框架版本较旧,没有戳一戳事件:不注
         return lambda fn: fn
 
 from . import state, helpers, boot, game_switch, identity
-from .messaging import quota, buttons, uploader
+from .messaging import quota, buttons, suggestions, uploader
 from .users import userinfo, nickname_review, points, shop, shop_image, titles, titles_image
 from .ops import audit, scheduler
 from .stats import metrics, stats_image, group_report
@@ -83,7 +83,7 @@ async def _send_welcome_menu(event) -> None:
             md += buttons.MENU_FULL_VOLUME_CMD_MD
         # 「紧急公告」垫在菜单最后,引用块渲染;未启用 / 文案为空时 menu_block() 返回 ''
         md += urgent.menu_block()
-        await event.reply(md, buttons=buttons.build_menu_buttons(event.appid or ''))
+        await suggestions.reply(event, md, suggestions.MENU, buttons=buttons.build_menu_buttons(event.appid or ''))
         uid = event.user_id or ''
         gid = event.group_id or event.channel_id or ''
         page_logs.log_outgoing(gid or uid, not (event.is_group and gid), '[欢迎菜单]')

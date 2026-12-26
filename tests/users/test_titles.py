@@ -961,7 +961,7 @@ async def test_send_callbacks_hand_the_title_uid_to_their_task(monkeypatch):
     monkeypatch.setattr(state, 'event_loop', asyncio.get_running_loop())
     got = {}
 
-    async def fake_text(key, tid, is_uid, msg, btns, title_uid=''):
+    async def fake_text(key, tid, is_uid, msg, btns, title_uid='', *_):
         got['text'] = title_uid
 
     async def fake_mixed(key, tid, is_uid, segs, images, plain, btns, title_uid=''):
@@ -994,7 +994,7 @@ async def _run_send(monkeypatch, *, push: bool, game: str, title_uid=HOST, mixed
     monkeypatch.setattr(callbacks.page_logs, 'log_outgoing', lambda *a, **k: None)
     sent = []
 
-    async def fake_send(target_id, is_uid, msg, extra):
+    async def fake_send(target_id, is_uid, msg, extra, *_):
         await asyncio.sleep(0)
         sent.append(msg.split('\n')[0])
 
