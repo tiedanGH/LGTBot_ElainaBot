@@ -16,7 +16,7 @@ LGTBot WebUI 入口 —— 注册「LGTBot 机器人」侧边栏页面并组装�
     用户数据(``page_users``)/ 头衔系统(``page_titles``)/ 胜点商店(``page_points``)/ 定时任务(``page_schedule``);各自的 HTML / JS / 数据生成都委托给对应模块,
     本文件只做组装
   · 子账号(``accounts``):每个面板路由与隐藏动作都在 ``_SUB_ROUTE_TABS`` / ``_actions()`` 里归到一个标签,子账号只能用有权限的标签的;不归任何标签的只有主管理员能用
-  · 公开页面(``accounts``):游客免登录只能看 ``accounts.PUBLIC_PAGES`` 里的标签,数据与隐藏动作换成 ``_PUBLIC_DATA`` / ``_PUBLIC_ACTIONS`` 里不带服务器路径的公开版
+  · 公开页面(``accounts``):游客免登录只能看 ``accounts.PUBLIC_PAGES`` 里的标签,数据与隐藏动作换成 ``_PUBLIC_DATA`` / ``_PUBLIC_ACTIONS`` 里不带服务器路径的公开版;顶栏多三个链接按钮
 
 HTML / CSS / JS 在 ``templates/main/`` 的 ``main.html`` / ``main.css`` /
 ``main.js`` / ``settings.*`` 中;模板在 import 时一次性读入并缓存，插件热重载会随之自动重新读盘。
@@ -47,6 +47,7 @@ from aiohttp import web
 
 from core.plugin import web_pages
 from .. import boot, state as _plugin_state
+from ..messaging import buttons as _buttons
 from ..ops import audit
 from ..stats import metrics
 from . import accounts
@@ -477,11 +478,18 @@ def _json_script(value) -> str:
     return json.dumps(value, ensure_ascii=False).replace('</', '<\\/')
 
 
+def _public_links() -> str:
+    """公开页面与「未开启」提示页上的链接按钮,地址与消息里的「添加好友」和支持按钮组相同。"""
+    links = (('i-bot', '添加机器人', _buttons.robot_invite_link()), ('i-logs', '官方群聊', _buttons.BTN_OFFICIAL_GROUP['link']), ('i-build', '问题反馈', _buttons.BTN_FEEDBACK['link']))
+    items = ''.join(f'<a class="link-btn" href="{html.escape(url)}" target="_blank" rel="noopener"><svg class="ui-icon"><use href="#{icon}"/></svg>{name}</a>' for icon, name, url in links)
+    return f'<div class="link-btns">{items}</div>'
+
+
 def _render_html(acc: dict | None = None, public: bool = False) -> str:
     """每次访问页面调用，生成最新 HTML(含各标签的内容和数据)。框架在事件循环里同步调用这里,不能放慢查询:用户数据由标签自己经路由在线程池里取。
 
     ``acc`` 是子账号(``accounts.session`` 的返回)时只拼它有权限的标签,其余标签的数据不取;脚本里的接口路径改到子账号入口下,没有重启权限时藏起两个重启按钮。
-    ``public`` 为真时是公开页面:只拼开放的标签,数据用公开版,接口路径改到公开入口下,设置与重启按钮都藏起来。
+    ``public`` 为真时是公开页面:只拼开放的标签,数据用公开版,接口路径改到公开入口下,顶栏藏起设置与重启按钮、加上链接按钮。
     样式不含数据,各标签之间还互相借用(表单、徽标),所以总是全部拼上。
     """
     guest = public or acc is not None
@@ -509,6 +517,7 @@ def _render_html(acc: dict | None = None, public: bool = False) -> str:
     return _fill(_MAIN_HTML, THEME_KEY=_SUB_THEME_KEY if guest else _THEME_KEY, THEME_DEFAULT='light' if guest else 'auto', FAVICON=_favicon(), ICON_SPRITE=_ICON_SPRITE,
                  LOGO_DATA_URI=_LOGO_DATA_URI, MAIN_CSS=_MAIN_CSS, SETTINGS_CSS=_SETTINGS_CSS, TAB_CSS='\n\n'.join(p[0]() for p in _TAB_PARTS.values()),
                  BODY_CLASS='sub-view public-view' if public else 'sub-view' if acc else '', SETTINGS_HIDDEN=' hidden' if public else '',
+                 PUBLIC_LINKS=_public_links() if public else '',
                  RESTART_HIDDEN=' hidden' if public or (acc and not acc['restart']) else '',
                  TAB_BUTTONS=buttons, PAGE_JS=_fill(js, SUB_BASE=accounts.SUB_PREFIX), TAB_PANES=panes, PANEL_VIEW=_json_script(view),
                  TAB_DATA='\n'.join(f'  <script id="{p[2]}" type="application/json">{data.get(t, p[3])()}</script>' for t, p in parts if p[2]))
@@ -519,9 +528,10 @@ def _render_login() -> str:
     return _fill(_LOGIN_HTML, THEME_KEY=_SUB_THEME_KEY, FAVICON=_favicon(), ICON_SPRITE=_ICON_SPRITE, LOGO_DATA_URI=_LOGO_DATA_URI, MAIN_CSS=_MAIN_CSS, SUB_BASE=accounts.SUB_PREFIX)
 
 
-def _render_notice(text: str) -> str:
-    """公开页面未开启、访问过于频繁时给的提示页。"""
-    return _fill(_NOTICE_HTML, THEME_KEY=_SUB_THEME_KEY, FAVICON=_favicon(), ICON_SPRITE=_ICON_SPRITE, LOGO_DATA_URI=_LOGO_DATA_URI, MAIN_CSS=_MAIN_CSS, TEXT=html.escape(text))
+def _render_notice(text: str, links: bool = False) -> str:
+    """公开页面未开启、访问过于频繁时给的提示页;``links`` 带上链接按钮。"""
+    return _fill(_NOTICE_HTML, THEME_KEY=_SUB_THEME_KEY, FAVICON=_favicon(), ICON_SPRITE=_ICON_SPRITE, LOGO_DATA_URI=_LOGO_DATA_URI, MAIN_CSS=_MAIN_CSS, TEXT=html.escape(text),
+                 PUBLIC_LINKS=_public_links() if links else '')
 
 
 # ──────── 重启 / 计划重启端点(面板按钮 GET) ───────────────────────────────

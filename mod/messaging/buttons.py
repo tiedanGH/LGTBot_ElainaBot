@@ -370,10 +370,10 @@ def _build_robot_invite_link(uin: str, appid: str) -> str:
             f'?robot_uin={uin}&robot_appid={appid}&biz_type=0')
 
 
-def _auto_robot_invite_link() -> str:
+def robot_invite_link() -> str:
     """用**绑定 bot** 的 (uin, appid) 拼邀请链接。
 
-    用在没有 event 上下文的发送路径(如 callbacks._send_dm_warning)。
+    用在没有 event 上下文的地方(如 callbacks._send_dm_warning、面板的公开页面)。
     """
     from .. import helpers as _helpers
     appid = _helpers.get_bound_appid()
@@ -387,7 +387,7 @@ def build_dm_warning_buttons() -> list[list[dict]]:
     点击后 QQ 客户端打开 bot 分享页,用户可选「添加为好友」或「邀请到群」。
     callbacks 侧拿不到 event.appid,链接按绑定 bot 现拼,随换绑变化,不能做常量。
     """
-    return [[btn('💫 添加好友', link=_auto_robot_invite_link())]]
+    return [[btn('💫 添加好友', link=robot_invite_link())]]
 
 
 def build_menu_buttons(appid: str = '') -> list[list[dict]]:

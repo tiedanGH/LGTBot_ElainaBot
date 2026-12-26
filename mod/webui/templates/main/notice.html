@@ -24,6 +24,9 @@ __MAIN_CSS__
 .notice-title { display: flex; align-items: center; gap: 9px; font-size: 18px; font-weight: 600; color: var(--accent); }
 .notice-text { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; color: var(--text-muted); }
 .notice-text .ui-icon { flex: 0 0 auto; width: 16px; height: 16px; color: var(--warn); }
+.notice-card .link-btns { display: grid; grid-template-columns: repeat(3, 1fr); }
+.notice-card .link-btn { flex-direction: column; gap: 5px; padding: 10px 2px 9px; }
+.notice-card .link-btn .ui-icon { width: 20px; height: 20px; }
   </style>
 </head>
 <body>
@@ -33,6 +36,7 @@ __ICON_SPRITE__
     <div class="notice-card">
       <div class="notice-title"><img class="topbar-logo" src="__LOGO_DATA_URI__" alt="">LGTBot 机器人</div>
       <p class="notice-text"><svg class="ui-icon"><use href="#i-alert-circle"/></svg><span>__TEXT__</span></p>
+      __PUBLIC_LINKS__
     </div>
   </div>
 </body>

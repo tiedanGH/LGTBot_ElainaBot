@@ -92,6 +92,7 @@ body {
 a, a:visited { color: var(--accent); }
 /* 链接型按钮不吃全局链接色;:visited 也要写,a:visited (0,1,1) 比 .dash-btn-primary (0,1,0) 优先级高 */
 a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
+a.link-btn, a.link-btn:visited { color: var(--text); text-decoration: none; }
 
 /* ───── SVG 图标 ─────  */
 .icon-sprite { display: none; }
@@ -148,20 +149,26 @@ a.dash-btn-primary, a.dash-btn-primary:visited { color: var(--accent-text); }
   color: var(--warn); vertical-align: middle; position: relative; top: -1px;
 }
 .tabs .tab .tab-alert-badge.on { display: inline-block; }
-.restart-btn {
+.restart-btn, .link-btn {
   background: var(--panel); color: var(--text);
   border: 1px solid var(--border); padding: 6px 14px; border-radius: 6px;
   cursor: pointer; font-size: 13px;
   transition: background .15s, border-color .15s, color .15s;
   display: inline-flex; align-items: center; gap: 6px;
 }
-.restart-btn:hover { background: var(--hover); border-color: var(--border-2); }
+.restart-btn:hover, .link-btn:hover { background: var(--hover); border-color: var(--border-2); }
 /* 子账号没有重启权限时两个重启按钮带 hidden */
 .restart-btn[hidden] { display: none; }
 /* 子账号视图里只有主管理员能用的入口(API Token、模拟发送等) */
 .sub-view .admin-only { display: none !important; }
 /* 计划重启按钮激活(维护模式开启)时橙色高亮,提醒管理员当前挡着新游戏 */
 .planned-btn.active { border-color: var(--warn); color: var(--warn); }
+/* 公开页面与「未开启」提示页的链接按钮 */
+.link-btns { display: flex; gap: 8px; }
+.topbar .link-btns { margin-left: auto; }
+.topbar .link-btn { height: 32px; }
+.link-btn { white-space: nowrap; }
+.link-btn .ui-icon { width: 16px; height: 16px; }
 
 .topbar-actions {
   display: flex; align-items: center; gap: 8px;
@@ -458,6 +465,12 @@ html.sorting, html.sorting * { cursor: grabbing !important; user-select: none !i
    同 specificity 后写者赢,所以本块必须在被覆写的桌面规则之后。
    这里只放跨 tab 通用的窄屏调整,各 tab 自己的细节写在各自 CSS 的 @media 里。
    ═════════════════════════════════════════════════════════════════════════ */
+@media (max-width: 640px) {
+  /* 链接按钮单独占一行 */
+  .public-view .topbar { row-gap: 10px; }
+  .topbar .link-btns { order: 1; flex: 1 0 100%; }
+  .topbar .link-btn { flex: 1 1 auto; justify-content: center; padding: 6px 4px; }
+}
 @media (max-width: 600px) {
   /* 顶部导航 / 内容滚动区:padding 收紧,标签再窄一些 */
   .tabs .tab { font-size: 11px; padding: 7px 7px; }

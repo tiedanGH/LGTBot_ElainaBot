@@ -554,6 +554,30 @@ async def test_public_page_is_off_until_enabled(pub):
     assert [(e['detail'], e['ip']) for e in _rows(pub, kind='public')] == [('关闭', ''), ('开启', '9.9.9.9')]
 
 
+def _links(page):
+    return [(html.unescape(url), name) for url, name in re.findall(r'<a class="link-btn" href="([^"]*)"[^>]*><svg.*?</svg>(.*?)</a>', page)]
+
+
+async def test_link_buttons_only_on_the_public_page_and_its_closed_notice(pub, monkeypatch):
+    """★ 公开页面与「未开启」提示页带添加机器人(绑定机器人的邀请链接)、官方群聊、问题反馈三个链接;访问过于频繁的提示页、主管理员、子账号与登录页都没有。"""
+    from plugins.LGTBot_ElainaBot.mod import helpers
+    from plugins.LGTBot_ElainaBot.mod.messaging import buttons
+    _a, wm = _mods()
+    monkeypatch.setattr(helpers, 'get_bound_appid', lambda: '102')
+    monkeypatch.setattr(helpers, 'get_bot_uin', lambda appid='': '3889' if appid == '102' else '')
+    (group, feedback), = buttons.build_support_buttons()
+    expected = [('https://qun.qq.com/qunpro/robot/qunshare?robot_uin=3889&robot_appid=102&biz_type=0', '添加机器人'), (group['link'], '官方群聊'), (feedback['link'], '问题反馈')]
+    assert buttons.build_dm_warning_buttons()[0][0]['link'] == expected[0][0]
+    assert _links((await _visit(pub, 'panel')).text) == expected
+    pub.set_public(True)
+    assert _links((await _visit(pub, 'panel')).text) == expected
+    pub._PUBLIC_HITS['5.5.5.5'] = [pub._now()] * pub.PUBLIC_MAX
+    busy = await _visit(pub, 'panel')
+    assert busy.status == 429 and not _links(busy.text)
+    for page in (wm._render_html(), wm._render_html({'name': 'alice', 'pages': ['metrics'], 'restart': True}), wm._render_login()):
+        assert not _links(page) and '__PUBLIC_LINKS__' not in page
+
+
 async def test_public_requests_are_rate_limited_per_ip(pub, monkeypatch):
     """★ 同一 IP 一分钟最多 20 次请求,超出给 429:页面是提示页,刷新动作是带原因的片段;别的 IP 不受影响;过一分钟恢复。"""
     _a, wm = _mods()

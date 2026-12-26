@@ -714,10 +714,10 @@ async def sub_handler(request) -> 'web.Response':
 
 # ──────── HTTP:公开页面入口 /api/ext/lgtbot/public/* ──────────────────────
 
-def _public_fail(page: bool, message: str, status: int) -> 'web.Response':
-    """页面请求给提示页;动作请求给 ``<pre id="result">`` 片段,前端照常解出原因。"""
+def _public_fail(page: bool, message: str, status: int, links: bool = False) -> 'web.Response':
+    """页面请求给提示页(``links`` 带上链接按钮);动作请求给 ``<pre id="result">`` 片段,前端照常解出原因。"""
     if page:
-        return _html(_wiring['notice'](message), status)
+        return _html(_wiring['notice'](message, links), status)
     body = json.dumps({'success': False, 'message': message}, ensure_ascii=False)
     return _html(f'<pre id="result">{html.escape(body)}</pre>', status)
 
@@ -731,7 +731,7 @@ async def public_handler(request) -> 'web.Response':
     if not page and provider is None:
         return _public_fail(False, '接口不存在', 404)
     if not public_enabled():
-        return _public_fail(page, '公开页面未开启', 404)
+        return _public_fail(page, '公开页面未开启', 404, links=True)
     if not _public_allowed(_ip(request)):
         return _public_fail(page, '访问过于频繁，请稍后再试', 429)
     return _html(_public_cached('panel', _wiring['public']) if page else _public_cached('action/' + key, provider))
