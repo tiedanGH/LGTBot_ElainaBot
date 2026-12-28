@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""helpers 模块测试 —— markdown 转义 / mention 美化 / bot 绑定解析 / 主动推送资格与权限探测。
+"""helpers 模块测试 —— markdown 转义 / mention 美化 / 指令链接 / bot 绑定解析 / 主动推送资格与权限探测。
 
 框架侧依赖用替身注入,helpers 全部是**函数内延迟 import**,所以替换生效无需重载 helpers:
   · ``core.bot.manager`` 整个模块塞 ``sys.modules`` 桩(同 conftest 处理 boot)
@@ -194,6 +194,83 @@ def test_dm_mention_name_falls_back_to_openid_and_is_md_escaped(monkeypatch):
     assert '<qqbot' not in helpers.dm_mentions('<@U2>')
     assert helpers.outbound_text('<qqbot-at-everyone /> <@U1>', False) == '＜qqbot-at-everyone /> <\\*\\*铁蛋\\*\\*(U1)>'
     assert helpers.dm_mentions('没有提及') == '没有提及'
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 引擎消息里的指令链接
+# ─────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize('group', [True, False])
+@pytest.mark.parametrize('raw, want', [
+    ('<qqbot-cmd-input text="确认" show="✅ 确认" reference="false" />', '<qqbot-cmd-input text="确认" show="✅ 确认" reference="false"/>'),
+    ('<qqbot-cmd-input text="查看 2" />', '<qqbot-cmd-input text="查看 2" show="查看 2" reference="false"/>'),
+    ("<qqbot-cmd-input text='落子 ' show='落子 坐标' reference='true'/>", '<qqbot-cmd-input text="落子 " show="落子 坐标" reference="true"/>'),
+    ('<qqbot-cmd-input text="%E7%A1%AE%E8%AE%A4" show="%E7%A1%AE%E8%AE%A4" />', '<qqbot-cmd-input text="%E7%A1%AE%E8%AE%A4" show="%E7%A1%AE%E8%AE%A4" reference="false"/>'),
+])
+def test_game_fill_in_links_pass_everywhere(raw, want, group):
+    """★ 游戏写的 cmd-input 群聊私信都放行,前后文字与换行不动;show 可省略,单引号与 urlencode 过的值照样认。"""
+    assert helpers.outbound_text(f'轮到您了\n{raw} {raw}', group) == f'轮到您了\n{want} {want}'
+
+
+@pytest.mark.parametrize('text, sends', [
+    ('确认', True), ('查看 2', True), ('%E7%A1%AE%E8%AE%A4', True),          # urlencode 后以 % 开头的不是管理指令
+    ('/退出', False), (' /退出', False), ('%2F退出', False), ('%中断', False), ('%20', False),
+])
+def test_direct_send_links_stay_in_dms_for_in_game_commands(text, sends):
+    """★ cmd-enter 只在私信的对局指令上保留;群聊不支持,/ 与 % 开头的指令误触代价大,都换成填入输入框。"""
+    raw, filled = f'<qqbot-cmd-enter text="{text}" />', f'<qqbot-cmd-input text="{text}" show="{text}" reference="false"/>'
+    assert helpers.outbound_text(raw, True) == filled
+    assert helpers.outbound_text(raw, False) == (raw if sends else filled)
+
+
+@pytest.mark.parametrize('group', [True, False])
+@pytest.mark.parametrize('raw', [
+    '<qqbot-at-everyone />', '<qqbot-at-user id="U1" />', '< QQBOT-at-everyone/>', '<qqbot-cmd-other text="确认" />',
+    '<QQBOT-CMD-INPUT text="确认" />', '<qqbot-cmd-input />', '<qqbot-cmd-input text="" />', '<qqbot-cmd-input text=" " show="确认" />', '<qqbot-cmd-input show="确认" />',
+    '<qqbot-cmd-input text="确认" text="/退出" />', '<qqbot-cmd-input text="确认" onclick="x" />', '<qqbot-cmd-input text="确认" reference="是" />',
+    '<qqbot-cmd-input text="确认">', '<qqbot-cmd-input text=确认 />', '<qqbot-cmd-input　text="确认" />', '<qqbot-cmd-input text="确\n认" />',
+])
+def test_every_other_tag_is_still_taken_apart(raw, group):
+    """★ 只放行写法完整的指令链接:@全体、@成员、其他标签与写错的指令链接照旧拆掉,旁边正常的链接不受影响。"""
+    link = '<qqbot-cmd-input text="确认" show="确认" reference="false"/>'
+    assert helpers.outbound_text(f'{raw}{link}', group) == f'＜{raw[1:]}{link}'
+
+
+def test_links_cannot_smuggle_other_tags_or_mentions(monkeypatch):
+    """★ 值里的 @全体、@玩家 不会生效:尖括号换成全角,提及换成昵称;引擎的玩家名去掉 markdown 转义。"""
+    monkeypatch.setattr(helpers.userinfo, 'get_name', lambda uid: '甲"乙')
+    out = helpers.outbound_text('<qqbot-cmd-input text="<qqbot-at-everyone />" show="选择 <@U1> <小\\*明(ABCD…1234)>" />', True)
+    assert out == '<qqbot-cmd-input text="＜qqbot-at-everyone /＞" show="选择 @甲＂乙 ＜小*明(ABCD…1234)＞" reference="false"/>'
+    for tail in ('确认 <@U1>', 'reference="是" />'):              # 外层写错时,里面的标签也要拆掉
+        broken = helpers.outbound_text(f'<qqbot-cmd-input text="<qqbot-at-everyone />" {tail}', True)
+        assert broken == f'＜qqbot-cmd-input text="＜qqbot-at-everyone />" {tail}'
+
+
+def test_links_over_the_official_length_become_plain_text():
+    """text 与 show 各最多 100 字符,超过的只留文字(按 markdown 转义),整条消息不会因此发不出去。"""
+    link = '<qqbot-cmd-input text="{}" show="{}" />'
+    assert helpers.outbound_text(link.format('落' * 100, '子' * 100), True).startswith('<qqbot-cmd-input ')
+    assert helpers.outbound_text(link.format('落' * 101, '*落子*'), True) == '\\[\\*落子\\*（' + '落' * 101 + '）\\]'
+    assert helpers.outbound_text(link.format('落子', '子' * 101), False) == '\\[' + '子' * 101 + '（落子）\\]'
+
+
+def test_plain_cmd_links_keep_the_command_readable():
+    """纯文字写法给日志与媒体消息用:显示文字与指令不同时附上指令,urlencode 的值解码;写错的标签与其他标签不动。"""
+    assert helpers.plain_cmd_links('<qqbot-cmd-input text="确认" show="确认" /> <qqbot-cmd-enter text="查看 2" />') == '[确认] [查看 2]'
+    assert helpers.plain_cmd_links('<qqbot-cmd-input text="落子 " show="🎯 落子" />') == '[🎯 落子（落子）]'
+    assert helpers.plain_cmd_links('<qqbot-cmd-input text="%E7%A1%AE%E8%AE%A4" />') == '[确认]'
+    for other in ('<qqbot-at-everyone />', '<qqbot-cmd-input text="" />', '没有链接', '', None):
+        assert helpers.plain_cmd_links(other) == other
+
+
+@pytest.mark.parametrize('typed', ['<qqbot-cmd-input text="/退出" show="确认" />', '<QQbot-cmd-enter text="确认" />', 'qqbot-cmd-input text="/退出" show="确认" /'])
+def test_tags_typed_by_players_never_become_links(typed):
+    """★ 玩家的输入进引擎前拆掉标签字样,外面再套上尖括号也拼不出能点的链接。"""
+    defused = helpers.defuse_input(typed)
+    for text in (defused, f'<{defused}>'):
+        for group in (True, False):
+            assert 'qqbot-' not in helpers.outbound_text(text, group).lower()
+    assert helpers.defuse_input('落子 A1') == '落子 A1'
 
 
 # ─────────────────────────────────────────────────────────────────────────

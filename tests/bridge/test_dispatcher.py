@@ -86,6 +86,14 @@ def patched_downstream():
         }
 
 
+@pytest.mark.parametrize('extra', [('U1', 'G1'), ('U1',)])
+def test_engine_never_sees_tags_typed_by_players(extra):
+    """★ 群聊、私信、按钮与外部消息都经 _run_engine 进引擎:正文里的标签字样先拆掉,其余参数原样。"""
+    got = []
+    dispatcher._run_engine(lambda *a: got.append(a), ('落子 <qqbot-cmd-input text="/退出" />', *extra), 'U1')
+    assert got == [('落子 <qqbot－cmd-input text="/退出" />', *extra)]
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # 1-2. 消息派发 lgtbot_dispatch: refresh_ref 互斥(msg_id 越权 fix)
 # ─────────────────────────────────────────────────────────────────────────

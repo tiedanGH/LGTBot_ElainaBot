@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""通用辅助：sender 查找 / target_key / mention 美化 / 群主动推送权限"""
+"""通用辅助：sender 查找 / target_key / mention 美化 / 指令链接 / 群主动推送权限"""
 
 from __future__ import annotations
 import os
@@ -8,6 +8,7 @@ import re
 import time
 import asyncio
 import contextlib
+from urllib.parse import unquote
 
 from core.base.logger import get_logger, PLUGIN
 from . import boot, identity, state
@@ -27,7 +28,7 @@ AT_EVERYONE = '<qqbot-at-everyone />'
 NEW_AT_FORMAT = False
 # 只认插件拼出来的 <@openid>;前面带反斜杠的是 sanitize_md_name 转义过的昵称文字
 _INTERNAL_MENTION_RE = re.compile(r'(?<!\\)<@([0-9A-Za-z_-]+)>')
-# 现成的 <qqbot-…> 标签只可能来自不可信内容
+# 现成的 <qqbot-…> 标签,除了引擎消息里的指令链接都不可信
 _QQ_TAG_RE = re.compile(r'<(?=\s*qqbot-)', re.IGNORECASE)
 
 
@@ -60,13 +61,77 @@ def dm_mentions(text: str) -> str:
 
 
 def outbound_text(text: str, group: bool) -> str:
-    """消息发出前的最后一步:拆掉不可信的 ``<qqbot-…>`` 标签,再改写内部的 ``<@openid>``(群聊见 at_user,私信见 dm_mentions)。"""
-    text = neutralize_qq_tags(text)
+    """消息发出前的最后一步:只留指令链接、拆掉其余 ``<qqbot-…>`` 标签(见 _open_cmd_links),再改写内部的 ``<@openid>``(群聊见 at_user,私信见 dm_mentions)。"""
+    if text and 'qqbot-' in text.lower():
+        text = _open_cmd_links(text, group)
     if not group:
         return dm_mentions(text)
     if NEW_AT_FORMAT and text and '<@' in text:
         text = _INTERNAL_MENTION_RE.sub(lambda m: at_user(m.group(1)), text)
     return text
+
+
+# ──── 指令链接(蓝字指令) ──────────────────────────────────────────────────
+# 引擎消息里放行的两种官方标签,只在 markdown 消息里有效:cmd-input 点击后填入输入框;cmd-enter 点击后直接发送,群聊不支持,没有 show。
+_QUOTED = r"""(?:"[^"\n]*"|'[^'\n]*')"""
+_CMD_LINK_RE = re.compile(rf'<qqbot-cmd-(input|enter)((?: +(?:text|show|reference)={_QUOTED})+) */>')
+_CMD_ATTR_RE = re.compile(rf'(text|show|reference)=({_QUOTED})')
+_CMD_LINK_OR_TAG_RE = re.compile(_CMD_LINK_RE.pattern + r'|<(?=\s*(?i:qqbot-))')
+_CMD_LINK_MAX = 100     # text 与 show 的官方字符上限
+_ATTR_FULLWIDTH = str.maketrans('"<>', '＂＜＞')     # 引号会截断属性,尖括号会拼出别的标签
+_QQ_WORD_RE = re.compile(r'(qqbot)-', re.IGNORECASE)
+
+
+def defuse_input(text: str) -> str:
+    """玩家的输入进引擎前拆掉 ``qqbot-`` 字样。"""
+    return _QQ_WORD_RE.sub(r'\1－', text)
+
+
+def _parse_cmd_link(m) -> tuple | None:
+    """``_CMD_LINK_RE`` 的一处匹配 → ``(text, show, reference)``,值里的 @ 换成昵称;缺 text、属性重复或 reference 不是 true / false 时返回 None。"""
+    attrs = _CMD_ATTR_RE.findall(m.group(2))
+    vals = {k: strip_md_escapes(humanize_mentions(v[1:-1])).translate(_ATTR_FULLWIDTH) for k, v in attrs}
+    text, reference = vals.get('text', ''), vals.get('reference', 'false')
+    if len(vals) < len(attrs) or not text.strip() or reference not in ('true', 'false'):
+        return None
+    return text, vals.get('show') or text, reference
+
+
+def _cmd_link_label(text: str, show: str) -> str:
+    """指令链接的纯文字写法 ``[显示文字]``,与指令不同时附上指令。"""
+    text, show = unquote(text).strip(), unquote(show).strip()
+    return f'[{show}]' if show == text else f'[{show}（{text}）]'
+
+
+def _open_cmd_links(content: str, group: bool) -> str:
+    """重写指令链接,其余现成的 ``<qqbot-…>`` 标签拆掉。
+
+    cmd-enter 只留给私信里的对局指令:群聊不支持,``/`` ``%`` 开头的指令误触代价大,都换成 cmd-input。超过字符上限的只留文字。
+    """
+    def _repl(m):
+        link = _parse_cmd_link(m) if m.group(1) else None
+        if link is None:
+            return '＜' + neutralize_qq_tags(m.group(0)[1:])
+        text, show, reference = link
+        if max(len(text), len(show)) > _CMD_LINK_MAX:
+            return sanitize_md_name(_cmd_link_label(text, show))
+        if m.group(1) == 'enter' and not group and unquote(text).lstrip()[:1] not in ('', '/', '%'):
+            return f'<qqbot-cmd-enter text="{text}" />'
+        return f'<qqbot-cmd-input text="{text}" show="{show}" reference="{reference}"/>'
+
+    return _CMD_LINK_OR_TAG_RE.sub(_repl, content)
+
+
+def plain_cmd_links(content: str) -> str:
+    """把指令链接换成纯文字,用于日志与不解析标签的媒体消息。"""
+    if not content or '<qqbot-cmd-' not in content:
+        return content
+
+    def _repl(m):
+        link = _parse_cmd_link(m)
+        return _cmd_link_label(*link[:2]) if link else m.group(0)
+
+    return _CMD_LINK_RE.sub(_repl, content)
 
 # ──── markdown 危险字符转义(用户昵称等不可信内容 → 原生 md 消息) ──────────
 # 本插件消息默认按原生 markdown 发送,昵称里的 # / * / [ 等会被当作语法解析,统一加反斜杠转义(QQ markdown 支持 \ 转义)。

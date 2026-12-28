@@ -1348,8 +1348,8 @@ def cb_send_text_message(target_id: str, is_uid: bool, msg: str):
         extra_buttons = _force_interrupt_buttons_for(key, msg)
     # 代理指令(%中断)的回执把 @引擎管理员 改回 @真实操作者;无登记时原样返回
     msg = _apply_mention_rewrite(key, msg)
-    # 日志是纯文本展示语境,还原昵称的 md 转义后再记录;实际发送仍用带转义的 msg
-    page_logs.log_outgoing(target_id, is_uid, helpers.strip_md_escapes(msg))
+    # 日志是纯文本展示语境,指令链接换成文字、还原昵称的 md 转义后再记录;实际发送仍用原来的 msg
+    page_logs.log_outgoing(target_id, is_uid, helpers.strip_md_escapes(helpers.plain_cmd_links(msg)))
 
     loop = state.event_loop
     if loop is None or loop.is_closed():
@@ -1606,7 +1606,7 @@ async def _send_text_quota_managed(target_id, is_uid, msg, extra_buttons, prompt
             ok, code = await _once()
         return ok, code
 
-    await _deliver(target_id, is_uid, repr((msg or '')[:30].replace('\n', ' ')), _send)
+    await _deliver(target_id, is_uid, repr((helpers.plain_cmd_links(msg) or '')[:30].replace('\n', ' ')), _send)
 
 
 # ──────── 图片发送 ────────────────────────────────────────────────────────
@@ -1721,7 +1721,7 @@ def cb_send_image_message(target_id: str, is_uid: bool, image_paths, content: st
     # 日志展示用 humanize + 去转义版（纯文本更可读），实际发送时再按通道决定
     page_logs.log_outgoing(
         target_id, is_uid,
-        helpers.strip_md_escapes(helpers.humanize_mentions(plain)), image=bool(images),
+        helpers.strip_md_escapes(helpers.humanize_mentions(helpers.plain_cmd_links(plain))), image=bool(images),
     )
 
     loop = state.event_loop
@@ -1879,9 +1879,10 @@ async def _send_media_fallback(sender, target_id, is_uid, kwargs, raw_content, d
             return False, None
         up['media'] = (sender, file_info)
 
-    # msg_type=7 的 content 是纯文本(QQ 不按 markdown 解析):提及换成昵称(群聊 @昵称,私信同引擎玩家昵称)后
+    # msg_type=7 的 content 是纯文本(QQ 不按 markdown 解析):指令链接换成文字,提及换成昵称(群聊 @昵称,私信同引擎玩家昵称)后
     # 再把源头(cb_get_user_name)给昵称加的 md 转义还原,避免露出反斜杠;还原之后才拆 <qqbot-…> 标签
-    named = helpers.dm_mentions(raw_content) if is_uid else helpers.humanize_mentions(raw_content)
+    content = helpers.plain_cmd_links(raw_content)
+    named = helpers.dm_mentions(content) if is_uid else helpers.humanize_mentions(content)
     rendered_content = helpers.neutralize_qq_tags(helpers.strip_md_escapes(named))
     media_dict = {'file_info': up['media'][1]}
     try:

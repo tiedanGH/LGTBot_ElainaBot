@@ -174,9 +174,9 @@ def _remember_game_name(content: str, key: str) -> None:
 
 
 def _run_engine(fn, args: tuple, uid: str) -> None:
-    """引擎派发线程的线程体。引擎在本线程同步处理指令并回调 callbacks,先把发起人记到 ``state.engine_request``:建房广播不带房主,头衔播报靠它认人。"""
+    """引擎派发线程的线程体,``args`` 第一项是消息正文。引擎在本线程同步处理指令并回调 callbacks,先把发起人记到 ``state.engine_request``:建房广播不带房主,头衔播报靠它认人。"""
     state.engine_request.uid = uid
-    fn(*args)
+    fn(helpers.defuse_input(args[0]), *args[1:])
 
 
 # 玩家投票中断:`/中断`(可带其他参数,但 `取消` 是反向操作,不算)。

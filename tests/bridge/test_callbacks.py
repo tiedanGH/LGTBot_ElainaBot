@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -1208,6 +1209,49 @@ async def test_media_caption_names_mentions_by_scene(monkeypatch, is_uid, captio
 
     send = sender.send_to_user if is_uid else sender.send_to_group
     assert ok and send.await_args.args[1] == caption
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 游戏文字里的指令链接
+# ─────────────────────────────────────────────────────────────────────────
+
+_LINKS = '请行动：<qqbot-cmd-enter text="确认" /> <qqbot-cmd-input text="查看 2" show="📖 查看" /> <qqbot-at-everyone />'
+
+
+@pytest.mark.parametrize('is_uid, sent', [
+    (False, '请行动：<qqbot-cmd-input text="确认" show="确认" reference="false"/> <qqbot-cmd-input text="查看 2" show="📖 查看" reference="false"/> ＜qqbot-at-everyone />'),
+    (True, '请行动：<qqbot-cmd-enter text="确认" /> <qqbot-cmd-input text="查看 2" show="📖 查看" reference="false"/> ＜qqbot-at-everyone />'),
+])
+async def test_game_links_reach_qq_and_the_log_shows_plain_text(monkeypatch, is_uid, sent):
+    """★ 引擎发来的指令链接照样发给 QQ,群聊里直接发送换成填入输入框,@全体 仍被拆掉;面板消息日志里是纯文字。"""
+    sender = _fake_sender()
+    sender.send_to_user = sender.send_to_group = AsyncMock(return_value=_OK)
+    monkeypatch.setattr(callbacks.helpers, 'get_sender', lambda appid='': sender)
+    monkeypatch.setattr(state, 'event_loop', asyncio.get_running_loop())
+    monkeypatch.setattr(callbacks, '_send_locks', {})
+    logged = []
+    monkeypatch.setattr(callbacks.page_logs, 'log_outgoing', lambda target, uid, content, **k: logged.append(content))
+    quota.refresh_ref(callbacks.helpers.target_key('T1', is_uid), 'msg_id', 'M1')
+
+    callbacks.cb_send_text_message('T1', is_uid, _LINKS)
+    for _ in range(30):
+        await asyncio.sleep(0)
+
+    assert [c.args[1] for c in sender.send_to_user.await_args_list] == [sent]
+    assert logged == ['请行动：[确认] [📖 查看（查看 2）] <qqbot-at-everyone />']
+
+
+@pytest.mark.parametrize('is_uid', [False, True])
+async def test_media_caption_turns_links_into_text(monkeypatch, is_uid):
+    """媒体消息不解析标签:指令链接换成文字,其他标签照旧拆掉。"""
+    sender = _fake_sender()
+    sender.send_to_user = sender.send_to_group = AsyncMock(return_value=_OK)
+    import core.message.media as _media
+    monkeypatch.setattr(_media, 'upload_media_bytes', AsyncMock(return_value={'file_info': 'FI'}))
+
+    ok, _code = await callbacks._send_media_fallback(sender, 'T1', is_uid, {}, _LINKS, _PNG_1x1, {'media': None})
+
+    assert ok and sender.send_to_user.await_args.args[1] == '请行动：[确认] [📖 查看（查看 2）] ＜qqbot-at-everyone />'
 
 
 # ─────────────────────────────────────────────────────────────────────────
