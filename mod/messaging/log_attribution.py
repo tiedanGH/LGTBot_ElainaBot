@@ -2,9 +2,8 @@
 # -*- coding: utf-8 -*-
 """对主框架 ``MessageSender`` 的两处类级补丁(push 日志归类 + 发送失败计数),以及拦下本插件报错模板的 ``send_failed`` 钩子。
 
-① 日志归类:框架 ``_log_push`` 把每条 push 日志记成 ``log_type='proactive'`` +
-空 ``plugin_name``。本插件的 C++ 回调没有 event 上下文,只能走 push API,
-正确归属应是「LGTBot 消息派发」。
+① 日志归类:框架写 push 日志时不带 ``plugin_name``。本插件的 C++ 回调没有 event 上下文,只能走 push API,
+在 ``_emit_log`` 里给本插件的填上「LGTBot 消息派发」,其余字段照框架的来。
 
 ② 失败计数:``_send_push`` 被 QQ 拒绝时**不抛异常**,只返回 ``(ok=False, 错误体,
 payload)``。计数放在类级补丁而非 callbacks 各调用点:引擎复用时 C++ 持有的是
@@ -32,7 +31,6 @@ CLAUDE.md §1 禁改 ``core/``,所以补丁从插件侧落:
 from __future__ import annotations
 
 import contextvars
-import json
 
 from core.base.logger import get_logger, PLUGIN
 
@@ -41,7 +39,7 @@ from .. import boot
 log = get_logger(PLUGIN, 'LGTBot')
 
 _PERSIST_KEY = 'log_attribution_ctxvar'
-_PATCHED_FLAG = '_lgtbot_log_push_patched'
+_EMIT_LOG_FLAG = '_lgtbot_emit_log_patched'
 _SEND_PUSH_FLAG = '_lgtbot_send_push_patched'
 _HOOK_OWNER = 'LGTBot_ElainaBot'
 _PLUGIN_NAME = 'LGTBot 消息派发'   # 与 dispatcher.lgtbot_dispatch 的 @handler name 对齐
@@ -60,7 +58,7 @@ def _get_ctxvar() -> contextvars.ContextVar:
 class mark_outbound:
     """``with mark_outbound():`` 包住本插件的 ``sender.send_to_*`` 调用。
 
-    上下文内 ContextVar 为 True,patched ``_log_push`` 据此把日志的
+    上下文内 ContextVar 为 True,patched ``_emit_log`` 据此把日志的
     ``plugin_name`` 填成 ``LGTBot 消息派发``;退出 ``with`` 后自动 reset,
     其他协程的发送行为不受影响。
     """
@@ -113,7 +111,7 @@ def register_failure_hook() -> None:
 
 
 def install_once() -> None:
-    """对 ``MessageSender`` 做类级补丁(``_log_push`` 归类 + ``_send_push`` 计失败),幂等;并注册 ``send_failed`` 钩子。
+    """对 ``MessageSender`` 做类级补丁(``_emit_log`` 归类 + ``_send_push`` 计失败),幂等;并注册 ``send_failed`` 钩子。
 
     在 ``@on_load`` 内调用。两个补丁各自独立 flag,都已 patched 则 no-op
     (``core.message.sender`` 模块跨重载不卸载,补丁常驻进程内)。
@@ -126,28 +124,17 @@ def install_once() -> None:
 
     ctxvar = _get_ctxvar()  # 闭包捕获持久化对象
 
-    if not getattr(MessageSender, _PATCHED_FLAG, False):
-        def patched_log_push(self, endpoint, payload, content, resp_data=None):
-            """复刻框架原 ``_log_push``,差别只在最后调 ``_emit_log`` 时按 ContextVar
-            决定要不要把 ``plugin_name`` 填成 ``LGTBot 消息派发``。"""
-            parts = endpoint.strip('/').split('/')
-            group_id = user_id = ''
-            if len(parts) >= 3:
-                if parts[1] == 'groups':
-                    group_id = parts[2]
-                elif parts[1] == 'users':
-                    user_id = parts[2]
-            text = self._extract_log_text(payload, content)
-            raw_msg = json.dumps(payload, ensure_ascii=False, default=str)
-            msg_id = ''
-            if isinstance(resp_data, dict):
-                msg_id = resp_data.get('id') or resp_data.get('msg_id') or ''
-            plugin_name = _PLUGIN_NAME if ctxvar.get() else ''
-            self._emit_log(text, user_id, group_id, raw_msg, 'proactive',
-                           plugin_name=plugin_name, message_id=msg_id)
+    if not getattr(MessageSender, _EMIT_LOG_FLAG, False):
+        orig_emit_log = MessageSender._emit_log
 
-        MessageSender._log_push = patched_log_push
-        setattr(MessageSender, _PATCHED_FLAG, True)
+        def patched_emit_log(self, text, user_id, group_id, raw_msg, log_type='proactive', plugin_name='', **fields):
+            """本插件出站(ContextVar 为 True)且没带插件名的填上 ``LGTBot 消息派发``,其余原样透传。"""
+            if not plugin_name and ctxvar.get():
+                plugin_name = _PLUGIN_NAME
+            return orig_emit_log(self, text, user_id, group_id, raw_msg, log_type, plugin_name, **fields)
+
+        MessageSender._emit_log = patched_emit_log
+        setattr(MessageSender, _EMIT_LOG_FLAG, True)
 
     if not getattr(MessageSender, _SEND_PUSH_FLAG, False):
         orig_send_push = MessageSender._send_push

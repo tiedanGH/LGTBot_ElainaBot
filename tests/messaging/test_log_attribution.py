@@ -5,11 +5,12 @@
 引擎复用时 C++ 仍调用**旧 callbacks 模块**的回调(CLAUDE.md §5),挂在 callbacks 里的计数走不到,
 所以计数挂在新旧模块都经过的 ``MessageSender._send_push`` 类级补丁上,由 ``mark_outbound`` 的
 ContextVar 决定是否计数。这里测纯函数 ``_note_push_result`` 与 ContextVar 门控语义,
-以及用框架真实的 MessageSender 验证 ``send_failed`` 钩子;类级补丁不在单测范围。
+以及用框架真实的 MessageSender 验证 ``send_failed`` 钩子与 push 日志归类。
 """
 
 from __future__ import annotations
 
+import json
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -89,3 +90,45 @@ async def test_refused_pushes_do_not_trigger_the_error_template(monkeypatch):
     finally:
         hooks.unregister_owner('other')
         hooks.unregister_owner(log_attribution._HOOK_OWNER)
+
+
+@pytest.mark.parametrize('store_raw', [True, False])
+async def test_push_log_only_gains_the_plugin_name(monkeypatch, store_raw):
+    """★ 本插件的主动消息写进框架日志时只多一个插件名,引用编号、平台应答与「记录原始响应」开关都照框架的来;其他插件的完全不变;重复安装只包一层。"""
+    sender_mod = pytest.importorskip('core.message.sender')
+    from core.message import _sender_log
+    cls, kept = sender_mod.MessageSender, []
+    cfg = SimpleNamespace(get_bot_setting=lambda appid, key, default=None: default, get=lambda *a, **k: store_raw if 'logging.record_raw_message' in a else None)
+
+    async def accept(self, endpoint, payload, **_kw):
+        return True, {'id': 'M1', 'ext_info': {'ref_idx': 'REFIDX_1'}}
+
+    monkeypatch.setattr(sender_mod, 'cfg', cfg)
+    monkeypatch.setattr(_sender_log, 'cfg', cfg)
+    monkeypatch.setattr(cls, 'post_json', accept)
+    for name in ('_emit_log', '_send_push'):        # 类级补丁常驻进程,测完还原
+        monkeypatch.setattr(cls, name, getattr(cls, name))
+    for flag in (log_attribution._EMIT_LOG_FLAG, log_attribution._SEND_PUSH_FLAG):
+        monkeypatch.setattr(cls, flag, False, raising=False)
+    monkeypatch.setattr(log_attribution, 'register_failure_hook', lambda: None)
+    sender = cls(SimpleNamespace(appid='1', api_base=''))
+    sender._log_service = SimpleNamespace(add_sync=lambda kind, row: kept.append((kind, row)))
+
+    async def push(send, *args):
+        await send(*args, '开局')
+        kind, row = kept.pop()
+        raw = json.loads(row['raw_message']) if row['raw_message'] else {}
+        raw.pop('msg_seq', None)        # 每条随机
+        return kind, {**row, 'raw_message': raw}
+
+    targets = ((sender.send_to_group, 'G'), (sender.send_to_user, 'U'))
+    plain = [await push(*t) for t in targets]
+    assert [(r['reference_id'], bool(r['context']), bool(r['raw_message'])) for _k, r in plain] == [('REFIDX_1', store_raw, store_raw)] * 2
+    log_attribution.install_once()
+    once = cls._emit_log
+    log_attribution.install_once()
+    assert cls._emit_log is once
+    assert [await push(*t) for t in targets] == plain
+    with log_attribution.mark_outbound():
+        ours = [await push(*t) for t in targets]
+    assert ours == [(k, {**r, 'plugin_name': 'LGTBot 消息派发'}) for k, r in plain]
