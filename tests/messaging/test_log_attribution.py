@@ -61,7 +61,7 @@ async def test_refused_pushes_do_not_trigger_the_error_template(monkeypatch):
     from core.message import _sender_log
     from core.module.hook import get_hook_manager
     posts, heard, hooks = [], [], get_hook_manager()
-    error = {'code': 11255, 'err_code': 40034128, 'message': 'x'}
+    error = {'code': 11255, 'err_code': 40034006, 'message': 'x'}
 
     async def refuse(self, endpoint, payload, **_kw):
         posts.append(endpoint)

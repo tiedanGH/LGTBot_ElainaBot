@@ -421,7 +421,7 @@ def _deny_super_admin_cmd(event, content: str, uid: str) -> bool:
 
 # 主框架 system 插件的全部指令 —— 每个部署都有。
 _SYSTEM_PLUGIN_COMMANDS = (
-    '我的id', 'ping', 'dm', '原始数据', '框架更新', '用户统计', 'dau',
+    '我的id', 'ping', 'dm', '原始数据', '框架更新', '框架备份更新', '用户统计', 'dau',
     '群检测', '删除被踢群', '管理登录', '切换appid',
     'bot列表', 'bot数据', 'bot数据max', 'bot通知',
     '黑名单帮助', '黑名单查看', '黑名单添加', '黑名单删除',

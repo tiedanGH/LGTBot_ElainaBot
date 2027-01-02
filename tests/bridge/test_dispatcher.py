@@ -539,7 +539,7 @@ def test_builtin_blocked_commands_cover_all_plugin_forms():
         '关闭欢迎', '/关闭欢迎', '开启欢迎', '/开启欢迎',
         '我的id', '/我的id',
         'ping', '管理登录', 'bot列表', 'bot数据max', '切换appid 102003762',
-        '黑名单添加 abc', '群黑名单删除 abc', '框架更新', '原始数据', '群检测',
+        '黑名单添加 abc', '群黑名单删除 abc', '框架更新', '框架备份更新', '原始数据', '群检测',
     )
     for text in hits:
         assert dispatcher._is_blocked_command(text), f'应命中却漏过: {text!r}'
