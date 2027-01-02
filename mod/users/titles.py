@@ -1392,6 +1392,18 @@ def pack_state(kind: str, value: str) -> tuple[str, bool]:
     return flavor, _pack_usable(units, cfg)
 
 
+def packs() -> list[dict]:
+    """能上架的全部头衔包(见 ``pack_ok``)``{kind, value, name, flavor, usable}``,先分类后颜色、按预设顺序;``name`` 是默认名,后两项同 ``pack_state``。"""
+    out = []
+    with _lock:
+        for kind in PACK_KINDS:
+            for p in _presets_unlocked(kind):
+                flavor, units, _catalog, cfg = _pack_unlocked(kind, p['name'])
+                if units:
+                    out.append({'kind': kind, 'value': p['name'], 'name': pack_name(kind, p['name']), 'flavor': flavor, 'usable': _pack_usable(units, cfg)})
+    return out
+
+
 def open_pack(openid: str, kind: str, value: str, rng=None) -> dict | None:
     """打开头衔包发一个头衔,范围与类型见 ``_pack_unlocked``:只有限定包开得出限定头衔;可不可重复随获取配置。
 

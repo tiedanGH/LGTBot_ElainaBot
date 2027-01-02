@@ -7,7 +7,7 @@
   · ``backpacks.json`` 玩家背包 ``{openid: [{kind, value, name, count}]}``,背包空了不留
 
 ``kind``:``category`` 分类头衔包(``value`` 是分类)、``color`` 颜色头衔包(``value`` 是颜色),是哪一种头衔包、能不能使用都按头衔库与限定库实时判断(见 ``titles.pack_state``)。
-背包里另有面板发的 ``custom`` 自定义物品与 ``medal`` 自定义奖章,和认不出的物品一样不能使用。商品下架、改名、改价都不影响已经放进背包的物品;颜色 / 分类改名时商品与背包里的头衔包一起换名。
+背包里另有面板发的 ``custom`` 自定义物品与 ``medal`` 自定义奖章,和认不出的物品一样不能使用。面板往背包里放头衔包不用先上架,有可获得的头衔就行。商品下架、改名、改价都不影响已经放进背包的物品;颜色 / 分类改名时商品与背包里的头衔包一起换名。
 """
 
 from __future__ import annotations
@@ -40,11 +40,11 @@ def data_dir() -> str:
     return _DIR
 
 
-def describe(item: dict) -> dict:
-    """物品或商品附上此刻的 ``flavor``(头衔包类型,见 ``titles.PACK_FLAVORS``;自定义与认不出的为空)与 ``usable``(有可获得的头衔才能使用),图片与面板据此画图标、标能否使用。"""
+def describe(item: dict, state=None) -> dict:
+    """物品或商品附上此刻的 ``flavor``(头衔包类型,见 ``titles.PACK_FLAVORS``;自定义与认不出的为空)与 ``usable``(有可获得的头衔才能使用),图片与面板据此画图标、标能否使用。物品很多时 ``state`` 传带缓存的 ``titles.pack_state``。"""
     if item.get('kind') not in PACK_KINDS:
         return dict(item, flavor='', usable=False)
-    flavor, ok = titles.pack_state(item['kind'], item.get('value', ''))
+    flavor, ok = (state or titles.pack_state)(item['kind'], item.get('value', ''))
     return dict(item, flavor=flavor, usable=ok)
 
 
@@ -195,12 +195,18 @@ def _parse_items(items) -> tuple[list, str | None]:
     return out, None
 
 
-def _gone_pack(items: list, held: list) -> str | None:
-    """分类 / 颜色已不存在、``held`` 里也没有的头衔包不放行,免得旧页面把改掉的名字写回来;返回原因。"""
-    known = {('category', c['name']) for c in titles.categories()} | {('color', c['name']) for c in titles.colors()} | {(x['kind'], x['value']) for x in held}
+def _bad_pack(items: list, held: list) -> str | None:
+    """新放入的头衔包要有可获得的头衔,``held`` 里已有的同一种照常放行;分类 / 颜色已不存在的另外提示,免得旧页面把改掉的名字写回来。返回原因。"""
+    known = {('category', c['name']) for c in titles.categories()} | {('color', c['name']) for c in titles.colors()}
+    kept = {(x['kind'], x['value']) for x in held}
     for i, it in enumerate(items, 1):
-        if it['kind'] in PACK_KINDS and (it['kind'], it['value']) not in known:
+        pack = (it['kind'], it['value'])
+        if it['kind'] not in PACK_KINDS or pack in kept:
+            continue
+        if pack not in known:
             return f'第 {i} 个物品的{titles.PACK_KINDS[it["kind"]]}已改名或删除，请刷新后再编辑'
+        if not titles.pack_state(*pack)[1]:
+            return f'第 {i} 个物品没有可获得的头衔，不能放入背包'
     return None
 
 
@@ -212,7 +218,7 @@ def set_backpack(openid, items) -> str | None:
     if err:
         return err
     with _lock:
-        err = _gone_pack(out, _bag_unlocked(openid))
+        err = _bad_pack(out, _bag_unlocked(openid))
         if err:
             return err
         _save_bag_unlocked(openid, out)
@@ -235,7 +241,7 @@ def give(openids, items) -> tuple[dict | None, str | None]:
     if err or not out:
         return None, err or '请至少加入一个物品'
     with _lock:
-        err = _gone_pack(out, [])
+        err = _bad_pack(out, [])
         if err:
             return None, err
         data = dict(_backpacks.load())

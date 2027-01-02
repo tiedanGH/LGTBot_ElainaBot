@@ -12,6 +12,7 @@ Python 侧职责:
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import time
@@ -39,16 +40,12 @@ def _player(uid: str, **extra) -> dict:
     return {'openid': uid, 'name': userinfo.get_name(uid), 'avatar': userinfo.avatar_url(uid), **extra}
 
 
-def _pack_options() -> dict:
-    """编辑商品时可选的分类与颜色(能上架的才列,见 ``titles.pack_ok``),按预设顺序。"""
-    return {'category': [c['name'] for c in titles.categories() if titles.pack_ok('category', c['name'])],
-            'color': [c['name'] for c in titles.colors() if titles.pack_ok('color', c['name'])]}
-
-
 def _payload() -> dict:
-    """首屏与各接口共用的完整 payload;玩家是有胜点或背包里有东西的,按物品种类数(不看数量)从多到少,再按胜点从高到低,同分按 OpenID;商品与物品带 ``shop.describe`` 的字段,``pack_flavors`` 是可选分类此刻的头衔包类型。"""
-    pts, counts, bags, opts = points.all_points(), points.today_counts(), shop.all_backpacks(), _pack_options()
-    players = [_player(uid, points=pts.get(uid, 0), today=counts.get(uid, 0), items=[shop.describe(it) for it in bags.get(uid, [])]) for uid in {**pts, **bags}]
+    """首屏与各接口共用的完整 payload;玩家是有胜点或背包里有东西的,按物品种类数(不看数量)从多到少,再按胜点从高到低,同分按 OpenID;商品与物品带 ``shop.describe`` 的字段,``packs`` 是能上架的全部头衔包,有可获得头衔的不用上架也能放进背包。"""
+    pts, counts, bags = points.all_points(), points.today_counts(), shop.all_backpacks()
+    state = functools.cache(titles.pack_state)      # 每次判断都要过一遍头衔库,同一种头衔包只判断一次
+    describe = lambda items: [shop.describe(it, state) for it in items]
+    players = [_player(uid, points=pts.get(uid, 0), today=counts.get(uid, 0), items=describe(bags.get(uid, []))) for uid in {**pts, **bags}]
     players.sort(key=lambda p: (-len(p['items']), -p['points'], p['openid']))
     return {
         'config': points.config(),
@@ -57,9 +54,8 @@ def _payload() -> dict:
         'points_max': points.POINTS_MAX,
         'batch_max': points.BATCH_MAX,
         'players': players,
-        'products': [shop.describe(p) for p in shop.products()],
-        'pack_options': opts,
-        'pack_flavors': {name: titles.pack_state('category', name)[0] for name in opts['category']},
+        'products': describe(shop.products()),
+        'packs': titles.packs(),
         'colors': {c['name']: c['hex'] for c in titles.colors()},
         'shop_max': {'products': shop.PRODUCTS_MAX, 'price': shop.PRICE_MAX, 'items': shop.ITEMS_MAX, 'count': shop.COUNT_MAX, 'name': shop.NAME_MAX},
         'query_time': int(time.time()),

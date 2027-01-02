@@ -240,6 +240,11 @@ async function titlesPost(route, body) {
   return r.json();
 }
 
+/* 改了颜色、分类、头衔、套装或获取配置后,胜点商店的商品、背包与可选的头衔包跟着变 */
+function titlesRefreshShop() {
+  if (typeof pointsRefresh === 'function') pointsRefresh();
+}
+
 function titlesCount(n) {
   return n > 1 ? '<span class="titles-count">×' + escapeHtml(n) + '</span>' : '';
 }
@@ -432,8 +437,7 @@ async function titlesSavePreset(btn) {
       titlesPresetEdit = null;
       titlesApplyData(data);
       titlesShowMsg(data.message, 'ok');
-      /* 胜点商店的商品与背包跟着改名 */
-      if (typeof pointsRefresh === 'function') pointsRefresh();
+      titlesRefreshShop();
     } else {
       titlesEditMsg('#titles-preset', e, data.message || '保存失败', 'err');
     }
@@ -638,6 +642,7 @@ async function titlesSaveLibEdit(btn) {
       titlesLibEdit = null;
       titlesApplyData(data);
       titlesShowMsg(data.message, 'ok');
+      titlesRefreshShop();
     } else {
       titlesEditMsg('#titles-libedit', e, data.message || '保存失败', 'err');
     }
@@ -849,6 +854,7 @@ async function titlesSaveTitle(btn) {
       titlesTitleEdit = null;
       titlesApplyData(data);
       titlesShowMsg(e.orig ? '头衔「' + rows[0].name + '」' + data.message : rows.length > 1 ? '已新增 ' + rows.length + ' 个头衔到' + (e.limited ? '限定库' : '头衔库') : '头衔「' + rows[0].name + '」已新增', 'ok');
+      titlesRefreshShop();
     } else {
       titlesEditMsg('#titles-title', e, data.message || '保存失败', 'err');
     }
@@ -878,6 +884,7 @@ async function titlesDeleteTitle(btn) {
       titlesTitleEdit = null;
       titlesApplyData(data);
       titlesShowMsg('头衔「' + e.orig + '」' + data.message, 'ok');
+      titlesRefreshShop();
     } else {
       titlesEditMsg('#titles-title', e, data.message || '删除失败', 'err');
     }
@@ -1860,6 +1867,7 @@ async function titlesPostSets(rows, btn, busy, okMsg) {
       titlesSetEdit = null;
       titlesApplyData(data);
       titlesShowMsg(okMsg, 'ok');
+      titlesRefreshShop();
     } else {
       titlesEditMsg('#titles-set', e, data.message || '保存失败', 'err');
     }
@@ -2153,6 +2161,7 @@ async function titlesSaveDraw(btn) {
       titlesDrawEdit = null;
       titlesApplyData(data);
       titlesShowMsg(data.message, 'ok');
+      titlesRefreshShop();
     } else {
       /* 原因里写了是哪一项,据此切到它所在的那一栏 */
       const text = data.message || '保存失败';

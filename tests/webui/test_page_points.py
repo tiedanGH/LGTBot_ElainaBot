@@ -126,16 +126,29 @@ def _t(name, color='蓝', category='长期'):
     return {'name': name, 'color': color, 'category': category}
 
 
+def test_payload_checks_each_pack_once_however_many_players_hold_it(pp, monkeypatch):
+    """★ 每次判断都要过一遍头衔库:同一种头衔包不论商店和多少位玩家的背包里有,组装一次数据只判断一次;判断结果照样写在每个物品上。"""
+    assert titles.set_library([_t('A')]) is None
+    for i in range(3):
+        shop._backpacks.save(dict(shop._backpacks.load(), **{f'{i:032X}': [{'kind': 'category', 'value': v, 'name': f'{v}头衔包', 'count': 1} for v in ('长期', '赛季')]}))
+    assert shop.set_products([{'kind': 'category', 'value': '长期', 'name': '', 'price': 5}]) is None
+    seen, real = [], titles.pack_state
+    monkeypatch.setattr(titles, 'pack_state', lambda *a: seen.append(a) or real(*a))
+    data = json.loads(pp.get_data())
+    assert sorted(seen) == [('category', '赛季'), ('category', '长期')]
+    assert [[it['usable'] for it in x['items']] for x in data['players']] == [[True, False]] * 3 and data['products'][0]['usable']
+
+
 async def test_products_handler_saves_and_audits_changes(pp, audits):
-    """★ 编辑商品:不合法整份拒绝;上架、下架、修改与调整排序写进审计详情,没有变化不记;回来的商品带头衔包类型与能否使用,可选的分类含只有限定头衔的(限定包),颜色不含只有限定头衔的。"""
+    """★ 编辑商品:不合法整份拒绝;上架、下架、修改与调整排序写进审计详情,没有变化不记;回来的商品带头衔包类型与能否使用,另带能上架的全部头衔包:只有限定头衔的分类是限定包,只有限定头衔的颜色不列。"""
     assert titles.set_categories([{'name': '长期'}, {'name': '活动'}, {'name': '典藏'}, {'name': '赛季'}]) is None
     assert titles.set_library([_t('A'), _t('E', '红', '活动')]) is None
     assert titles.save_title({'orig': '', 'limited': True, 'name': 'L', 'color': '紫', 'category': '典藏'})[1] is None
     resp = await pp.products_handler(_Req({'products': [{'kind': 'color', 'value': '紫', 'name': '', 'price': 9}]}))
     assert resp.status == 400 and audits == [] and shop.products() == []
     body = _body(await pp.products_handler(_Req({'products': [{'kind': 'category', 'value': '长期', 'name': '', 'price': 30}]})))
-    assert body['success'] and body['message'] == '商品已保存' and body['pack_options'] == {'category': ['长期', '活动', '典藏'], 'color': ['红', '蓝']}
-    assert body['pack_flavors'] == {'长期': 'long', '活动': 'event', '典藏': 'limited'}
+    assert body['success'] and body['message'] == '商品已保存'
+    assert [(x['kind'], x['value'], x['flavor']) for x in body['packs']] == [('category', '长期', 'long'), ('category', '活动', 'event'), ('category', '典藏', 'limited'), ('color', '红', 'color'), ('color', '蓝', 'color')]
     assert body['products'] == [{'kind': 'category', 'value': '长期', 'name': '长期头衔包', 'price': 30, 'flavor': 'long', 'usable': True}]
     assert audits == [('points', '编辑商店商品', '上架 「长期头衔包 · 长期 · 30 胜点」')]
     rows = [{'kind': 'color', 'value': '红', 'name': '', 'price': 50}, {'kind': 'category', 'value': '长期', 'name': '', 'price': 40}]
@@ -148,6 +161,7 @@ async def test_products_handler_saves_and_audits_changes(pp, audits):
 
 async def test_backpack_handler_saves_points_and_items_with_audit(pp, audits):
     """★ 编辑背包:胜点与物品一起保存,物品的新增 / 移除 / 改数量与胜点变化各记一条审计;胜点或物品不合法整份拒绝、什么都不写;只有背包的玩家也会列出。"""
+    assert titles.set_library([_t('A')]) is None
     pack = {'kind': 'category', 'value': '长期', 'name': '长期头衔包', 'count': 2}
     for body in ({'openid': U1, 'points': -1, 'items': []}, {'openid': U1, 'points': 5, 'items': [dict(pack, count=0)]}):
         assert (await pp.backpack_handler(_Req(body))).status == 400
@@ -165,6 +179,7 @@ async def test_backpack_handler_saves_points_and_items_with_audit(pp, audits):
 
 async def test_give_handler_adds_items_to_everyone_or_no_one(pp, audits):
     """★ 批量添加:每位玩家都放进同样的物品,还没有记录的玩家以 0 胜点进列表,合记一条审计;有一位放不下时整份拒绝,什么都不写、不记。"""
+    assert titles.set_library([_t('A')]) is None
     pack, badge = {'kind': 'category', 'value': '长期', 'name': '长期头衔包', 'count': 2}, {'kind': 'custom', 'value': '', 'name': '徽章', 'count': 1}
     points.apply_changes([{'openid': U1, 'op': 'set', 'value': 5}])
     body = _body(await pp.give_handler(_Req({'openids': [U1, U2], 'items': [pack, badge]})))

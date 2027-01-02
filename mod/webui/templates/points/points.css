@@ -190,7 +190,8 @@
 .bag-edit-name { flex: 1 1 120px; min-width: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bag-edit-kind { flex: 0 0 auto; font-size: 11px; color: var(--text-faint); }
 .bag-add { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 10px; border-top: 1px dashed var(--border); }
-.bag-add select { flex: 0 1 200px; }
+.bag-add-group { flex: 0 0 116px; }
+.bag-add-pick { flex: 0 1 200px; }
 .bag-add-name { flex: 1 1 140px; min-width: 0; }
 
 /* ── 批量添加弹窗:上方物品,下方玩家排成胶囊,虚线隔开 ── */
@@ -225,6 +226,9 @@
   .shop-edit-name, .bag-edit-name { order: -1; flex: 1 1 calc(100% - 80px); }
   .shop-edit-row .sort-grip, .bag-edit-row .sort-grip, .shop-edit-row .shop-icon, .bag-edit-row .shop-icon { order: -2; }
   .shop-edit-kind, .shop-edit-value { flex: 1 1 90px; }
+  /* 放入物品:分类与物品并排一行,自定义名称单独一行 */
+  .bag-add-group, .bag-add-pick { flex: 1 1 110px; }
+  .bag-add-name { flex-basis: 100%; }
   .bag-chips { padding-left: 0; }
   /* 标题区:刷新跟在批量添加物品后面,配置摘要另起一行 */
   .points .dash-section-header { justify-content: flex-start; }

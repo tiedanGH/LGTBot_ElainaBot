@@ -11,6 +11,7 @@
   · 批量添加:同样的物品放进多位玩家的背包,同一种叠加,没有胜点与背包的玩家也可以;有一位放不下或物品不合法时谁的都不写
   · 上限:商店最多 100 件商品;背包最多 100 种物品,每种最多 99 个,买不下时不扣胜点;读到超过 99 个的按 99 算
   · 限定包:只有限定头衔的分类是限定包,只开这个分类的限定头衔;分类里加了库内头衔立刻变成活动包;类型与能否使用都实时判断
+  · 放入背包:头衔包不用先上架,有可获得的头衔就能放入,开不出头衔的不放行;背包里原本就有的照常能保存
   · 改名:颜色 / 分类改名后商品与背包里的头衔包一起换,默认名称跟着换、自己起的不变;背包里成了同一种的合并数量,商品会重名时保留原名称;改名前打开的页面写不回旧名
   · 指令:按钮一律回填;购买成功挂「立即使用」与「我的背包」并记审计;找不到不复述输入;使用的提示同胜利获取,还有剩下的挂「继续使用」与「我的头衔」,不能使用的带 ❌,找不到物品只挂「我的背包」;「商店」「背包」把胜点与带类型的物品交给图片渲染,走图床时买得起才挂「购买物品」,背包图始终挂「查看商店」、有能使用的物品时左边再挂「使用物品」
 """
@@ -56,6 +57,13 @@ def _p(kind='category', value='长期', price=10, name=''):
 
 def _item(kind='category', value='长期', name='', count=1):
     return {'kind': kind, 'value': value, 'name': name or titles.pack_name(kind, value), 'count': count}
+
+
+def _more_packs():
+    """圣诞节只有限定头衔,赛季的头衔是没有获取概率的绿色,典藏还没有头衔;紫色只有限定头衔。"""
+    assert titles.set_categories([{'name': c} for c in ('长期', '活动', '圣诞节', '赛季', '典藏')]) is None
+    assert titles.set_library(titles.library() + [_t('G', '绿', '赛季')]) is None
+    assert titles.save_title({'orig': '', 'limited': True, 'name': 'M', 'color': '紫', 'category': '圣诞节'})[1] is None
 
 
 def _rename(kind, **moved):
@@ -157,8 +165,7 @@ def test_use_opens_packs_within_their_scope_and_never_gives_limited_titles(monke
 
 def test_use_keeps_the_item_only_when_nothing_can_be_given():
     assert titles.set_draw_config(dict(titles.draw_config(), repeat=False)) is None
-    assert shop.set_backpack(U1, [{'kind': 'category', 'value': '活动', 'name': '活动头衔包', 'count': 2}, {'kind': 'custom', 'value': '', 'name': '纪念徽章', 'count': 1},
-                                  {'kind': 'color', 'value': '紫', 'name': '紫色头衔包', 'count': 1}]) is None
+    shop._backpacks.save({U1: [_item(value='活动', count=2), {'kind': 'custom', 'value': '', 'name': '纪念徽章', 'count': 1}, _item('color', '紫')]})
     assert shop.use(U1, '活动头衔包')[1] == ''
     res, err = shop.use(U1, '活动头衔包')                                    # 不重复模式下已集齐也照样开,发一个重复的
     assert err == '' and res['result']['dup'] and [t['name'] for t in res['result']['titles']] == ['E'] and res['left'] == 0
@@ -185,6 +192,30 @@ def test_limited_only_category_is_a_limited_pack_until_it_gets_library_titles(mo
     assert titles.set_library(titles.library() + [_t('X', '蓝', '圣诞节')]) is None
     assert shop.describe(item) == dict(item, flavor='event', usable=True)
     assert {titles.open_pack(U1, 'category', '圣诞节')['titles'][0]['name'] for _ in range(10)} == {'X'}
+
+
+def test_packs_lists_every_sellable_pack_with_its_type():
+    """★ 先分类后颜色、按预设顺序,带默认名、类型与能否开出头衔;没有头衔的分类、只有限定头衔的颜色不列,和能不能上架一致。"""
+    _more_packs()
+    assert titles.packs() == [{'kind': kind, 'value': value, 'name': titles.pack_name(kind, value), 'flavor': flavor, 'usable': usable} for kind, value, flavor, usable in (
+        ('category', '长期', 'long', True), ('category', '活动', 'event', True), ('category', '圣诞节', 'limited', True), ('category', '赛季', 'event', False),
+        ('color', '红', 'color', True), ('color', '蓝', 'color', True), ('color', '绿', 'color', True))]
+    listed = {(p['kind'], p['value']) for p in titles.packs()}
+    assert all(titles.pack_ok(kind, p['name']) == ((kind, p['name']) in listed) for kind, presets in (('category', titles.categories()), ('color', titles.colors())) for p in presets)
+
+
+def test_packs_go_in_without_being_on_sale_as_long_as_they_can_give_a_title():
+    """★ 编辑背包与批量添加:头衔包不用先上架,有可获得的头衔就行,限定包也可以;颜色只有限定头衔、分类没有头衔或头衔的颜色都没有获取概率时不放行,背包不变;编辑背包时原本就有的照常能保存,批量添加不行。"""
+    _more_packs()
+    good = [_item(), _item(value='圣诞节'), _item('color', '绿', '绿绿礼包')]
+    assert shop.products() == [] and shop.set_backpack(U1, good) is None and shop.give([U2], good)[1] is None
+    for bad in (_item('color', '紫'), _item(value='典藏'), _item(value='赛季')):
+        assert shop.set_backpack(U1, [*good, bad]) == '第 4 个物品没有可获得的头衔，不能放入背包'
+        assert shop.give([U2], [_item(), bad]) == (None, '第 2 个物品没有可获得的头衔，不能放入背包')
+    assert shop.backpack(U1) == shop.backpack(U2) == good
+    shop._backpacks.save({U1: [_item('color', '紫')]})
+    assert shop.give([U1], [_item('color', '紫')])[1] == '第 1 个物品没有可获得的头衔，不能放入背包'
+    assert shop.set_backpack(U1, [_item(), _item('color', '紫', count=3)]) is None and shop.backpack(U1) == [_item(), _item('color', '紫', count=3)]
 
 
 def test_packs_follow_category_and_colour_renames():
@@ -356,7 +387,7 @@ async def test_use_command_tells_what_was_obtained_and_audits(audits, monkeypatc
     assert (rows[0][0]['data'], rows[0][0]['type'], rows[0][0]['style']) == ('/背包 使用 红色头衔包', 2, 4) and rows[0][1] == dispatcher.buttons.BTN_MY_TITLES
     assert audits == [(('points', '使用物品', f'铁蛋 ({U1})：打开「红色头衔包」，获得 「B」'), '指令')]
     assert (await _bag('背包 使用 徽章')).reply.await_args.args[0].endswith('❌ 「徽章」不能使用')
-    assert shop.set_backpack(U1, shop.backpack(U1) + [{'kind': 'color', 'value': '紫', 'name': '紫色头衔包', 'count': 1}]) is None
+    shop._backpacks.save({U1: shop.backpack(U1) + [_item('color', '紫')]})
     assert (await _bag('背包 使用 紫色头衔包')).reply.await_args.args[0].endswith('❌ 「紫色头衔包」无法使用：没有可获得的头衔，物品保留在背包中')
     assert shop.backpack(U1)[-1]['count'] == 1
     ev = await _bag('背包 使用 不存在的东西')
@@ -404,7 +435,7 @@ async def test_image_buttons_guide_buying_and_using_only_when_they_apply(monkeyp
     _give(U1, 30)
     rows = (await _shop('商店')).reply.await_args.kwargs['buttons']
     assert rows == [[dispatcher.buttons.BTN_SHOP_BUY]] and rows[0][0]['data'] == '/商店 购买 '
-    assert shop.set_backpack(U1, [{'kind': 'custom', 'value': '', 'name': '徽章', 'count': 1}, {'kind': 'color', 'value': '紫', 'name': '紫色头衔包', 'count': 1}]) is None
+    shop._backpacks.save({U1: [{'kind': 'custom', 'value': '', 'name': '徽章', 'count': 1}, _item('color', '紫')]})
     assert (await _bag('背包')).reply.await_args.kwargs['buttons'] == [[dispatcher.buttons.BTN_SHOP]]
     assert shop.set_backpack(U1, shop.backpack(U1) + [{'kind': 'color', 'value': '蓝', 'name': '蓝色头衔包', 'count': 1}]) is None
     rows = (await _bag('背包')).reply.await_args.kwargs['buttons']

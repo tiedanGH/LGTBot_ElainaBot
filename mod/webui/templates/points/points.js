@@ -544,9 +544,12 @@ async function pointsOnBatchClick(ev) {
 
 // ──── 商品图标:几何与机器人图片里的一致(users/shop_image.py) ────
 
-const SHOP_KINDS = {category: '分类头衔包', color: '颜色头衔包'};
+/* 头衔包的分类,键见 shopGroup;只有限定头衔的分类是限定头衔包 */
+const SHOP_GROUPS = {category: '分类头衔包', color: '颜色头衔包', limited: '限定头衔包'};
 /* 面板发的自定义物品,图案不同,都不能使用 */
-const SHOP_CUSTOMS = {custom: '自定义物品', medal: '自定义奖章'};
+const SHOP_CUSTOMS = {custom: '物品', medal: '奖章'};
+/* 放入物品时的分类,比商品多一类 */
+const BAG_GROUPS = Object.assign({}, SHOP_GROUPS, {custom: '自定义物品'});
 /* 头衔包此刻的类型(后端 shop.describe 附上的 flavor),随头衔库与限定库实时变化 */
 const SHOP_FLAVORS = {long: '长期头衔包', event: '活动头衔包', limited: '限定头衔包', color: '颜色头衔包'};
 /* 分类包三张卡片的颜色:前、左后、右后,取头衔颜色的默认值(从左到右:长期紫蓝粉、活动蓝粉红、限定黄红橙) */
@@ -577,11 +580,30 @@ function shopOn(hex) {
   return shopLuma(hex) > 160 ? '#1F2433' : '#FFFFFF';
 }
 
-/* 草稿行的类型:颜色包恒为 color,分类包查后端给的 pack_flavors,查不到沿用原来的 */
+/* 草稿行的类型:颜色包恒为 color,分类包查后端给的 packs,查不到沿用原来的 */
 function shopFlavor(r) {
   if (r.kind === 'color') return 'color';
   if (r.kind !== 'category') return '';
-  return ((pointsData && pointsData.pack_flavors) || {})[r.value] || r.flavor || 'event';
+  const p = pointsData.packs.find(x => x.kind === r.kind && x.value === r.value);
+  return p ? p.flavor : r.flavor || 'event';
+}
+
+/* 头衔包属于哪个分类 */
+function shopGroup(r) {
+  return shopFlavor(r) === 'limited' ? 'limited' : r.kind;
+}
+
+/* 这个分类下能上架的头衔包 */
+function shopPacks(group) {
+  return pointsData.packs.filter(p => shopGroup(p) === group);
+}
+
+/* 分类下拉框的选项,list 列出分类下的东西,一个都没有的置灰 */
+function shopGroupOptions(groups, cur, list) {
+  return Object.entries(groups).map(([k, label]) => {
+    const none = !list(k).length;
+    return '<option value="' + k + '"' + (k === cur ? ' selected' : '') + (none ? ' disabled' : '') + '>' + label + (none ? '（暂无）' : '') + '</option>';
+  }).join('');
 }
 
 /* 粗问号,h 是字高,几何与机器人图片一致(shop_image._qmark_path):圆弧钩子、斜向中线的竖笔、圆点;角度同 PIL(逆时针为正,负的向右偏),SVG 里取反 */
@@ -641,7 +663,7 @@ function shopIconSvg(item, size) {
 
 /* 物品此刻的类型名;头衔包没有可获得的头衔时是「无法使用」,自定义与认不出的是「不可使用」 */
 function shopStateLabel(it) {
-  if (it.usable) return SHOP_FLAVORS[it.flavor] || SHOP_KINDS[it.kind] || '';
+  if (it.usable) return SHOP_FLAVORS[it.flavor] || '';
   return it.flavor ? '无法使用' : '不可使用';
 }
 
@@ -653,7 +675,7 @@ function shopRenderProducts() {
   document.getElementById('shop-products').innerHTML = list.length
     ? '<div class="shop-grid">' + list.map((p, i) => '<div class="shop-tile' + (p.usable ? '' : ' unusable') + '"><span class="shop-index">' + (i + 1) + '</span>' + shopIconSvg(p, 64) +
       '<div class="shop-name">' + escapeHtml(p.name) + '</div><div class="shop-price">' + escapeHtml(String(p.price)) + ' 胜点</div>' +
-      '<div class="shop-scope">' + escapeHtml(SHOP_FLAVORS[p.flavor] || SHOP_KINDS[p.kind] || '') + ' · ' + escapeHtml(p.value) + (p.usable ? '' : ' · <span class="shop-off">无法使用</span>') + '</div></div>').join('') + '</div>'
+      '<div class="shop-scope">' + escapeHtml(SHOP_FLAVORS[p.flavor] || '') + ' · ' + escapeHtml(p.value) + (p.usable ? '' : ' · <span class="shop-off">无法使用</span>') + '</div></div>').join('') + '</div>'
     : '<div class="points-empty">商店里还没有商品，点「编辑商品」上架头衔包</div>';
 }
 
@@ -677,11 +699,11 @@ async function shopCloseEdit() {
   shopRenderEdit();
 }
 
-/* 可选的分类 / 颜色只列能上架的;已上架但已经选不了的保留在最前,保存时由后端拦下 */
+/* 只列同一分类下能上架的;已上架但已经选不了的保留在最前,保存时由后端拦下 */
 function shopValueSelect(r) {
-  const opts = ((pointsData.pack_options || {})[r.kind] || []).slice();
-  if (r.value && !opts.includes(r.value)) opts.unshift(r.value);
-  return '<select class="pcfg-input shop-edit-value" data-field="value">' + (opts.length ? '' : '<option value="">没有可选的' + (r.kind === 'color' ? '颜色' : '分类') + '</option>') +
+  const opts = shopPacks(shopGroup(r)).map(p => p.value);
+  if (!opts.includes(r.value)) opts.unshift(r.value);
+  return '<select class="pcfg-input shop-edit-value" data-field="value">' +
     opts.map(v => '<option value="' + escapeHtml(v) + '"' + (v === r.value ? ' selected' : '') + '>' + escapeHtml(v) + '</option>').join('') + '</select>';
 }
 
@@ -696,21 +718,17 @@ function shopRenderEdit() {
   }
   const max = pointsData.shop_max || {};
   const rows = e.rows.map((r, i) => '<div class="sort-row shop-edit-row" data-row="' + i + '">' + sortGrip() + shopIconSvg({kind: r.kind, value: r.value, flavor: shopFlavor(r)}, 30) +
-    '<select class="pcfg-input shop-edit-kind" data-field="kind">' +
-      Object.entries(SHOP_KINDS).map(([k, label]) => '<option value="' + k + '"' + (k === r.kind ? ' selected' : '') + '>' + label + '</option>').join('') + '</select>' +
-    shopValueSelect(r) +
+    '<select class="pcfg-input shop-edit-kind" data-field="group">' + shopGroupOptions(SHOP_GROUPS, shopGroup(r), shopPacks) + '</select>' + shopValueSelect(r) +
     '<input class="pcfg-input shop-edit-name" type="text" data-field="name" maxlength="' + escapeHtml(String(max.name || 12)) + '" placeholder="' + escapeHtml(shopDefaultName(r)) + '" value="' + escapeHtml(r.name) + '" autocomplete="off">' +
     '<span class="shop-edit-price"><input class="pcfg-input" type="number" min="1" step="1" data-field="price" value="' + escapeHtml(r.price) + '"><span>胜点</span></span>' +
     '<button class="dash-btn dash-btn-small shop-row-del" type="button" data-act="shop-del" title="下架"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg></button></div>').join('');
-  const opts = pointsData.pack_options || {};
-  const canAdd = (opts.category || []).length || (opts.color || []).length;
   const full = e.rows.length >= (max.products || 100);
   const msg = e.msg || ['', 'info'];
   renderKeepScroll(box, pointsModalHead('编辑商品', 'shop-cancel') +
     '<div class="points-modal-body">' +
-      '<p class="points-hint">拖动左侧把手排序，序号即购买时的序号。只有限定头衔的分类是限定包，只有限定头衔的颜色不能上架</p>' +
+      '<p class="points-hint">拖动左侧把手排序，序号即购买时的序号。只有限定头衔的分类归为限定头衔包，只有限定头衔的颜色不能上架</p>' +
       (rows ? '<div class="sort-list">' + rows + '</div>' : '<div class="points-empty">还没有商品</div>') +
-      '<div><button class="dash-btn dash-btn-small" type="button" data-act="shop-add"' + (!canAdd ? ' disabled title="头衔库里还没有头衔"' : full ? ' disabled title="商品已达上限"' : '') + '>' +
+      '<div><button class="dash-btn dash-btn-small" type="button" data-act="shop-add"' + (!pointsData.packs.length ? ' disabled title="头衔库里还没有头衔"' : full ? ' disabled title="商品已达上限"' : '') + '>' +
         '<svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">上架商品</span></button></div>' +
     '</div>' +
     '<div class="points-modal-foot">' +
@@ -729,10 +747,6 @@ async function shopSaveEdit(btn) {
   const e = shopEdit;
   const rows = [];
   for (const [i, r] of e.rows.entries()) {
-    if (!r.value) {
-      shopEditMsg('第 ' + (i + 1) + ' 个商品还没有选' + (r.kind === 'color' ? '颜色' : '分类'), 'err');
-      return;
-    }
     if (!/^\d+$/.test(r.price.trim()) || Number(r.price) < 1) {
       shopEditMsg('第 ' + (i + 1) + ' 个商品的价格应为正整数', 'err');
       return;
@@ -761,9 +775,8 @@ async function shopOnEditClick(ev) {
   const e = shopEdit;
   if (!el || el.disabled || !e) return;
   if (el.dataset.act === 'shop-add') {
-    const opts = pointsData.pack_options || {};
-    const kind = (opts.category || []).length ? 'category' : 'color';
-    e.rows.push({kind, value: (opts[kind] || [])[0] || '', name: '', price: '10'});
+    const p = Object.keys(SHOP_GROUPS).flatMap(shopPacks)[0];
+    e.rows.push({kind: p.kind, value: p.value, name: '', price: '10', flavor: p.flavor});
     e.dirty = true;
     shopRenderEdit();
   } else if (el.dataset.act === 'shop-del') {
@@ -777,7 +790,7 @@ async function shopOnEditClick(ev) {
   }
 }
 
-/* 名称与价格只改草稿;换了类型或范围就重绘,名称还是原来的默认名时跟着换成新的默认名 */
+/* 名称与价格只改草稿;换了分类或范围就重绘,名称还是原来的默认名时跟着换成新的默认名 */
 function shopOnEditInput(ev) {
   const e = shopEdit;
   const t = ev.target;
@@ -791,9 +804,9 @@ function shopOnEditInput(ev) {
   }
   if (ev.type !== 'change') return;
   const oldDefault = shopDefaultName(r);
-  if (t.dataset.field === 'kind') {
-    r.kind = t.value;
-    r.value = ((pointsData.pack_options || {})[r.kind] || [])[0] || '';
+  if (t.dataset.field === 'group') {
+    const p = shopPacks(t.value)[0];
+    Object.assign(r, {kind: p.kind, value: p.value, flavor: p.flavor});
   } else {
     r.value = t.value;
   }
@@ -801,9 +814,9 @@ function shopOnEditInput(ev) {
   shopRenderEdit();
 }
 
-// ──── 编辑背包弹窗:胜点、物品数量与排序,添加商店里的商品、自定义物品或自定义奖章 ────
+// ──── 编辑背包弹窗:胜点、物品数量与排序,按分类放入头衔包与自定义物品 ────
 
-/* 背包草稿 {openid, name, avatar, today, isNew, points, items: [{kind, value, name, count}], pick, custom, addCount, dirty, msg};数值存输入框原文,isNew 是还不在列表里的玩家;null 为关闭 */
+/* 背包草稿 {openid, name, avatar, today, isNew, points, items: [{kind, value, name, count}], group, pick, custom, addCount, dirty, msg};数值存输入框原文,isNew 是还不在列表里的玩家;null 为关闭 */
 let bagEdit = null;
 
 function bagChip(it) {
@@ -811,9 +824,28 @@ function bagChip(it) {
     '<span class="bag-chip-name">' + escapeHtml(it.name) + '</span>' + (it.count > 1 ? '<span class="bag-chip-n">×' + escapeHtml(String(it.count)) + '</span>' : '') + '</span>';
 }
 
-/* 放入物品一栏的草稿:默认选第一件商品 */
+/* 放入物品一栏的草稿:默认选第一个有东西的分类,pick 是物品在 bagPicks 里的序号 */
 function bagAddDraft() {
-  return {pick: (pointsData.products || []).length ? '0' : 'custom', custom: '', addCount: '1'};
+  return {group: Object.keys(BAG_GROUPS).find(g => bagPicks(g).length), pick: '0', custom: '', addCount: '1'};
+}
+
+/* 这个分类下可以放入的物品:有可获得头衔的头衔包都列,不用上架;商店里另起了名字的排在同一种后面 */
+function bagPicks(group) {
+  if (group === 'custom') return Object.entries(SHOP_CUSTOMS).map(([kind, label]) => ({kind, value: '', flavor: '', usable: false, label: label + '（不可使用）'}));
+  const out = [];
+  for (const p of shopPacks(group).filter(p => p.usable)) {
+    out.push(Object.assign({label: p.name}, p));
+    for (const x of pointsData.products) {
+      if (x.kind === p.kind && x.value === p.value && x.name !== p.name) out.push(Object.assign({label: x.name + '（' + x.value + '）'}, x));
+    }
+  }
+  return out;
+}
+
+/* 换分类时从第一个物品选起 */
+function bagChoose(e, field, value) {
+  e[field] = value;
+  if (field === 'group') e.pick = '0';
 }
 
 /* 一行物品:图标、名称(自定义的可改)、类型、数量与移除;grip 为真时行首带排序把手 */
@@ -827,12 +859,13 @@ function bagItemRow(it, i, grip) {
     '<button class="dash-btn dash-btn-small shop-row-del" type="button" data-act="bag-del" title="移除"><svg class="ui-icon btn-icon"><use href="#i-x"/></svg></button></div>';
 }
 
-/* 放入物品一栏:选商店里的商品、自定义物品或自定义奖章,填数量 */
+/* 放入物品一栏:先选分类再选物品,自定义物品另填名称,最后填数量 */
 function bagAddBar(e, label) {
-  const picks = (pointsData.products || []).map((p, i) => '<option value="' + i + '"' + (e.pick === String(i) ? ' selected' : '') + '>' + escapeHtml(p.name) + '</option>').join('') +
-    Object.entries(SHOP_CUSTOMS).map(([k, label]) => '<option value="' + k + '"' + (e.pick === k ? ' selected' : '') + '>' + label + '（不可使用）</option>').join('');
-  return '<div class="bag-add"><select class="pcfg-input" data-field="pick">' + picks + '</select>' +
-    (SHOP_CUSTOMS[e.pick] ? '<input class="pcfg-input bag-add-name" type="text" data-field="custom" maxlength="' + escapeHtml(String(pointsData.shop_max.name)) + '" placeholder="' + (e.pick === 'medal' ? '奖章' : '物品') + '名称" value="' + escapeHtml(e.custom) + '" autocomplete="off">' : '') +
+  const picks = bagPicks(e.group);
+  const custom = e.group === 'custom' ? SHOP_CUSTOMS[picks[+e.pick].kind] : '';
+  return '<div class="bag-add"><select class="pcfg-input bag-add-group" data-field="group" aria-label="物品分类">' + shopGroupOptions(BAG_GROUPS, e.group, bagPicks) + '</select>' +
+    '<select class="pcfg-input bag-add-pick" data-field="pick" aria-label="物品">' + picks.map((p, i) => '<option value="' + i + '"' + (e.pick === String(i) ? ' selected' : '') + '>' + escapeHtml(p.label) + '</option>').join('') + '</select>' +
+    (custom ? '<input class="pcfg-input bag-add-name" type="text" data-field="custom" maxlength="' + escapeHtml(String(pointsData.shop_max.name)) + '" placeholder="' + custom + '名称" value="' + escapeHtml(e.custom) + '" autocomplete="off">' : '') +
     '<span class="bag-edit-count">×<input class="pcfg-input" type="number" min="1" step="1" data-field="addCount" value="' + escapeHtml(e.addCount) + '"></span>' +
     '<button class="dash-btn dash-btn-small" type="button" data-act="bag-add"><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">' + label + '</span></button></div>';
 }
@@ -842,15 +875,11 @@ function bagAddItem(e) {
   const max = pointsData.shop_max;
   const n = e.addCount.trim();
   if (!/^\d+$/.test(n) || Number(n) < 1) return '数量应为正整数';
-  let item;
-  if (SHOP_CUSTOMS[e.pick]) {
-    if (!e.custom.trim()) return '请填写' + (e.pick === 'medal' ? '奖章' : '物品') + '名称';
-    item = {kind: e.pick, value: '', name: e.custom.trim(), flavor: '', usable: false};
-  } else {
-    const p = (pointsData.products || [])[+e.pick];
-    if (!p) return '请重新选择要放入的物品';
-    item = {kind: p.kind, value: p.value, name: p.name, flavor: p.flavor, usable: p.usable};
-  }
+  const p = bagPicks(e.group)[+e.pick];
+  if (!p) return '请重新选择要放入的物品';
+  const custom = SHOP_CUSTOMS[p.kind];
+  if (custom && !e.custom.trim()) return '请填写' + custom + '名称';
+  const item = {kind: p.kind, value: p.value, name: custom ? e.custom.trim() : p.name, flavor: p.flavor, usable: p.usable};
   const same = e.items.find(it => it.kind === item.kind && it.value === item.value && it.name === item.name);
   if (!same && e.items.length >= max.items) return '背包最多放 ' + max.items + ' 种物品';
   if ((same ? Number(same.count) || 0 : 0) + Number(n) > max.count) return '每种物品最多 ' + max.count + ' 个';
@@ -906,7 +935,7 @@ function bagRenderEdit() {
     '<div class="points-modal-body">' +
       '<div class="bag-edit-who">' + pointsWho(e) + '<span class="bag-edit-points">胜点<input class="pcfg-input points-value" type="number" min="0" step="1" data-field="points" value="' + escapeHtml(e.points) + '"></span>' +
         '<span class="points-today">今日第一 ' + escapeHtml(String(e.today || 0)) + ' 次</span></div>' +
-      '<p class="points-hint">拖动左侧把手排序，序号即使用时的序号；头衔包有可获得的头衔时才能使用，自定义物品与奖章不能使用</p>' +
+      '<p class="points-hint">拖动左侧把手排序，序号即使用时的序号；头衔包不用上架，有可获得的头衔就能放入，自定义物品与奖章不能使用</p>' +
       (rows ? '<div class="sort-list">' + rows + '</div>' : '<div class="points-empty">背包是空的</div>') +
       bagAddBar(e, '放入背包') +
     '</div>' +
@@ -978,7 +1007,7 @@ async function bagOnEditClick(ev) {
   }
 }
 
-/* 输入只改草稿;换了要放入的物品才重绘(自定义的要多一个名称框) */
+/* 输入只改草稿;换了要放入的分类或物品才重绘 */
 function bagOnEditInput(ev) {
   const e = bagEdit;
   const t = ev.target;
@@ -988,9 +1017,9 @@ function bagOnEditInput(ev) {
   if (row) {
     e.items[+row.dataset.row][f] = t.value;
     e.dirty = true;
-  } else if (f === 'pick') {
+  } else if (f === 'group' || f === 'pick') {
     if (ev.type === 'change') {
-      e.pick = t.value;
+      bagChoose(e, f, t.value);
       bagRenderEdit();
     }
   } else {
@@ -1001,7 +1030,7 @@ function bagOnEditInput(ev) {
 
 // ──── 批量添加弹窗:同样的物品放进多位玩家的背包 ────
 
-/* 批量添加草稿 {players: [{openid, name, avatar}], items: [{kind, value, name, count}], pick, custom, addCount};null 为关闭 */
+/* 批量添加草稿 {players: [{openid, name, avatar}], items: [{kind, value, name, count}], group, pick, custom, addCount};null 为关闭 */
 let bagGive = null;
 
 function bagOpenGive() {
@@ -1137,7 +1166,7 @@ async function bagOnGiveClick(ev) {
   }
 }
 
-/* 改物品的数量或名称后重算谁放不下;换了要加入的物品才重绘物品一栏(自定义的要多一个名称框) */
+/* 改物品的数量或名称后重算谁放不下;换了要加入的分类或物品才重绘物品一栏 */
 function bagOnGiveInput(ev) {
   const g = bagGive;
   const f = ev.target.dataset.field;
@@ -1146,9 +1175,13 @@ function bagOnGiveInput(ev) {
   if (row) {
     g.items[+row.dataset.row][f] = ev.target.value;
     bagRenderGivePlayers();
+  } else if (f === 'group' || f === 'pick') {
+    if (ev.type === 'change') {
+      bagChoose(g, f, ev.target.value);
+      bagRenderGiveItems();
+    }
   } else {
     g[f] = ev.target.value;
-    if (f === 'pick' && ev.type === 'change') bagRenderGiveItems();
   }
 }
 
