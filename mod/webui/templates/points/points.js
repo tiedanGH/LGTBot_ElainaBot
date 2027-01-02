@@ -547,7 +547,7 @@ async function pointsOnBatchClick(ev) {
 /* 头衔包的分类,键见 shopGroup;只有限定头衔的分类是限定头衔包 */
 const SHOP_GROUPS = {category: '分类头衔包', color: '颜色头衔包', limited: '限定头衔包'};
 /* 面板发的自定义物品,图案不同,都不能使用 */
-const SHOP_CUSTOMS = {custom: '物品', medal: '奖章'};
+const SHOP_CUSTOMS = {medal: '奖章', custom: '物品'};
 /* 放入物品时的分类,比商品多一类 */
 const BAG_GROUPS = Object.assign({}, SHOP_GROUPS, {custom: '自定义物品'});
 /* 头衔包此刻的类型(后端 shop.describe 附上的 flavor),随头衔库与限定库实时变化 */

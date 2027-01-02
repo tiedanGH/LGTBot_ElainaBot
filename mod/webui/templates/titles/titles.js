@@ -2007,19 +2007,22 @@ function titlesPackName(kind, value) {
   return value ? value + (kind === 'color' ? '色头衔包' : '头衔包') : '';
 }
 
-/* 可选的头衔包:有头衔的分类(只有限定头衔的注明)与头衔库里有头衔的颜色;已选的不在其中时让人重新选 */
+/* 可选的头衔包,分组同商店:头衔库里有头衔的分类、颜色,以及只有限定头衔的分类,空的组不显示;已选的不在其中时让人重新选 */
 function titlesPackSelect(p) {
   const lib = titlesData.library || [];
-  const all = lib.concat(titlesData.limited || []);
-  const names = {
-    category: (titlesData.categories || []).map(c => c.name).filter(n => all.some(t => t.category === n)),
-    color: (titlesData.colors || []).map(c => c.name).filter(n => lib.some(t => t.color === n)),
-  };
-  const group = (kind, label) => '<optgroup label="' + label + '">' + names[kind].map(n => '<option value="' + escapeHtml(kind + ':' + n) + '"' + (p.kind === kind && p.value === n ? ' selected' : '') + '>' +
-    escapeHtml(titlesPackName(kind, n)) + (kind === 'category' && !lib.some(t => t.category === n) ? '（限定）' : '') + '</option>').join('') + '</optgroup>';
+  const lim = titlesData.limited || [];
+  const cats = (titlesData.categories || []).map(c => c.name);
+  const inLib = n => lib.some(t => t.category === n);
+  const groups = [
+    ['分类头衔包', 'category', cats.filter(inLib)],
+    ['颜色头衔包', 'color', (titlesData.colors || []).map(c => c.name).filter(n => lib.some(t => t.color === n))],
+    ['限定头衔包', 'category', cats.filter(n => !inLib(n) && lim.some(t => t.category === n))],
+  ].filter(([, , names]) => names.length);
+  const known = groups.some(([, kind, names]) => kind === p.kind && names.includes(p.value));
   return '<select class="titles-plain-select titles-draw-pack" aria-label="头衔包">' +
-    (names[p.kind].includes(p.value) ? '' : '<option value="" selected disabled>' + (p.value ? '「' + escapeHtml(p.value) + '」没有头衔，请重新选择' : '请选择头衔包') + '</option>') +
-    group('category', '分类头衔包') + group('color', '颜色头衔包') + '</select>';
+    (known ? '' : '<option value="" selected disabled>' + (p.value ? '「' + escapeHtml(p.value) + '」没有头衔，请重新选择' : '请选择头衔包') + '</option>') +
+    groups.map(([label, kind, names]) => '<optgroup label="' + label + '">' + names.map(n => '<option value="' + escapeHtml(kind + ':' + n) + '"' + (p.kind === kind && p.value === n ? ' selected' : '') + '>' +
+      escapeHtml(titlesPackName(kind, n)) + '</option>').join('') + '</optgroup>').join('') + '</select>';
 }
 
 /* 选的头衔包按草稿里的颜色概率开不开得出头衔(同后端) */
@@ -2112,7 +2115,7 @@ function titlesRenderDraw() {
             '<button class="dash-btn dash-btn-small titles-draw-color-add" type="button" data-act="draw-color-add"' + (free ? '' : ' disabled title="颜色都已列出"') + '><svg class="ui-icon btn-icon"><use href="#i-plus"/></svg><span class="btn-label">新增颜色</span></button>'})) +
       pane('pack',
         enable('pack', '头衔包获取', '开启后，开放群聊里计分对局的第一名（包括并列）每局额外获取 1 次，头衔获取次数用完后仍可参与') +
-        field('头衔包', '获得后放进玩家背包，使用时开出头衔；名称留空用默认名，标「限定」的只开出该分类的限定头衔',
+        field('头衔包', '获得后放进玩家背包，使用时开出头衔；名称留空用默认名，限定头衔包只开出该分类的限定头衔',
           '<div class="titles-draw-packrow">' + titlesPackSelect(e.pack) +
             '<input type="text" class="pcfg-input titles-draw-pack-name" maxlength="' + escapeHtml(String(titlesData.name_max)) + '" value="' + escapeHtml(e.pack.name) + '" autocomplete="off" aria-label="头衔包名称"></div>',
           {wide: true, head: '<span class="titles-draw-pack-msg dash-msg-warn"></span>'}) +
