@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -42,6 +43,12 @@ def mark_push_group(gid: str, ok: bool = True) -> None:
 # ─────────────────────────────────────────────────────────────────────────
 # Helpers
 # ─────────────────────────────────────────────────────────────────────────
+
+
+def _other_days() -> list:
+    """今年里不是今天的两个日期,数据统计的历史日用例都从这里取:查的就是今天时走今日视图。"""
+    today = date.today()
+    return [d for d in (date(today.year, 1, n) for n in (2, 3, 4)) if d != today][:2]
 
 
 def _mock_event(*, event_type=None, is_group=False, is_direct=False,
@@ -1074,9 +1081,10 @@ async def test_stats_shows_bot_scale_with_net_change(monkeypatch):
                                     'day_players': 2, 'day_groups': 1,
                                     'day_attendances': 5,
                                     'top_games_day': [], 'top_players_day': []})
-    ev3 = _mock_event(is_group=True, group_id='G1', user_id='U1', content='数据统计0102')
+    cmd = f'数据统计{_other_days()[0]:%m%d}'
+    ev3 = _mock_event(is_group=True, group_id='G1', user_id='U1', content=cmd)
     ev3.reply = AsyncMock()
-    await dispatcher.lgtbot_data_stats(ev3, _re.match(dispatcher._P_STATS, '数据统计0102'))
+    await dispatcher.lgtbot_data_stats(ev3, _re.match(dispatcher._P_STATS, cmd))
     assert '群聊总数' not in ev3.reply.await_args.args[0]
 
 
@@ -1098,14 +1106,14 @@ async def test_stats_date_command_views_history(monkeypatch):
                 'top_players_day': [{'display': '铁蛋', 'count': 3}]}
 
     monkeypatch.setattr(dispatcher.metrics, 'query_game_stats_for_date', fake_for_date)
-    m = _re.match(dispatcher._P_STATS, '数据统计0102')
-    ev = _mock_event(is_group=True, group_id='G1', user_id='U1', content='数据统计0102')
+    day, empty = _other_days()
+    cmd = f'数据统计{day:%m%d}'
+    ev = _mock_event(is_group=True, group_id='G1', user_id='U1', content=cmd)
     ev.reply = AsyncMock()
-    await dispatcher.lgtbot_data_stats(ev, m)
+    await dispatcher.lgtbot_data_stats(ev, _re.match(dispatcher._P_STATS, cmd))
     txt = ev.reply.await_args.args[0]
-    year = __import__('datetime').date.today().year
-    assert seen['date'] == f'{year}-01-02'
-    assert f'({year}-01-02)' in txt and '当日对局: 12 局' in txt
+    assert seen['date'] == day.isoformat()
+    assert f'({day.isoformat()})' in txt and '当日对局: 12 局' in txt
     assert '当日对局人次: 31 人次' in txt
     assert '↑' not in txt and '↓' not in txt          # 无涨跌
     assert '主动消息' not in txt                        # 无额度行
@@ -1113,9 +1121,10 @@ async def test_stats_date_command_views_history(monkeypatch):
     # 该日无对局 → 报错
     monkeypatch.setattr(dispatcher.metrics, 'query_game_stats_for_date',
                         lambda ds: {'available': True, 'day_matches': 0})
-    ev2 = _mock_event(is_group=True, group_id='G1', user_id='U1', content='数据统计0103')
+    cmd = f'数据统计{empty:%m%d}'
+    ev2 = _mock_event(is_group=True, group_id='G1', user_id='U1', content=cmd)
     ev2.reply = AsyncMock()
-    await dispatcher.lgtbot_data_stats(ev2, _re.match(dispatcher._P_STATS, '数据统计0103'))
+    await dispatcher.lgtbot_data_stats(ev2, _re.match(dispatcher._P_STATS, cmd))
     txt2 = ev2.reply.await_args.args[0]
     assert txt2.startswith('<@U1>\n') and '无统计数据' in txt2
 
@@ -1334,8 +1343,9 @@ async def test_stats_with_year_queries_that_year(monkeypatch):
     assert seen == [('month', 2025, 5)]
     seen.clear()
     # 不带年份 → 仍按今年
-    await _run('数据统计0803')
-    assert seen == [('date', f'{this_year}-08-03')]
+    day = _other_days()[0]
+    await _run(f'数据统计{day:%m%d}')
+    assert seen == [('date', day.isoformat())]
     seen.clear()
     mon = 5 if __import__('datetime').date.today().month != 5 else 6
     await _run(f'数据统计{mon:02d}')
@@ -1397,8 +1407,9 @@ async def test_stats_year_does_not_collide_with_mmdd(monkeypatch):
         await dispatcher.lgtbot_data_stats(ev, _re.match(dispatcher._P_STATS, cmd))
         return ev.reply.await_args.args[0]
 
-    await _run('数据统计0818')
-    assert routed == [('date', f'{year}-08-18')]
+    day = _other_days()[0]
+    await _run(f'数据统计{day:%m%d}')
+    assert routed == [('date', day.isoformat())]
     routed.clear()
     await _run(f'数据统计{year}')
     assert routed == [('this_year', year)]
@@ -1486,7 +1497,7 @@ _THIS_YEAR = __import__('datetime').date.today().year
 
 
 @pytest.mark.parametrize('cmd,flag', [
-    ('数据统计0818', None),
+    (f'数据统计{_other_days()[0]:%m%d}', None),
     ('数据统计08', 'month_mode'),
     ('数据统计月', 'month_mode'),
     (f'数据统计{_THIS_YEAR}', 'year_mode'),
@@ -1673,10 +1684,10 @@ async def test_stats_plain_window_views_draw_no_delta(monkeypatch):
     seen = {}
     monkeypatch.setattr(dispatcher.stats_image, 'render_stats_image',
                         lambda g, sub, elapsed_ms=None: seen.update(g=g) or None)
-    mmdd = '0101' if __import__('datetime').date.today().strftime('%m%d') != '0101' else '0102'
-    ev = _mock_event(is_group=True, group_id='G1', user_id='U1', content=f'数据统计{mmdd}')
+    cmd = f'数据统计{_other_days()[0]:%m%d}'
+    ev = _mock_event(is_group=True, group_id='G1', user_id='U1', content=cmd)
     ev.reply = AsyncMock()
-    await dispatcher.lgtbot_data_stats(ev, _re.match(dispatcher._P_STATS, f'数据统计{mmdd}'))
+    await dispatcher.lgtbot_data_stats(ev, _re.match(dispatcher._P_STATS, cmd))
     g = seen['g']
     assert all(g[f'prev_{k}'] is None for k in ('matches', 'players', 'groups', 'attendances'))
     assert g.get('to_date') is None
